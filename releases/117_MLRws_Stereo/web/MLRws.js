@@ -953,7 +953,9 @@ async function syncCv1PitchSetting(track, enabled) {
 
 /* Why the card refused a write ('ERR'): the app only sends what the card's
  * info header allows, so on a 16 MB firmware it is most likely a 2 MB card
- * (the firmware checks the chip at boot and then refuses every upload). */
+ * (the firmware checks the chip at boot and then refuses every upload).
+ * Builds that report CHIP are caught before sending; this covers the ones
+ * that don't. */
 function writeRejectedMessage() {
   if (cardFormat.flashMb && cardFormat.flashMb > 2) {
     return `Write rejected by the card. ${MLRC.describeCard(cardFormat, firmwareVersion).name} is the ` +
@@ -1104,7 +1106,9 @@ function assertSupportedBrowser() {
 
 /* The bottom-right label and the card line under the status: which
  * firmware (MLRws Stereo 2.0, MLRws Mono 1.3.x, MLRws 1.2.x), the card
- * size, the track format and the longest track. */
+ * size, the track format and the longest track. In red when the app won't
+ * write to the card: an unknown track format, or a build bigger than the
+ * card's chip (cmdWrite refuses through MLRC.checkUpload). */
 function updateFirmwareVersionLabel() {
   const el = document.getElementById('firmware-version');
   const line = document.getElementById('card-info');
@@ -1116,10 +1120,14 @@ function updateFirmwareVersionLabel() {
   const d = MLRC.describeCard(cardFormat, firmwareVersion);
   if (el) {
     const ch = cardFormat.maxChannels >= 2 ? ', stereo' : '';
-    /* 7-slot cards: the flash size and the longest (mono) track */
-    const flash = cardFormat.flashMb
-      ? `, ${cardFormat.flashMb} MB card, up to ${(cardFormat.maxFrames / cardFormat.rate).toFixed(1)} s per track`
-      : '';
+    /* 7-slot cards: the flash size (the chip when reported) and the longest
+     * (mono) track; a build bigger than the chip takes no uploads */
+    const cardMb = cardFormat.chipMb || cardFormat.flashMb;
+    const flash = cardFormat.chipTooSmall
+      ? `, ${cardFormat.flashMb} MB build on a ${cardFormat.chipMb} MB card, uploads off`
+      : cardMb
+        ? `, ${cardMb} MB card, up to ${(cardFormat.maxFrames / cardFormat.rate).toFixed(1)} s per track`
+        : '';
     el.textContent = `Firmware: ${d.name} (${MLRC.CODECS[cardFormat.codec].label}, ${+(cardFormat.rate / 1000).toFixed(1)} kHz${ch}${flash})`;
   }
   if (line) {

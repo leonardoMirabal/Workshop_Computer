@@ -415,7 +415,10 @@
    * the version decides: 2.x 12-bit PCM, 1.3.x 6-bit ADPCM at 24 kHz, 1.2.x
    * 4-bit ADPCM at 24 kHz, earlier 4-bit ADPCM at 48 kHz. The 7-slot
    * firmware adds 'FLASH <MB> SLOTS <n> SLOTBYTES <bytes> MAXFRAMES <n>';
-   * without them a track has 312 KB. maxFrames: longest mono track. */
+   * without them a track has 312 KB. maxFrames: longest mono track.
+   * FLASH is the build's layout; 'CHIP <MB>' (later 2.0 builds) is the
+   * card's flash chip as read at boot (0 = unknown). chipTooSmall: a 16 MB
+   * build on a 2 MB card, which refuses every upload. */
   function cardFormatFromInfo(headerParts, firmwareVersion) {
     const token = (name) => {
       const i = headerParts.indexOf(name);
@@ -444,6 +447,8 @@
     maxChannels = Math.min(2, maxChannels);
 
     const flashMb = parseInt(token('FLASH'), 10) || null;
+    const chipMb = parseInt(token('CHIP'), 10) || null;
+    const chipTooSmall = !!(flashMb && chipMb && chipMb < flashMb);
     const slots = parseInt(token('SLOTS'), 10) || null;
     let slotBytes = parseInt(token('SLOTBYTES'), 10);
     if (!(slotBytes > HEADER_SIZE)) slotBytes = flashMb ? slotBytesFor(flashMb) : TRACK_FLASH_SIZE;
@@ -451,7 +456,7 @@
     if (!(frames > 0)) frames = maxFrames(codec, 1, slotBytes);
     return {
       codec, rate, maxChannels, reported: !!reported, supported, reportedCodec: reported || null,
-      flashMb, slots, slotBytes, maxFrames: frames,
+      flashMb, chipMb, chipTooSmall, slots, slotBytes, maxFrames: frames,
     };
   }
 
@@ -462,13 +467,15 @@
    * MLRws 1.2.x and earlier (15_MLRws). */
   const PRODUCTS = { [CODEC_PCM12]: 'MLRws Stereo', [CODEC_ADPCM6]: 'MLRws Mono', [CODEC_ADPCM4]: 'MLRws' };
 
-  /* fmt: from cardFormatFromInfo; version: the FW token. Card size: 2.0
-   * reports its build's flash layout (FLASH); 1.x firmware doesn't, and
-   * keeps its tracks in the first 2 MB on any card. */
+  /* fmt: from cardFormatFromInfo; version: the FW token. Card size: the
+   * chip (CHIP) when the firmware reports it, else the build's flash layout
+   * (FLASH, earlier 2.0 builds); 1.x firmware reports neither, and keeps its
+   * tracks in the first 2 MB on any card. */
   function describeCard(fmt, version) {
     const product = PRODUCTS[fmt.codec] || 'MLRws';
     const name = `${product} ${version || '?'}`;
-    const card = fmt.flashMb ? `${fmt.flashMb} MB card` : null;
+    const cardMb = fmt.chipMb || fmt.flashMb;
+    const card = cardMb ? `${cardMb} MB card` : null;
     const cardText = card || 'card size not reported (this firmware uses 2 MB of any card)';
     const ch = fmt.maxChannels >= 2 ? 'mono or stereo' : 'mono';
     const format = `${CODECS[fmt.codec].label} ${+(fmt.rate / 1000).toFixed(1)} kHz, ${ch}`;
@@ -477,6 +484,12 @@
     const maxText = fmt.maxChannels >= 2
       ? `up to ${secs(mono)} s per track (${secs(maxFrames(fmt.codec, 2, fmt.slotBytes))} s stereo)`
       : `up to ${secs(mono)} s per track`;
+    if (fmt.chipTooSmall) {
+      return {
+        product, name, card, supported: false,
+        summary: `${name} · ${chipTooSmallText(fmt)}`,
+      };
+    }
     if (!fmt.supported) {
       return {
         product, name, card, supported: false,
@@ -484,6 +497,12 @@
       };
     }
     return { product, name, card, supported: true, format, maxText, summary: `${name} · ${cardText} · ${format} · ${maxText}` };
+  }
+
+  /* A build bigger than the card's chip (16 MB firmware on a 2 MB card). */
+  function chipTooSmallText(fmt) {
+    return `${fmt.chipMb} MB program card with the ${fmt.flashMb} MB ${PRODUCTS[fmt.codec] || 'MLRws'} firmware: ` +
+      `use a ${fmt.flashMb} MB card, or MLRws Mono`;
   }
 
   /* Bytes of packed audio for a track of `frames` frames. */
@@ -512,6 +531,7 @@
    * no card identified). -> reason or null (safe to send). */
   function checkUpload(fmt, blob, track) {
     if (!fmt) return 'no card identified yet: connect and wait for its tracks to load';
+    if (fmt.chipTooSmall) return chipTooSmallText(fmt);
     if (!fmt.supported) return `the card stores tracks as ${fmt.reportedCodec}, a format this app doesn't write`;
     if (!(Number.isInteger(track) && track >= 0 && track < 6)) return `no track ${track}`;
     if (!blob || blob.length < HEADER_SIZE) return 'the track has no header';

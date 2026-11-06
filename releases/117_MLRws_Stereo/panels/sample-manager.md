@@ -77,8 +77,8 @@ For each of the six tracks the app shows:
   Computer panel) the speed they were recorded at (e.g. `rec 0.5×`), and the
   track's storage format (e.g. `12-bit PCM 32 kHz mono`). The bottom-right
   corner shows the card's firmware version and format, and on 2.0 the card's
-  flash size (16 MB, from the firmware build) and the longest mono track
-  it holds.
+  flash size (the chip the firmware found at power-up) and the longest mono
+  track it holds.
 
 The **Card** line under the status names the connected card, e.g.
 `MLRws Stereo 2.0.0 · 16 MB card · 12-bit PCM 32 kHz, mono or stereo · up to
@@ -87,9 +87,12 @@ reported (this firmware uses 2 MB of any card) · 6-bit ADPCM 24 kHz, mono`.
 The app only uploads tracks in that card's own format and length: a track
 that doesn't fit is refused before anything is sent. A track whose header is
 damaged shows as unreadable; the other tracks still load, and uploading or
-clearing replaces it. The 16 MB MLRws Stereo firmware on a 2 MB card still
-reports a 16 MB card (it can't tell the app otherwise) but refuses every
-upload; the app then says so.
+clearing replaces it. The 16 MB MLRws Stereo firmware on a 2 MB card refuses
+every upload; it tells the app the chip size, so on connect the Card line
+turns red (`2 MB program card with the 16 MB MLRws Stereo firmware: use a
+16 MB card, or MLRws Mono`) and the app sends no uploads. (Earlier 2.0 test
+builds don't report the chip: there the card refuses the upload and the app
+then says why.)
 
 You can load source audio by clicking **Load Audio** to pick a file, or by
 **dragging an audio file straight onto the track row**. Both work the same
@@ -241,7 +244,7 @@ The sample-manager protocol is framed so Web Serial packet boundaries do not mat
 - The `I` metadata, in full (2.0):
 
   ```
-  MLR1 <stored channels> FW <version> ROT <pct> CV2 LPF|ROT CV1M <mask> CV2M <mask> CODEC PCM12 RATE <Hz> MAXCH <n> FLASH <MB> SLOTS <n> SLOTBYTES <bytes> MAXFRAMES <n>
+  MLR1 <stored channels> FW <version> ROT <pct> CV2 LPF|ROT CV1M <mask> CV2M <mask> CODEC PCM12 RATE <Hz> MAXCH <n> FLASH <MB> CHIP <MB> SLOTS <n> SLOTBYTES <bytes> MAXFRAMES <n>
   T<t> <samples> <bytes> <field 3> <rec shift> <channel> <cv1> <rate mark> <pan> <lpf>
   ...
   END
@@ -254,7 +257,10 @@ The sample-manager protocol is framed so Web Serial packet boundaries do not mat
   for (16 MB), the number of track slots (6 tracks and the spare, 7),
   the bytes per slot (an upload's whole length, header included, may not
   exceed it) and the longest track in mono frames (a stereo track holds
-  half). Earlier firmware doesn't send
+  half). `CHIP` is the card's flash chip in MB as the firmware read it at
+  power-up (0 if the chip didn't answer); a `CHIP` smaller than `FLASH` is
+  the 16 MB build on a 2 MB card, which refuses every upload. Earlier 2.0
+  test builds don't send `CHIP`. Earlier firmware doesn't send
   these tokens; the app then goes by the version (1.3.x: 6-bit ADPCM at
   24 kHz, 1.2.x: 4-bit ADPCM at 24 kHz). Parsers that look tokens up by name,
   as the app always has, read both. On a track line, `<samples>` counts

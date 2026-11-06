@@ -157,10 +157,14 @@ fixture({ name: '2 MB card, MLRws Stereo 2.0.0 (2 MB build)', bin: '2.0.0-2mb', 
   tracks: [[1, 2, 20000]] });
 
 // 2 MB card running the 16 MB MLRws Stereo build: the firmware boots, reports
-// its 16 MB layout and refuses every upload (flash_guard.c chip check)
+// its 16 MB layout and the 2 MB chip (FLASH 16 CHIP 2) and refuses every
+// upload (flash_guard.c chip check); the app says so on connect, in red,
+// and sends no upload
 record(BIN['1.3.1'], fx('2mb-erased'), []);
 fixture({ name: '2 MB card, MLRws Stereo 2.0.0 16 MB build (wrong card)', bin: '2.0.0-16mb', image: fx('2mb-erased'),
-  codec: 'PCM12', flashMb: 16, label: ['MLRws Stereo 2.0.0', '16 MB card'], tracks: [], wrongChip: true });
+  codec: 'PCM12', flashMb: 16, chipMb: 2,
+  label: ['MLRws Stereo 2.0.0', '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card, or MLRws Mono'],
+  tracks: [], wrongChip: true });
 
 // ---- the app in a stub DOM ----
 function fakeElement(id) {
@@ -264,9 +268,13 @@ const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest
     console.log(`  ${cardLine}`);
     console.log(`  ${text('firmware-version')}; status "${status}"`);
     check(run('isSerialConnected()'), `${f.name}: connected (status "${status}")`);
-    check(fmt.codec === f.codec && fmt.flashMb === f.flashMb && fmt.supported, `${f.name}: format ${JSON.stringify(fmt)}`);
+    /* CHIP: the emulated chip on 2.0 (the image's size, or --chip-mb); 1.x doesn't report it */
+    const wantChip = f.chipMb !== undefined ? f.chipMb : f.codec === 'PCM12' ? f.flashMb : null;
+    check(fmt.codec === f.codec && fmt.flashMb === f.flashMb && fmt.chipMb === wantChip && fmt.supported &&
+      fmt.chipTooSmall === !!f.wrongChip, `${f.name}: format ${JSON.stringify(fmt)}`);
     for (const l of f.label) check(cardLine.includes(l), `${f.name}: card line names "${l}": "${cardLine}"`);
-    check(!document.getElementById('card-info').classList.contains('error'), `${f.name}: card line not an error`);
+    const red = document.getElementById('card-info').classList.contains('error');
+    check(red === !!f.wrongChip, `${f.name}: card line ${f.wrongChip ? 'an error on connect' : 'not an error'}`);
     check(text('firmware-version').startsWith(`Firmware: ${f.label[0]}`), `${f.name}: firmware label "${text('firmware-version')}"`);
 
     // tracks as recorded; damaged ones flagged, the rest loaded
@@ -323,12 +331,12 @@ const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest
     const w = await tryWrite(port, target, prep.blob);
     let upload;
     if (f.wrongChip) {
-      check(w.err && /2 MB program card/.test(w.err) && /MLRws Stereo 2\.0\.0/.test(w.err),
-        `${f.name}: card's refusal explained: ${w.err}`);
+      check(w.err && w.err.startsWith('Upload refused') && /2 MB program card/.test(w.err) && w.sent === 0,
+        `${f.name}: upload refused before sending: ${w.err}, sent ${w.sent}`);
       let again = null;
       try { again = await run('cmdInfo()'); } catch (e) { again = e.message; }
-      check(Array.isArray(again) && again.length === 6, `${f.name}: card answers again after its refusal: ${again}`);
-      upload = 'refused by the card (explained)';
+      check(Array.isArray(again) && again.length === 6, `${f.name}: card answers after the refusal: ${again}`);
+      upload = 'refused by the app on connect (2 MB chip)';
     } else {
       check(w.err === null, `${f.name}: upload to track ${target + 1}: ${w.err}`);
       const after = await run('cmdInfo()');

@@ -305,6 +305,22 @@ section('Card format detection (info header)');
   check(/PCM16/.test(C.checkUpload(unknown, C.buildTrackBlob(C.encodeTrack('PCM12', [new Int16Array(10)])), 0)),
     'unknown CODEC: uploads refused');
 
+  // CHIP: the card's flash chip, read at boot (0 = unknown)
+  const chipLine = (flash, chip) => named[3][0].replace(`FLASH 16`, `FLASH ${flash} CHIP ${chip}`);
+  for (const [flash, chip, wantChip, tooSmall, card] of [[16, 16, 16, false, '16 MB card'], [2, 2, 2, false, '2 MB card'],
+    [16, 0, null, false, '16 MB card'], [2, 16, 16, false, '16 MB card'], [16, 2, 2, true, '2 MB program card']]) {
+    const f = fmt(chipLine(flash, chip));
+    const d = C.describeCard(f, '2.0.0');
+    check(f.flashMb === flash && f.chipMb === wantChip && f.chipTooSmall === tooSmall && d.supported === !tooSmall &&
+          d.summary.includes(card), `FLASH ${flash} CHIP ${chip} -> chipMb ${f.chipMb}, ${d.summary}`);
+  }
+  const wrongChip = fmt(chipLine(16, 2));
+  const wrongText = '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card, or MLRws Mono';
+  check(C.describeCard(wrongChip, '2.0.0').summary === `MLRws Stereo 2.0.0 · ${wrongText}`,
+    `16 MB build on a 2 MB chip: "${C.describeCard(wrongChip, '2.0.0').summary}"`);
+  check(C.checkUpload(wrongChip, C.buildTrackBlob(C.encodeTrack('PCM12', [new Int16Array(10)])), 0) === wrongText,
+    '16 MB build on a 2 MB chip: uploads refused');
+
   const f16 = fmt(named[3][0]), f2 = fmt(named[2][0]), f13 = fmt(named[1][0]), f12 = fmt(named[0][0]);
   const mk = (codec, ch, n, bytes = 1 << 30) =>
     C.buildTrackBlob(C.encodeTrack(codec, Array.from({ length: ch }, () => new Int16Array(n))), {}, bytes);
