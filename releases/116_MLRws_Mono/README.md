@@ -1,8 +1,8 @@
 # MLRws Mono
 
-**MLRws Mono 1.3.1, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
+**MLRws Mono 1.3.2, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
 
-MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and changes how the card records and stores audio: tracks are stored as 6-bit ADPCM (instead of 4-bit) at 24 kHz, with less hiss and up to 17.5 s per track; both audio inputs are DC-blocked; grid recordings take Audio In 1 and Audio In 2 summed; there is a direct record flow, overdub on 16-wide grids, an input monitor switch and new filter slots; and 1.3.1 fixes a long list of recording, overdub and flash bugs (see below). Tracks recorded with 1.2.1 don't load (settings carry over). For true stereo tracks on a 16 MB program card, see [MLRws Stereo](../117_MLRws_Stereo).
+MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and changes how the card records and stores audio: tracks are stored as 6-bit ADPCM (instead of 4-bit) at 24 kHz, with less hiss and up to 17.5 s per track; both audio inputs are DC-blocked; grid recordings take Audio In 1 and Audio In 2 summed; there is a direct record flow, overdub on 16-wide grids, an input monitor switch and new filter slots; and 1.3.1 and 1.3.2 fix a long list of recording, overdub and flash bugs (see below). Tracks recorded with 1.2.1 don't load (settings carry over). For true stereo tracks on a 16 MB program card, see [MLRws Stereo](../117_MLRws_Stereo).
 
 **Sample manager:** the hosted MLRws web app only writes the 4-bit tracks of 1.2.1. Use the web editor of the [MLRws Stereo](../117_MLRws_Stereo) card page instead (the Web Editor button there, or [`117_MLRws_Stereo/web`](../117_MLRws_Stereo/web) run locally): it reads and writes MLRws Mono 1.3.x cards (6-bit ADPCM) too.
 
@@ -19,6 +19,13 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 - [ADPCM](https://en.wikipedia.org/wiki/Adaptive_differential_pulse-code_modulation-based) audio encoding, further reducing the number of bits needed to store a sample of audio (technically MLRws stores 6 bits per sample since 1.3.0, 4 before). This is the same tech that Brian Dorsey's excellent [Backyard Rain](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/42_backyard_rain) card uses for playback. I also noticed working on this project that ADPCM has additional compression, saturation, and noise-removal characteristics that I kind of love the sound of.
 
 - USB Serial host-mode communication with a monome or DIY grid device via the monome mext [serial protocol](https://monome.org/docs/serialosc/serial.txt). You plug a grid right into the front of the computer. I'm hoping that the code for this problems can be leveraged to create more cards that have grid interfaces. [There is a detailed monome device protocol api doc here for those interested](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid-api.md)
+
+## What's new in 1.3.2
+
+Bug fixes. Tracks and settings from 1.3.x carry over.
+
+- The arm key's output (col 0 = Audio Out 1, col 1 = Audio Out 2) now always decides where the track plays. Picking it on an empty track that listens moves the monitor there at once; switching it during a take moves the take; and an overdub armed with the other key (or with one key on an A+B track) moves the track to that side when it starts. Before, the track kept its old pan: an A+B track overdubbed on col 0 played on both outputs, and a lane switch during a take or overdub didn't change the output.
+- A track is still one mono recording: col 0 and col 1 pick where it plays, they don't hold two separate takes. In Replace mode a new take replaces the whole track; in Overdub mode it's layered onto it.
 
 ## What's new in 1.3.1
 
