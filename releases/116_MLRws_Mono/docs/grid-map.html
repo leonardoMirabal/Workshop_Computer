@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLRws Grid Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: hardware grid on the left as the instrument, a detail panel beside it, value tables below. */
+:root{
+  --bg:#eef0ec; --surface:#f8f9f6; --ink:#1d2320; --muted:#5b6660; --rule:#d3d8d2;
+  --accent:#c4561f; --new:#2f7d5b;
+  --case:#26292a; --case-edge:#3a3e3f; --key:#3b3f40; --key-ink:#c9cfcb;
+  --g-nav:#e8e6df; --g-arm:#ff8a3d; --g-mix:#7cc4ff; --g-rev:#c79bff; --g-speed:#7ee0b0;
+  --g-play:#ffd34d; --g-pat:#f2a7c8; --g-rec:#9fd6d0; --g-del:#ff5f5f; --g-master:#b9c2bd; --g-scrub:#a8d47a; --g-flow:#5fe08f; --g-none:#4a4f50;
+  --display:"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body:"Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141716; --surface:#1c201e; --ink:#e4e8e5; --muted:#99a39d; --rule:#2e3431;
+  --accent:#ff8a4c; --new:#5fd39b; --case:#0e1010; --case-edge:#2a2e2e; --key:#2d3132; --key-ink:#b9c0bc; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#141716; --surface:#1c201e; --ink:#e4e8e5; --muted:#99a39d; --rule:#2e3431;
+  --accent:#ff8a4c; --new:#5fd39b; --case:#0e1010; --case-edge:#2a2e2e; --key:#2d3132; --key-ink:#b9c0bc; color-scheme:dark }
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+header{display:flex;flex-direction:column;gap:6px}
+h1{font-family:var(--display);font-weight:700;font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);max-width:70ch;margin:0}
+.badge{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--new);border:1px solid currentColor;border-radius:4px;padding:0 5px;vertical-align:2px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{font:inherit;font-size:14px;border:0;background:transparent;color:var(--ink);padding:7px 14px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.label-small{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.stage{display:grid;grid-template-columns:max-content minmax(280px,1fr);gap:24px;align-items:start}
+@media (max-width:1120px){.stage{grid-template-columns:minmax(0,1fr)}}
+.gridbox{overflow-x:auto;min-width:0}
+.case{background:var(--case);border:1px solid var(--case-edge);border-radius:14px;padding:16px;display:inline-block;min-width:100%}
+.colnums,.board{display:grid;gap:5px}
+.colnums{margin-bottom:6px}
+.colnums span{font-family:var(--mono);font-size:10px;color:#7d8682;text-align:center}
+.rowwrap{display:flex;gap:8px;align-items:stretch}
+.rownums{display:grid;gap:5px}
+.rownums span{font-family:var(--mono);font-size:10px;color:#7d8682;display:flex;align-items:center;justify-content:flex-end;width:34px}
+.key{width:38px;height:38px;border-radius:6px;border:0;background:var(--key);cursor:pointer;position:relative;padding:0;
+  box-shadow:inset 0 -2px 0 rgba(0,0,0,.35)}
+.key .glow{position:absolute;inset:7px;border-radius:4px;background:var(--c);opacity:var(--o,.85);
+  box-shadow:0 0 10px color-mix(in srgb,var(--c) 60%,transparent)}
+.key .tx{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:9px;font-weight:600;color:#161818;line-height:1;text-align:center;pointer-events:none}
+.key.dim .glow{opacity:.18;box-shadow:none}
+.key.dim .tx{color:var(--key-ink);opacity:.55}
+.key:hover,.key:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.key.sel{outline:2px solid var(--accent);outline-offset:2px}
+.key.peer{outline:1px dashed #fff8;outline-offset:1px}
+.key .nw{position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:var(--g-flow);box-shadow:0 0 4px var(--g-flow)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:12px}
+.legend span{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#b8c0bc}
+.legend i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.panel h2{font-family:var(--display);font-size:22px;margin:0;line-height:1.15;text-wrap:balance}
+.panel .where{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.panel p{margin:0}
+.panel ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
+.kv dt{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.kv dd{margin:0;font-variant-numeric:tabular-nums}
+.vals{display:flex;flex-wrap:wrap;gap:6px}
+.vals span{font-family:var(--mono);font-size:12px;border:1px solid var(--rule);border-radius:5px;padding:2px 7px;background:var(--bg)}
+section h2.sec{font-family:var(--display);font-size:24px;margin:0 0 12px}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:16px 18px;min-width:0}
+.card h3{font-family:var(--display);font-size:17px;margin:0 0 10px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.note{font-size:13px;color:var(--muted);max-width:80ch}
+@media (prefers-reduced-motion:no-preference){.key .glow{transition:opacity .15s}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <span class="label-small">MLRws · fork branch mlrws-ab-input-monitor-off</span>
+    <h1>MLRws Grid Map</h1>
+    <p class="sub">Every key on the grid and the values behind it. Pick a grid size and page, then click a key. Items marked <span class="badge">new</span> come from your fork: 24 kHz 6-bit, In 1 + In 2 summed, monitor on/off key, Direct record flow, overdub.</p>
+  </header>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Grid size">
+      <button id="sz16" aria-pressed="true">16 × 8</button>
+      <button id="sz8" aria-pressed="false">8 × 8</button>
+    </div>
+    <div class="seg" role="group" aria-label="Page">
+      <button id="pgrec" aria-pressed="true">REC page</button>
+      <button id="pgcut" aria-pressed="false">CUT page</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="gridbox">
+      <div class="case">
+        <div class="rowwrap"><div style="width:34px"></div><div class="colnums" id="colnums"></div></div>
+        <div class="rowwrap"><div class="rownums" id="rownums"></div><div class="board" id="board" role="grid" aria-label="Grid keys"></div></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+
+  <section>
+    <h2 class="sec">Values</h2>
+    <div class="tables">
+      <div class="card"><h3>Settings you toggle <span class="badge">new</span></h3><div class="tbl"><table>
+        <tr><th>Setting</th><th>How</th><th>Values</th></tr>
+        <tr><td>Input monitor</td><td>Row 0, col 15 (16-wide). 8×8: hold DELETE + REC page key</td><td>Lit = on: In 1 + In 2 summed on both outputs, armed or not. Dim = off. Default on. The REC key confirms: 3 quick flashes = on, 1 long = off.</td></tr>
+        <tr><td>Record flow</td><td>Row 0, col 2</td><td>Lit = Direct (tap records). Dim = Switch (arm + switch). Default Direct.</td></tr>
+        <tr><td>Record mode</td><td>Row 0, col 3 (16-wide)</td><td>Dim = Replace. Lit = Overdub (layer onto the track's audio). Default Replace.</td></tr>
+        <tr><td>Track input and lane</td><td>REC arm keys</td><td>Every grid take records In 1 + In 2 summed (mono). The arm key picks the lane: col 0 = Out 1, col 1 = Out 2, both keys = both outputs.</td></tr>
+      </table></div><p class="note">The settings are saved and survive power cycles. Patterns and recalls never change them. Scenes saved with Armed or Always monitor load as on; older scenes load in Direct flow once.</p></div>
+
+      <div class="card"><h3>Recording</h3><div class="tbl"><table>
+        <tr><th>What</th><th>Value</th></tr>
+        <tr><td>Sample rate</td><td class="n">24 kHz <span class="badge">new</span></td></tr>
+        <tr><td>Storage</td><td>6-bit ADPCM, mono (less hiss than 4-bit; takes from older firmware load empty)</td></tr>
+        <tr><td>Max length per track (1×)</td><td class="n">17.5 s</td></tr>
+        <tr><td>Record speed</td><td>Follows the speed slot, capped at 1×</td></tr>
+        <tr><td>Pre-roll <span class="badge">new</span></td><td class="n">10 ms</td></tr>
+        <tr><td>Auto-trigger threshold <span class="badge">new</span></td><td class="n">−18 dBFS (raw input, before Knob X)</td></tr>
+        <tr><td>Hold-off after arming <span class="badge">new</span></td><td class="n">50 ms</td></tr>
+        <tr><td>Wait after a take (flash write)</td><td class="n">≈ 0.5 s</td></tr>
+        <tr><td>Overdub take <span class="badge">new</span></td><td>whole-track passes from the start, 1× forward, no loop, track ≥ 2 s</td></tr>
+      </table></div></div>
+
+      <div class="card"><h3>Mixer slots (REC cols 2–6, 16-wide)</h3><div class="tbl"><table>
+        <tr><th>Col</th><th>Level</th></tr>
+        <tr><td class="n">2</td><td class="n">≈ +3 dB</td></tr>
+        <tr><td class="n">3</td><td class="n">0 dB (unity, default)</td></tr>
+        <tr><td class="n">4</td><td class="n">−6 dB</td></tr>
+        <tr><td class="n">5</td><td class="n">−12 dB</td></tr>
+        <tr><td class="n">6</td><td>silent</td></tr>
+      </table></div></div>
+
+      <div class="card"><h3>Filter (hold reverse, cols 2–6, 16-wide) <span class="badge">new</span></h3><div class="tbl"><table>
+        <tr><th>Col</th><th>Cutoff</th></tr>
+        <tr><td class="n">2</td><td class="n">600 Hz</td></tr>
+        <tr><td class="n">3</td><td class="n">1.5 kHz</td></tr>
+        <tr><td class="n">4</td><td class="n">4 kHz</td></tr>
+        <tr><td class="n">5</td><td class="n">8 kHz (default on every track)</td></tr>
+        <tr><td class="n">6</td><td>open (no filtering)</td></tr>
+      </table></div><p class="note">4-pole ladder low-pass. Glides 500 ms per key, about 2 s from darkest to open. The 8 kHz default takes the top off the recording hiss (8–16 dB less above 10 kHz); pick open for full brightness.</p></div>
+
+      <div class="card"><h3>Speed slots</h3><div class="tbl"><table>
+        <tr><th>16-wide col</th><th>8×8 col</th><th>Speed</th><th>Interval</th></tr>
+        <tr><td class="n">8</td><td class="n">2</td><td class="n">¼×</td><td>−2 oct</td></tr>
+        <tr><td class="n">9</td><td class="n">3</td><td class="n">½×</td><td>−1 oct</td></tr>
+        <tr><td class="n">10</td><td class="n">–</td><td class="n">⅔×</td><td>−5th</td></tr>
+        <tr><td class="n">11</td><td class="n">4</td><td class="n">1×</td><td>unison</td></tr>
+        <tr><td class="n">12</td><td class="n">–</td><td class="n">3/2×</td><td>+5th</td></tr>
+        <tr><td class="n">13</td><td class="n">5</td><td class="n">2×</td><td>+1 oct</td></tr>
+        <tr><td class="n">14</td><td class="n">6</td><td class="n">4×</td><td>+2 oct</td></tr>
+      </table></div></div>
+
+      <div class="card"><h3>Pan (16-wide)</h3><div class="tbl"><table>
+        <tr><th>What</th><th>Value</th></tr>
+        <tr><td>Positions</td><td class="n">13, equal-power</td></tr>
+        <tr><td>Pan mode keys</td><td>cols 2–7 → Out 1, 8–9 centre, 10–15 → Out 2</td></tr>
+        <tr><td>Glide</td><td class="n">100 ms/step, ≈1.2 s full hop</td></tr>
+        <tr><td>CV In 1 offset</td><td class="n">5 V = full width</td></tr>
+        <tr><td>A+B tracks (both arm keys)</td><td>pan ignored, full level on both outputs</td></tr>
+      </table></div></div>
+
+      <div class="card"><h3>Knobs, switch and jacks</h3><div class="tbl"><table>
+        <tr><th>Control</th><th>Role in grid mode</th></tr>
+        <tr><td>Knob Main</td><td>Master volume (last move wins against the grid bar)</td></tr>
+        <tr><td>Knob X</td><td>Input gain and monitor level. Also ±24 semitones on CV Out 1</td></tr>
+        <tr><td>Knob Y</td><td>CV Out 2 release, 10 ms–3 s. Attack (0–1 s) with the switch held Down and nothing armed</td></tr>
+        <tr><td>Switch</td><td>Up/Down starts an armed recording (Switch flow; also works in Direct). Middle stops a switch recording</td></tr>
+        <tr><td>CV In 1 / 2</td><td>Pan offset / filter cutoff or rotation (0 to +5 V)</td></tr>
+        <tr><td>Pulse In 1 / 2</td><td>Loop reset / gated record of the armed track</td></tr>
+        <tr><td>CV Out 1 / 2</td><td>Chromatic pitch from CUT keys / ASR envelope (−1 V rest, ≈ +5 V peak)</td></tr>
+        <tr><td>Pulse Out 1 / 2</td><td>20 ms trigger / gate while a CUT key is held</td></tr>
+      </table></div></div>
+
+      <div class="card"><h3>DELETE combinations</h3><div class="tbl"><table>
+        <tr><th>Hold DELETE +</th><th>Does</th></tr>
+        <tr><td>Pattern key</td><td>Clear that pattern</td></tr>
+        <tr><td>Recall key</td><td>Clear that recall</td></tr>
+        <tr><td>Arm key</td><td>Clear that track's audio</td></tr>
+        <tr><td>REC page key <span class="badge">new</span></td><td>Monitor on / off (same as row 0 col 15)</td></tr>
+        <tr><td>CUT key on a row</td><td>Stop the track; again clears its loop</td></tr>
+        <tr><td>Any key of a group row</td><td>Dissolve that group</td></tr>
+        <tr><td>nothing, 5 s</td><td>Reset REC parameters (not audio, patterns, recalls or master)</td></tr>
+      </table></div></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+  var C = {mon:"--g-rec",nav:"--g-nav",arm:"--g-arm",mix:"--g-mix",rev:"--g-rev",speed:"--g-speed",play:"--g-play",pat:"--g-pat",
+           rcl:"--g-rec",del:"--g-del",master:"--g-master",scrub:"--g-scrub",flow:"--g-flow",none:"--g-none"};
+  var NAMES = {nav:"Page",flow:"Record setting",mon:"Monitor",pat:"Pattern",rcl:"Recall",del:"DELETE",arm:"Arm / input",mix:"Mixer · filter",
+               rev:"Reverse",speed:"Speed",play:"Play",scrub:"Cut / loop",master:"Master",none:"Unused"};
+
+  var info = {
+    recpage:{t:"REC page key",g:"nav",d:"Shows the REC page: arm, input, mixer, reverse, filter, speed, play.",
+      li:["Hold DELETE + this key: input monitor on / off. The page doesn't change. On 8×8 this is the only way. <span class='badge'>new</span>",
+          "Confirmation flashes on this key: 3 quick = on, 1 long = off."]},
+    mon:{t:"Input monitor",g:"mon",n:1,d:"Turns the input monitor on or off. Saved with your settings. 16-wide only; on 8×8 hold DELETE + REC.",
+      li:["Lit = on: you hear In 1 + In 2 summed on both outputs, armed or not.",
+          "Dim = off: the inputs are never heard, even while recording.",
+          "Knob X sets the monitor level (and the input gain).",
+          "The REC key confirms each press: 3 quick flashes = on, 1 long = off."],
+      v:["on (default)","off"]},
+    mode:{t:"Record mode",g:"flow",n:1,d:"Replace or Overdub for the next take. Saved with your settings. 16-wide only.",
+      li:["Dim = Replace: a take records over the track's audio.",
+          "Lit = Overdub: a take on a track with audio layers the input onto it while it plays, in whole-track passes from the start.",
+          "Overdub needs 1× forward, no loop, and a track of at least 2 s. If not, the arm key flickers and nothing records.",
+          "The REC mixer keys of the armed row set how loud the old audio is kept. A stop finishes the pass silently, then writes the track once."],
+      v:["Replace (default)","Overdub"]},
+    cutpage:{t:"CUT page key",g:"nav",d:"Shows the CUT page: each track row is a scrub bar across the audio.",li:[]},
+    flow:{t:"Record flow",g:"flow",n:1,d:"Chooses how recording starts. Saved with your settings.",
+      li:["Dim = Switch flow: arm a track, then move the switch Up or Down.",
+          "Lit = Direct flow (norns-style): tap a track with audio to record, tap again to stop. Tap an empty track and it records when the input passes −45 dBFS (DC offset ignored), also right after a take. During a take, a tap on another track stops it and arms that track in one press.",
+          "The switch and Pulse In 2 still work in Direct flow. Gridless mode isn't affected."],
+      v:["Direct (default)","Switch"]},
+    pat:{t:"Pattern",g:"pat",d:"Timed motion recorder: captures grid gestures and loops them.",
+      li:["Empty slot (dim): press to arm, your next gesture starts recording, press again to loop it.",
+          "Recorded slot: press to start or stop playback. Several can play at once.",
+          "DELETE + key: clear."]},
+    rcl:{t:"Recall",g:"rcl",d:"Instant snapshot of every track's state (position, loop, speed, reverse, level, pan, filter, gate). 16-wide only.",
+      li:["Empty: press to capture. Recorded: press to recall.","Press the active recall again to go back to where you were.","DELETE + key: clear."]},
+    del:{t:"DELETE (ALT)",g:"del",d:"Modifier for clearing and settings. See the DELETE table below.",
+      li:["+ pattern / recall: clear it","+ arm key: clear the track's audio","+ REC page key: monitor on / off <span class='badge'>new</span>","Hold alone 5 s: reset REC parameters"]},
+    none:{t:"Unused key",g:"none",d:"No function on this layout today.",li:[]},
+    master:{t:"Master volume bar",g:"master",d:"Bottom row. Fills right to left with the master level. Press to set it; Knob Main also sets it, and the last move wins.",li:[]},
+    armA:{t:"Arm · lane 1",g:"arm",d:"Col 0. Arms the track on lane 1: it records In 1 + In 2 summed <span class='badge'>new</span> and plays (and monitors) on Out 1 only. When the track isn't armed, cols 0–1 show its pan.",
+      li:["Direct flow (default) <span class='badge'>new</span>: track with audio → tap records (starts on release), tap again stops. Empty track → tap listens (double blink) and records when the input passes −45 dBFS.",
+          "Switch flow: tap to arm (slow flash), then switch Up or Down to record, Middle to stop.",
+          "Hold both arm keys with nothing armed (switch Middle): pan mode. Cols 2–15 become the pan display.",
+          "DELETE + key: clear the track's audio."],
+      v:["armed: slow flash","listening: double blink","recording: fast blink"]},
+    armB:{t:"Arm · lane 2",g:"arm",d:"Col 1 (16-wide). Arms the track on lane 2: it records In 1 + In 2 summed <span class='badge'>new</span> and plays (and monitors) on Out 2 only.",
+      li:["Same as col 0, for Out 2.","Hold one arm key and press the other: both outputs (A+B, pan ignored).","Hard-panned track, Switch flow: a press on the other side's key hops the pan across.","Hold both arm keys with nothing armed (switch Middle): pan mode."]},
+    arm8:{t:"Arm",g:"arm",d:"Col 0 on 8×8. Records In 1 + In 2 summed <span class='badge'>new</span>.",
+      li:["Direct flow (default): tap records or listens, as on 16-wide <span class='badge'>new</span>. Switch flow: tap to arm, switch to record.","DELETE + key: clear the track's audio."]},
+    mix:{t:"Mixer · Filter · Progress",g:"mix",d:"Cols 2–6 have three roles on 16-wide grids.",
+      li:["Normally: track level, ≈ +3 dB, 0 dB (default), −6 dB, −12 dB, silent.",
+          "While holding this row's reverse key: filter cutoff, 600 Hz, 1.5 kHz, 4 kHz, 8 kHz (default), open.",
+          "While the track records: a progress bar of the remaining time.",
+          "In pan mode: part of the pan display."],
+      v:["+3 dB","0 dB","−6 dB","−12 dB","silent"]},
+    rev:{t:"Reverse",g:"rev",d:"Tap to flip playback direction. Bright when reversed.",
+      li:["16-wide: hold (over ≈0.3 s) to show and set the filter on cols 2–6 of that row.","Hold several rows at once to set several filters."]},
+    rev8:{t:"Reverse",g:"rev",d:"Col 1 on 8×8. Tap to flip playback direction. No filter on 8×8.",li:[]},
+    speed:{t:"Speed",g:"speed",d:"Seven speed slots around 1×. Recording follows slower slots, capped at 1×.",li:[],
+      v:["¼×","½×","⅔×","1×","3/2×","2×","4×"]},
+    speed8:{t:"Speed",g:"speed",d:"Five speed slots on 8×8.",li:[],v:["¼×","½×","1×","2×","4×"]},
+    play:{t:"Play",g:"play",d:"Right column. Tap to start or stop the track.",
+      li:["Long press: gated playback (the track plays only while a CUT key is held).",
+          "Hold two or more populated play keys: make a choke group. DELETE + a member row dissolves it."]},
+    scrub:{t:"Cut / loop",g:"scrub",d:"Each column is a position in the track's audio, left (start) to right (end).",
+      li:["Tap: jump the playhead there and play.","Hold 2+ keys on a row: loop between the lowest and highest.",
+          "Tap one key: clear the loop and cut there.","DELETE + key: stop the track; again clears the loop.",
+          "Empty rows are a chromatic CV keyboard (CV Out 1 pitch, CV Out 2 envelope, pulse outs)."]}
+  };
+
+  function layout(size,page){
+    var W=size===16?16:8, cells=[];
+    function put(r,c,k,lab,o){cells.push({r:r,c:c,k:k,lab:lab||"",o:o});}
+    // row 0
+    for(var c=0;c<W;c++){
+      var k="none",lab="";
+      if(c===0){k="recpage";lab="REC";}
+      else if(c===1){k="cutpage";lab="CUT";}
+      else if(c===2){k="flow";lab="FLOW";}
+      else if(W===16&&c===3){k="mode";lab="OVR";}
+      else if(W===16&&c===15){k="mon";lab="MON";}
+      else if(W===16&&c>=4&&c<=7){k="pat";lab="P"+(c-3);}
+      else if(W===8&&c>=3&&c<=6){k="pat";lab="P"+(c-2);}
+      else if(W===16&&c>=9&&c<=12){k="rcl";lab="R"+(c-8);}
+      else if(c===(W===16?14:7)){k="del";lab="DEL";}
+      put(0,c,k,lab,(k==="recpage"&&page==="rec")||(k==="cutpage"&&page==="cut")?1:undefined);
+    }
+    for(var r=1;r<=6;r++){
+      for(var c2=0;c2<W;c2++){
+        var kk="none",lb="";
+        if(page==="cut"){kk="scrub";lb=c2===0?"T"+r:"";}
+        else if(W===16){
+          if(c2===0){kk="armA";lb="L1";}
+          else if(c2===1){kk="armB";lb="L2";}
+          else if(c2<=6){kk="mix";lb=["+3","0","−6","−12","×"][c2-2];}
+          else if(c2===7){kk="rev";lb="REV";}
+          else if(c2<=14){kk="speed";lb=["¼","½","⅔","1","3/2","2","4"][c2-8];}
+          else {kk="play";lb="▶";}
+        } else {
+          if(c2===0){kk="arm8";lb="ARM";}
+          else if(c2===1){kk="rev8";lb="REV";}
+          else if(c2<=6){kk="speed8";lb=["¼","½","1","2","4"][c2-2];}
+          else {kk="play";lb="▶";}
+        }
+        put(r,c2,kk,lb);
+      }
+    }
+    for(var c3=0;c3<W;c3++) put(7,c3,"master",c3===0?"MSTR":"",c3>=W/2?.85:.3);
+    return {W:W,cells:cells};
+  }
+
+  var state={size:16,page:"rec",sel:null};
+  try{var s=JSON.parse(localStorage.getItem("mlrws-map")||"null"); if(s){state.size=s.size||16;state.page=s.page||"rec";}}catch(e){}
+
+  var board=document.getElementById("board"), colnums=document.getElementById("colnums"),
+      rownums=document.getElementById("rownums"), panel=document.getElementById("panel"), legend=document.getElementById("legend");
+
+  function render(){
+    var L=layout(state.size,state.page);
+    var tpl="repeat("+L.W+",38px)";
+    board.style.gridTemplateColumns=tpl; colnums.style.gridTemplateColumns=tpl;
+    colnums.innerHTML=""; for(var c=0;c<L.W;c++){var s=document.createElement("span");s.textContent=c;colnums.appendChild(s);}
+    rownums.innerHTML=""; ["nav","1","2","3","4","5","6","master"].forEach(function(t){var s=document.createElement("span");s.textContent=t==="nav"?"row 0":(t==="master"?"row 7":"trk "+t);rownums.appendChild(s);});
+    board.innerHTML="";
+    var used={};
+    L.cells.forEach(function(cell){
+      var it=info[cell.k], b=document.createElement("button");
+      b.className="key"+(cell.k==="none"?" dim":"");
+      b.style.setProperty("--c","var("+C[it.g]+")");
+      if(cell.o!==undefined) b.style.setProperty("--o",cell.o);
+      b.dataset.k=cell.k; b.dataset.r=cell.r; b.dataset.c=cell.c;
+      b.setAttribute("aria-label",it.t+", row "+cell.r+", col "+cell.c);
+      b.innerHTML='<span class="glow"></span><span class="tx">'+cell.lab+'</span>'+(it.n?'<span class="nw"></span>':"");
+      b.addEventListener("click",function(){select(cell);});
+      board.appendChild(b); used[it.g]=1;
+    });
+    legend.innerHTML="";
+    Object.keys(NAMES).forEach(function(g){ if(!used[g])return;
+      var s=document.createElement("span"); s.style.setProperty("--c","var("+C[g]+")");
+      s.innerHTML="<i></i>"+NAMES[g]; legend.appendChild(s);});
+    document.getElementById("sz16").setAttribute("aria-pressed",state.size===16);
+    document.getElementById("sz8").setAttribute("aria-pressed",state.size===8);
+    document.getElementById("pgrec").setAttribute("aria-pressed",state.page==="rec");
+    document.getElementById("pgcut").setAttribute("aria-pressed",state.page==="cut");
+    var start=state.sel && L.cells.find(function(x){return x.k===state.sel.k;});
+    select(start || L.cells.find(function(x){return x.k===(state.page==="rec"?(state.size===16?"armA":"arm8"):"scrub");}));
+    try{localStorage.setItem("mlrws-map",JSON.stringify({size:state.size,page:state.page}));}catch(e){}
+  }
+
+  function select(cell){
+    state.sel=cell;
+    var it=info[cell.k];
+    Array.prototype.forEach.call(board.children,function(b){
+      b.classList.toggle("sel",+b.dataset.r===cell.r&&+b.dataset.c===cell.c);
+      b.classList.toggle("peer",b.dataset.k===cell.k&&!(+b.dataset.r===cell.r&&+b.dataset.c===cell.c)&&cell.k!=="none");
+    });
+    var where = cell.r===0?"Row 0 (top), col "+cell.c : cell.r===7?"Row 7 (bottom), col "+cell.c : "Track "+cell.r+", col "+cell.c;
+    var h='<span class="label-small">'+NAMES[it.g]+'</span><h2>'+it.t+(it.n?' <span class="badge">new</span>':'')+'</h2>'+
+          '<div class="where">'+where+' · '+state.size+'-wide · '+(state.page==="rec"?"REC":"CUT")+' page</div><p>'+it.d+'</p>';
+    if(it.v) h+='<div class="vals">'+it.v.map(function(x){return "<span>"+x+"</span>";}).join("")+'</div>';
+    if(it.li&&it.li.length) h+='<ul>'+it.li.map(function(x){return "<li>"+x+"</li>";}).join("")+'</ul>';
+    if(cell.k==="scrub"){
+      var W=state.size, frac=(cell.c/W*100).toFixed(1), sec=(cell.c/W*17.5).toFixed(1);
+      h+='<dl class="kv"><dt>position</dt><dd>'+frac+'% into the track</dd><dt>on a full 17.5 s track</dt><dd>'+sec+' s</dd></dl>';
+    }
+    if(cell.k==="speed"||cell.k==="speed8"){
+      var sp = cell.k==="speed"?["¼×","½×","⅔×","1×","3/2×","2×","4×"][cell.c-8]:["¼×","½×","1×","2×","4×"][cell.c-2];
+      h+='<dl class="kv"><dt>this key</dt><dd>'+sp+'</dd></dl>';
+    }
+    if(cell.k==="mix"){
+      h+='<dl class="kv"><dt>level</dt><dd>'+["≈ +3 dB","0 dB","−6 dB","−12 dB","silent"][cell.c-2]+'</dd><dt>filter (rev held)</dt><dd>'+["600 Hz","1.5 kHz","4 kHz","8 kHz (default)","open"][cell.c-2]+'</dd></dl>';
+    }
+    panel.innerHTML=h;
+  }
+
+  function bind(id,fn){document.getElementById(id).addEventListener("click",function(){fn();state.sel=null;render();});}
+  bind("sz16",function(){state.size=16;}); bind("sz8",function(){state.size=8;});
+  bind("pgrec",function(){state.page="rec";}); bind("pgcut",function(){state.page="cut";});
+  render();
+})();
+</script>
+</body>
+</html>

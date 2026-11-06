@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLRws Settings Page</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: the grid as the instrument on the left, a detail panel beside it, the settings summary and rules below. Same look as the MLRws Grid Map. */
+:root{
+  --bg:#eef0ec; --surface:#f8f9f6; --ink:#1d2320; --muted:#5b6660; --rule:#d3d8d2;
+  --accent:#c4561f; --new:#2f7d5b; --today:#3d6fb0;
+  --case:#26292a; --case-edge:#3a3e3f; --key:#3b3f40; --key-ink:#c9cfcb;
+  --g-nav:#e8e6df; --g-mon:#9fd6d0; --g-flow:#5fe08f; --g-od:#ff8a3d; --g-dub:#7cc4ff;
+  --g-sync:#ffd34d; --g-clk:#f2a7c8; --g-q:#c79bff; --g-thr:#a8d47a; --g-master:#b9c2bd; --g-del:#ff5f5f;
+  --display:"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body:"Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141716; --surface:#1c201e; --ink:#e4e8e5; --muted:#99a39d; --rule:#2e3431;
+  --accent:#ff8a4c; --new:#5fd39b; --today:#7fa8e6; --case:#0e1010; --case-edge:#2a2e2e; --key:#2d3132; --key-ink:#b9c0bc; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#141716; --surface:#1c201e; --ink:#e4e8e5; --muted:#99a39d; --rule:#2e3431;
+  --accent:#ff8a4c; --new:#5fd39b; --today:#7fa8e6; --case:#0e1010; --case-edge:#2a2e2e; --key:#2d3132; --key-ink:#b9c0bc; color-scheme:dark }
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+header{display:flex;flex-direction:column;gap:6px}
+h1{font-family:var(--display);font-weight:700;font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);max-width:72ch;margin:0}
+.badge{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  border:1px solid currentColor;border-radius:4px;padding:0 5px;vertical-align:2px;white-space:nowrap}
+.badge.new{color:var(--new)} .badge.today{color:var(--today)}
+.label-small{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button,.btn{font:inherit;font-size:14px;border:0;background:transparent;color:var(--ink);padding:7px 14px;cursor:pointer}
+.btn{border:1px solid var(--rule);border-radius:8px;background:var(--surface)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.stage{display:grid;grid-template-columns:max-content minmax(280px,1fr);gap:24px;align-items:start}
+@media (max-width:1120px){.stage{grid-template-columns:minmax(0,1fr)}}
+.gridbox{overflow-x:auto;min-width:0}
+.case{background:var(--case);border:1px solid var(--case-edge);border-radius:14px;padding:16px;display:inline-block;min-width:100%}
+.colnums,.board{display:grid;gap:5px}
+.colnums{margin-bottom:6px}
+.colnums span{font-family:var(--mono);font-size:10px;color:#7d8682;text-align:center}
+.rowwrap{display:flex;gap:8px;align-items:stretch}
+.rownums{display:grid;gap:5px}
+.rownums span{font-family:var(--mono);font-size:10px;color:#9aa39f;display:flex;align-items:center;justify-content:flex-end;width:74px;white-space:nowrap}
+.key{width:38px;height:38px;border-radius:6px;border:0;background:var(--key);cursor:pointer;position:relative;padding:0;
+  box-shadow:inset 0 -2px 0 rgba(0,0,0,.35)}
+.key.blank{cursor:default}
+.key .glow{position:absolute;inset:7px;border-radius:4px;background:var(--c);opacity:.85;
+  box-shadow:0 0 10px color-mix(in srgb,var(--c) 60%,transparent)}
+.key .tx{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:8.5px;font-weight:600;color:#161818;line-height:1.05;text-align:center;pointer-events:none;white-space:pre}
+.key.dim .glow{opacity:.2;box-shadow:none}
+.key.dim .tx{color:var(--key-ink);opacity:.6}
+.key:not(.blank):hover,.key:not(.blank):focus-visible{outline:2px solid #fff;outline-offset:1px}
+.key.sel{outline:2px solid var(--accent);outline-offset:2px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:12px}
+.legend span{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#b8c0bc}
+.legend i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.legend i.dimk{opacity:.25}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.panel h2{font-family:var(--display);font-size:22px;margin:0;line-height:1.15;text-wrap:balance}
+.panel .where{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.panel p{margin:0}
+.panel ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.vals{display:flex;flex-wrap:wrap;gap:6px}
+.vals span{font-family:var(--mono);font-size:12px;border:1px solid var(--rule);border-radius:5px;padding:2px 7px;background:var(--bg)}
+.vals span.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+section h2.sec{font-family:var(--display);font-size:24px;margin:0 0 12px}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:16px 18px;min-width:0}
+.card h3{font-family:var(--display);font-size:17px;margin:0 0 10px}
+.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.note{font-size:13px;color:var(--muted);max-width:80ch;margin:0}
+@media (prefers-reduced-motion:no-preference){.key .glow{transition:opacity .15s}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <span class="label-small">MLRws · proposal · not built yet</span>
+    <h1>MLRws Settings Page</h1>
+    <p class="sub">A third grid page that holds every global setting in one place: one row per setting, and the lit key is the current value. Click keys to try it. <span class="badge today">today</span> settings already exist in the fork behind row-0 keys or combos; <span class="badge new">new</span> ones come with Sync (Part G).</p>
+  </header>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Grid size">
+      <button id="sz16" aria-pressed="true">16 × 8</button>
+      <button id="sz8" aria-pressed="false">8 × 8</button>
+    </div>
+    <div class="seg" role="group" aria-label="Page">
+      <button id="pgrec" aria-pressed="true">REC page</button>
+      <button id="pgset" aria-pressed="false">Settings page</button>
+    </div>
+    <button class="btn" id="reset">Reset to defaults</button>
+  </div>
+
+  <div class="stage">
+    <div class="gridbox">
+      <div class="case">
+        <div class="rowwrap"><div style="width:74px"></div><div class="colnums" id="colnums"></div></div>
+        <div class="rowwrap"><div class="rownums" id="rownums"></div><div class="board" id="board" role="grid" aria-label="Settings page keys"></div></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+
+  <section>
+    <h2 class="sec">Current settings</h2>
+    <div class="tables">
+      <div class="card"><h3>What the card would save</h3><div class="tbl"><table id="summary"></table></div></div>
+      <div class="card"><h3>How it fits with the rest</h3><ul>
+        <li><b>Open it:</b> row 0, col 15 on 16-wide (lit while you're on it). On 8×8, hold ALT (col 7) and press CUT (col 1). That combo is free today on both sizes, so it works on 16-wide too.</li>
+        <li><b>Leave it:</b> press REC or CUT on row 0, as for any page.</li>
+        <li><b>Shortcuts stay:</b> row 0 col 2 (flow), col 3 (overdub) and ALT + REC (monitor) keep working. They change the same settings you see here.</li>
+        <li><b>Saving:</b> every change saves with the scene within about 4 s, like today. Nothing to confirm.</li>
+        <li><b>Patterns and recalls:</b> never record or recall these. They're global.</li>
+        <li><b>Gridless:</b> unchanged. It uses whatever was last saved for monitor, and ignores flow, overdub and sync. Pulse In 1 stays reset and Turing clock there.</li>
+        <li><b>Row 7:</b> the master level bar stays on this page too.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="sec">Open points</h2>
+    <div class="tables">
+      <div class="card"><h3>Need your answer</h3><ul>
+        <li>What your clock sends. The four clock-in values on row 4 are a guess: 24 ppqn, 16ths, 8ths, quarters.</li>
+        <li>Quantize grid: Off, 1/16, 1/8, beat, bar. Enough, or do you want 2 bars / 4 bars?</li>
+        <li>Should Overdub work on 8×8 once this page exists? The dub level would then be set here only, since 8×8 REC cols 2–6 are speed.</li>
+      </ul></div>
+      <div class="card"><h3>Costs to check on the rig</h3><ul>
+        <li>RAM: the card runs its code from RAM and sits at 95.4 %. This page is UI code, so it needs a size check.</li>
+        <li>Audio CPU: none for the page itself. Quantize and clock handling run at control rate.</li>
+        <li>Scene: sync, quantize and threshold add one trailing versioned block. Old scenes load with the defaults.</li>
+      </ul></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+  const DEF = {mon:2, flow:1, mode:0, dub:3, sync:0, clk:1, autorst:1, q:0, snap:1, thr:2};
+  let S = Object.assign({}, DEF);
+  let size = 16, sel = null, page = 'rec', altHeld = false;
+
+  // Each setting: row, value labels, key columns per grid size, colour, info.
+  const SET = [
+    {k:'mon', row:1, name:'Monitor', c:'--g-mon', status:'today',
+     vals:['Off','Armed','Always'], short:['OFF','ARM','ALW'], cols16:[0,1,2], cols8:[0,1,2],
+     what:'What you hear from the inputs. Always = norns way: the input is always audible, and armed tracks keep it while recording. Armed = only while a track is armed or recording. Off = never (the card has no analogue through path, so this is the only way to silence it).',
+     today:'ALT + REC on row 0 cycles it, with 3 / 2 / 1 flashes.'},
+    {k:'flow', row:2, name:'Rec flow', c:'--g-flow', status:'today',
+     vals:['Switch','Direct'], short:['SW','DIR'], cols16:[0,1], cols8:[0,1],
+     what:'Direct = norns way: tap the arm key to record a track with audio; an empty track starts on the first audio. Switch = arm, then move the switch (the 1.2.1 way).',
+     today:'Row 0 col 2.'},
+    {k:'mode', row:3, name:'Rec mode', c:'--g-od', status:'today',
+     vals:['Replace','Overdub'], short:['REP','OD'], cols16:[0,1], cols8:[0,1],
+     what:'Overdub adds the input to what is already on the track, pass after pass. Replace records over it. An empty track always records normally.',
+     today:'Row 0 col 3, 16-wide only. 8×8 records in Replace today.'},
+    {k:'dub', row:3, name:'Dub level', c:'--g-dub', status:'today',
+     vals:['0 %','50 %','75 %','90 %','100 %'], short:['0','50','75','90','100'], cols16:[4,5,6,7,8], cols8:[3,4,5,6,7],
+     what:'How much of the old audio each overdub pass keeps. 0 % replaces, 100 % keeps everything. One value for all tracks.',
+     today:'REC page cols 2–6 while a track is armed or overdubbing (16-wide).'},
+    {k:'sync', row:4, name:'Sync', c:'--g-sync', status:'new',
+     vals:['Off','On'], short:['OFF','ON'], cols16:[0,1], cols8:[0,1],
+     what:'On: Pulse In 1 is the clock and Pulse In 2 is reset. Off: Pulse In 1 is loop reset and Pulse In 2 is gated record, as today.',
+     today:'Not in the firmware yet.'},
+    {k:'clk', row:4, name:'Clock in', c:'--g-clk', status:'new',
+     vals:['24 ppqn','16ths','8ths','Quarters'], short:['24\nPPQ','1/16','1/8','1/4'], cols16:[4,5,6,7], cols8:[3,4,5,6],
+     what:'What one pulse on Pulse In 1 means, so beats and bars come out right.',
+     today:'Not in the firmware yet.'},
+    {k:'autorst', row:4, name:'Restart = reset', c:'--g-sync', status:'new',
+     vals:['Off','On'], short:['','RST'], cols16:[9], cols8:[7], toggle:true,
+     what:'When the clock stops for more than about 1 s and then starts again, its first pulse counts as a reset. Pressing play on most sequencers then lines everything up, even with no reset cable.',
+     today:'Not in the firmware yet.'},
+    {k:'q', row:5, name:'Quantize', c:'--g-q', status:'new',
+     vals:['Off','1/16','1/8','Beat','Bar'], short:['OFF','1/16','1/8','BT','BAR'], cols16:[0,1,2,3,4], cols8:[0,1,2,3,4],
+     what:'Cuts, track starts, pattern start and stop, and recall changes wait for the next step of this size. Needs Sync on; with Sync off it does nothing.',
+     today:'Not in the firmware yet.'},
+    {k:'snap', row:5, name:'Snap rec', c:'--g-q', status:'new',
+     vals:['Off','On'], short:['','SNAP'], cols16:[6], cols8:[6], toggle:true,
+     what:'Record start and stop land on the quantize step, so new loops are a whole number of beats. With Direct flow and an empty track, recording starts on the next step after the audio arrives (the 10 ms pre-roll is kept).',
+     today:'Not in the firmware yet.'},
+    {k:'thr', row:6, name:'Auto-rec', c:'--g-thr', status:'new',
+     vals:['−30 dB','−24 dB','−18 dB','−12 dB','−6 dB'], short:['-30','-24','-18','-12','-6'], cols16:[0,1,2,3,4], cols8:[0,1,2,3,4],
+     what:'How loud the input must get before an empty, listening track starts recording (Direct flow). Lower = more sensitive.',
+     today:'Fixed at −18 dB today.'},
+  ];
+
+  const board = document.getElementById('board'), colnums = document.getElementById('colnums'),
+        rownums = document.getElementById('rownums'), panel = document.getElementById('panel'),
+        legend = document.getElementById('legend'), summary = document.getElementById('summary');
+  const ROWNAME_SET = ['row 0 · nav','monitor','rec flow','rec mode','sync','quantize','auto-rec','master'];
+  const ROWNAME_REC = ['row 0 · nav','track 1','track 2','track 3','track 4','track 5','track 6','master'];
+
+  function cols(s){ return size === 16 ? s.cols16 : s.cols8; }
+  // Row 0 is the same on every page: page keys, shortcuts, patterns, recalls, ALT, SET.
+  function navCell(x){
+    const pcs = size === 16 ? 4 : 3, altc = size === 16 ? 14 : 7;
+    if (x === 0) return {nav:'REC', c:'--g-nav', dim: page !== 'rec', info:'rec'};
+    if (x === 1) return {nav:'CUT', c:'--g-nav', dim: true, info:'cut'};
+    if (x === 2) return {nav:'FLOW', c:'--g-flow', dim: S.flow !== 1, info:'flow'};
+    if (x === 3 && size === 16) return {nav:'OD', c:'--g-od', dim: S.mode !== 1, info:'od'};
+    if (x >= pcs && x < pcs + 4) return {nav:'P' + (x - pcs + 1), c:'--g-nav', dim:true, info:'pat'};
+    if (size === 16 && x >= 9 && x <= 12) return {nav:'R' + (x - 8), c:'--g-nav', dim:true, info:'recall'};
+    if (x === altc) return {nav:'ALT', c:'--g-del', dim: !altHeld, info:'alt'};
+    if (size === 16 && x === 15) return {nav:'SET', c:'--g-nav', dim: page !== 'set', info:'set'};
+    return null;
+  }
+  function cell(x, y){
+    if (y === 0) return navCell(x);
+    if (y === 7) return {nav:'', c:'--g-master', dim: x > (size === 16 ? 11 : 5), info:'master'};
+    if (page === 'rec') return {nav:'', c:'--g-master', dim:true, info:'track'};
+    for (const s of SET) {
+      if (s.row !== y) continue;
+      const cs = cols(s), i = cs.indexOf(x);
+      if (i < 0) continue;
+      if (s.toggle) return {s, i:1, on: S[s.k] === 1, label: s.short[1]};
+      return {s, i, on: S[s.k] === i, label: s.short[i]};
+    }
+    return null;
+  }
+
+  function render(){
+    const w = size;
+    board.style.gridTemplateColumns = colnums.style.gridTemplateColumns = `repeat(${w}, 38px)`;
+    rownums.style.gridTemplateRows = board.style.gridTemplateRows = `repeat(8, 38px)`;
+    colnums.innerHTML = Array.from({length:w}, (_, i) => `<span>${i}</span>`).join('');
+    rownums.innerHTML = (page === 'set' ? ROWNAME_SET : ROWNAME_REC).map(n => `<span>${n}</span>`).join('');
+    document.getElementById('pgrec').setAttribute('aria-pressed', page === 'rec');
+    document.getElementById('pgset').setAttribute('aria-pressed', page === 'set');
+    board.innerHTML = '';
+    for (let y = 0; y < 8; y++) for (let x = 0; x < w; x++) {
+      const c = cell(x, y), b = document.createElement('button');
+      b.className = 'key'; b.id = `k${x}_${y}`;
+      if (!c) { b.classList.add('blank'); b.tabIndex = -1; b.setAttribute('aria-label', `col ${x} row ${y}, unused`); board.appendChild(b); continue; }
+      const colour = c.s ? c.s.c : c.c;
+      const lit = c.s ? c.on : !c.dim;
+      b.style.setProperty('--c', `var(${colour})`);
+      if (!lit) b.classList.add('dim');
+      if (sel && sel.x === x && sel.y === y) b.classList.add('sel');
+      const label = c.s ? c.label : c.nav;
+      b.innerHTML = `<span class="glow"></span><span class="tx">${label}</span>`;
+      b.setAttribute('aria-label', c.s ? `${c.s.name}: ${c.s.toggle ? (c.on ? 'on' : 'off') : c.s.vals[c.i]}` : `row 0 ${c.nav || 'master'}`);
+      b.addEventListener('click', () => press(x, y, c));
+      board.appendChild(b);
+    }
+    legend.innerHTML = [['--g-mon','Monitor'],['--g-flow','Rec flow'],['--g-od','Rec mode'],['--g-dub','Dub level'],
+      ['--g-sync','Sync'],['--g-clk','Clock in'],['--g-q','Quantize'],['--g-thr','Auto-rec threshold']]
+      .map(([c, n]) => `<span><i style="--c:var(${c})"></i>${n}</span>`).join('') +
+      `<span><i class="dimk" style="--c:#fff"></i>dim = other values</span>`;
+    renderSummary();
+  }
+
+  function valueText(s){ return s.toggle ? (S[s.k] ? 'On' : 'Off') : s.vals[S[s.k]]; }
+  function renderSummary(){
+    summary.innerHTML = '<tr><th>Setting</th><th>Value</th><th>Default</th><th>Status</th></tr>' +
+      SET.map(s => {
+        const d = s.toggle ? (DEF[s.k] ? 'On' : 'Off') : s.vals[DEF[s.k]];
+        const greyed = (['clk','autorst','q','snap'].includes(s.k) && !S.sync) || (s.k === 'dub' && !S.mode);
+        return `<tr><td>${s.name}</td><td class="n">${valueText(s)}${greyed ? ' <span class="note">(inactive)</span>' : ''}</td><td class="n">${d}</td><td><span class="badge ${s.status}">${s.status}</span></td></tr>`;
+      }).join('');
+  }
+
+  function showSetting(s){
+    const cs = cols(s);
+    const vals = s.toggle
+      ? `<span class="${S[s.k] ? 'on' : ''}">On</span><span class="${S[s.k] ? '' : 'on'}">Off</span>`
+      : s.vals.map((v, i) => `<span class="${S[s.k] === i ? 'on' : ''}">${v}</span>`).join('');
+    const dflt = s.toggle ? (DEF[s.k] ? 'On' : 'Off') : s.vals[DEF[s.k]];
+    let note = '';
+    if (['clk','autorst','q','snap'].includes(s.k) && !S.sync) note = '<p class="note">Inactive until Sync is on (row 4, col 1).</p>';
+    if (s.k === 'dub' && !S.mode) note = '<p class="note">Only used in Overdub mode.</p>';
+    if (s.k === 'mode' && size === 8) note = '<p class="note">On 8×8 this page would be the only place to turn Overdub on. Open point below.</p>';
+    panel.innerHTML = `<span class="where">row ${s.row} · col${cs.length > 1 ? 's' : ''} ${cs.length > 1 ? cs[0] + '–' + cs[cs.length - 1] : cs[0]} · ${size} × 8</span>
+      <h2>${s.name} <span class="badge ${s.status}">${s.status}</span></h2>
+      <p>${s.what}</p>
+      <div class="vals">${vals}</div>
+      <p class="note">Default: ${dflt}. ${s.toggle ? 'Press to switch on or off.' : 'Press a key to choose.'}</p>
+      ${note}
+      <p class="note">Today: ${s.today}</p>`;
+  }
+
+  function howTo(){
+    return size === 16
+      ? 'On a 16-wide grid, press <b>SET</b> (row 0, col 15, top-right corner). Press <b>REC</b> or <b>CUT</b> to go back.'
+      : 'On 8×8, hold <b>ALT</b> (row 0, col 7) and press <b>CUT</b> (row 0, col 1). Press <b>REC</b> or <b>CUT</b> alone to go back. Here: click ALT to hold it, then click CUT.';
+  }
+  function showNav(c){
+    const altc = size === 16 ? 14 : 7;
+    const t = {
+      set: [size === 16 ? 'Settings key' : 'Settings page', size === 16 ? 'row 0 · col 15 · 16-wide' : '8×8 · ALT + CUT', page === 'set' ? 'Lit: you are on the settings page. Press REC or CUT to leave.' : 'Press it to open the settings page. It sits dim on every page, top-right corner.'],
+      rec: ['REC page','row 0 · col 0', page === 'rec' ? 'You are on the REC page. ' + howTo() : 'Back to the REC page. ALT + REC still cycles the monitor from any page.'],
+      cut: ['CUT page','row 0 · col 1','Goes to the CUT page (not drawn in this mockup). Hold ALT and press it to open the settings page instead; that works on both grid sizes.'],
+      alt: ['ALT / DELETE','row 0 · col ' + altc, (altHeld ? 'Held. Now press CUT to open the settings page. ' : 'Hold it and press CUT to open the settings page. ') + 'Its other combos are unchanged.'],
+      flow: ['Rec flow shortcut','row 0 · col 2','Lit = Direct, dim = Switch. Same setting as row 2 of the settings page.'],
+      od: ['Overdub shortcut','row 0 · col 3 · 16-wide','Lit = Overdub, dim = Replace. Same setting as row 3 of the settings page.'],
+      pat: ['Pattern recorder','row 0','Unchanged.'],
+      recall: ['Recall slot','row 0 · 16-wide','Unchanged.'],
+      track: ['Track rows','REC page rows 1–6','Arm, mixer, reverse/filter, speed and play, unchanged. Not drawn here; see the grid map.'],
+      master: ['Master level','row 7','The master bar is on every page, the settings page too.'],
+    }[c.info];
+    panel.innerHTML = `<span class="where">${t[1]}</span><h2>${t[0]}</h2><p>${t[2]}</p>`;
+  }
+
+  function go(p){ page = p; altHeld = false; sel = null; render(); }
+  function press(x, y, c){
+    sel = {x, y};
+    if (c.s) {
+      if (c.s.toggle) S[c.s.k] = S[c.s.k] ? 0 : 1; else S[c.s.k] = c.i;
+      render(); showSetting(c.s); return;
+    }
+    if (c.info === 'set') { go('set'); showNav(c); return; }
+    if (c.info === 'rec') { go('rec'); showNav(c); return; }
+    if (c.info === 'cut') {
+      if (altHeld) { go('set'); showNav({info:'set'}); panel.innerHTML += '<p class="note">Opened with ALT + CUT.</p>'; return; }
+      render(); showNav(c); return;
+    }
+    if (c.info === 'alt') { altHeld = !altHeld; render(); showNav(c); return; }
+    if (c.info === 'flow') { S.flow = S.flow ? 0 : 1; }
+    if (c.info === 'od') { S.mode = S.mode ? 0 : 1; }
+    render(); showNav(c);
+  }
+
+  function setSize(n){
+    size = n; sel = null; altHeld = false;
+    document.getElementById('sz16').setAttribute('aria-pressed', n === 16);
+    document.getElementById('sz8').setAttribute('aria-pressed', n === 8);
+    render(); showNav({info:'rec'});
+  }
+  document.getElementById('sz16').addEventListener('click', () => setSize(16));
+  document.getElementById('sz8').addEventListener('click', () => setSize(8));
+  document.getElementById('pgrec').addEventListener('click', () => { go('rec'); showNav({info:'rec'}); });
+  document.getElementById('pgset').addEventListener('click', () => { go('set'); showNav({info:'set'}); });
+  document.getElementById('reset').addEventListener('click', () => { S = Object.assign({}, DEF); render(); showNav({info: page === 'set' ? 'set' : 'rec'}); });
+
+  render();
+  showNav({info:'rec'});
+})();
+</script>
+
+</body>
+</html>
