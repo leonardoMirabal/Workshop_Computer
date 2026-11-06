@@ -3192,9 +3192,14 @@ private:
 		} else if (track >= 0 && !mlr_tracks[track].channel_user_chosen) {
 			bool a1 = Connected(Input::Audio1);
 			bool a2 = Connected(Input::Audio2);
+			bool lane_pan = mlr_tracks[track].lane_pan_pending;
 			if (a1 && a2 && small_grid_) mlr_set_recorded_channel(track, MLR_CH_AB);
 			else if (a1 && !a2)          mlr_set_recorded_channel(track, MLR_CH_A);
 			else if (!a1 && a2)          mlr_set_recorded_channel(track, MLR_CH_B);
+			/* Only an arm key moves a track with audio for its overdub;
+			 * the plug auto-pick leaves it where it plays. */
+			if (mlr_tracks[track].has_content)
+				mlr_tracks[track].lane_pan_pending = lane_pan;
 		}
 	}
 

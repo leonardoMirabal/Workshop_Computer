@@ -395,6 +395,8 @@ typedef struct {
 	uint8_t        rate_mark;            /* Header rate_mark, persisted as-is. */
 	int16_t        pan_cv_q8;            /* CV In 1 offset, 1/256 steps; held, not saved */
 	bool           pan_keep;             /* pan set by the sample manager: survives the rescan */
+	bool           lane_pan_pending;     /* RAM-only: a lane picked on the track's audio; its
+	                                      * next overdub moves it to that lane's side */
 	uint8_t        lpf_slot;             /* 0..MLR_LPF_OPEN (scene) */
 	uint16_t       lpf_g4, lpf_r;        /* G^4 and 1 / (1 + G^4), Q15: zero-delay feedback solve */
 	bool           cv1_pitch_enabled;    /* true = cut keys on this row update CV1 pitch. */

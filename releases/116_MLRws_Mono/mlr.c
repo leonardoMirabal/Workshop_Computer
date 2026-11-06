@@ -1084,6 +1084,7 @@ void __not_in_flash_func(mlr_set_pan)(int track, int pan)
 	if (pan >  MLR_PAN_STEPS) pan =  MLR_PAN_STEPS;
 	mlr_track_t *tr = &mlr_tracks[track];
 	tr->pan = (int8_t)pan;
+	tr->lane_pan_pending = false;
 	/* Playing tracks glide there one step per 100 ms (mix_track_route); a
 	 * stopped track has nothing audible to glide, so it lands now. */
 	if (!tr->playing) tr->pan_pos = pan * (1 << 20);
@@ -1265,9 +1266,21 @@ void __not_in_flash_func(mlr_set_recorded_channel)(int track, uint8_t channel)
 	 * output, so there's nothing audible to fade. A+B forces unity gains, so
 	 * refresh them on every change (pan_slew smooths a playing track). */
 	if (mlr_pan_enabled || !tr->has_content || !tr->playing || tr->stop_pending) {
+		/* A lane picked on a track without audio yet (armed, listening, or
+		 * a take in progress) or during its overdub moves it to that lane's
+		 * side, so the monitor and the take play where the lit key says. On
+		 * a track with audio it waits for the overdub it arms (a new take
+		 * sets the pan anyway; a pan set meanwhile wins). */
+		bool changed = mlr_pan_enabled && tr->recorded_channel != channel;
+		bool lane_pick = changed && (!tr->has_content || track == mlr_od_track);
 		tr->recorded_channel = channel;
 		tr->channel_swap_pending = false;
-		pan_update_gains(tr);
+		if (lane_pick) {
+			mlr_set_pan(track, mlr_pan_default(track));
+		} else {
+			if (changed) tr->lane_pan_pending = true;
+			pan_update_gains(tr);
+		}
 		return;
 	}
 
@@ -1770,6 +1783,9 @@ bool __not_in_flash_func(mlr_overdub_start)(int track)
 {
 	if (!mlr_overdub_allowed(track)) return false;
 	mlr_track_t *tr = &mlr_tracks[track];
+	/* The arm key picked another lane: the track (and the monitor) goes to
+	 * that side, as a new take would. */
+	if (tr->lane_pan_pending) mlr_set_pan(track, mlr_pan_default(track));
 
 	/* Core 1 stops rotating and previewing this track's wraps (the wrap
 	 * crossfade skips samples the pass must encode) before any seek below. */
@@ -2836,7 +2852,7 @@ void __not_in_flash_func(mlr_clear_track)(int track)
 	tr->volume_frac = 256;
 	tr->volume_target = 256;
 	tr->recorded_channel    = 0;
-	tr->pan = -MLR_PAN_STEPS; tr->pan_cv_q8 = 0; tr->pan_keep = false;
+	tr->pan = -MLR_PAN_STEPS; tr->pan_cv_q8 = 0; tr->pan_keep = false; tr->lane_pan_pending = false;
 	tr->pan_pos = -MLR_PAN_STEPS * (1 << 20);
 	tr->lpf_slot = MLR_LPF_DEFAULT; lpf_set_coef(tr, lpf_coef[MLR_LPF_DEFAULT]);
 	tr->lpf_pos = tr->lpf_target = (uint32_t)MLR_LPF_DEFAULT << 20;

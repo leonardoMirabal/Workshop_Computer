@@ -87,7 +87,23 @@ int main(int argc, char **argv)
 	fclose(fi);
 	FILE *fo = fopen(argv[3], "wb");
 	bool od = !strcmp(scenario, "overdub"), odj = !strcmp(scenario, "odjunction");
-	bool ods = !strcmp(scenario, "odstall"), anyod = od || odj || ods;
+	bool ods = !strcmp(scenario, "odstall");
+	/* lane scenarios: the arm key's lane (recorded_channel) must route the
+	 * output. lane: picked on the empty track before the take; lanemid:
+	 * switched halfway through the take; odlane: switched as an overdub of a
+	 * lane-1 track starts (else as overdub); odlanearm: picked on the
+	 * lane-1 track just before its overdub starts (the arm key);
+	 * odlaneab: an A+B track overdubbed on lane 1; odpankeep: lane 2
+	 * picked, then the pan set to centre before the overdub (the pan
+	 * wins); odsame: a centred track overdubbed on its own lane (keeps
+	 * centre). */
+	bool lane = !strcmp(scenario, "lane"), lanemid = !strcmp(scenario, "lanemid");
+	bool odl = !strcmp(scenario, "odlane"), odlab = !strcmp(scenario, "odlaneab");
+	bool odla = !strcmp(scenario, "odlanearm"), odpk = !strcmp(scenario, "odpankeep");
+	bool odsm = !strcmp(scenario, "odsame");
+	if (odl || odlab || odla || odpk || odsm) od = true;
+	bool anyod = od || odj || ods;
+	bool anylane = lane || lanemid || odl || odlab || odla || odpk || odsm;
 
 	memset(sim_flash, 0xFF, sizeof(sim_flash));
 	mlr_init();
@@ -95,8 +111,14 @@ int main(int argc, char **argv)
 	settle(1000);
 
 	/* every scenario records the input onto track 1 first */
+	int lane_armed_pan = MLR_PAN_STEPS;  /* lane: the empty track's pan once its lane is picked (the monitor follows it) */
+	if (lane) { mlr_set_recorded_channel(0, MLR_CH_B); lane_armed_pan = mlr_tracks[0].pan; }
+	if (odlab) mlr_set_recorded_channel(0, MLR_CH_AB);
 	mlr_start_record(0);
-	for (long i = 0; i < n; i++) { mlr_record_sample16(in[i]); tick(); }
+	for (long i = 0; i < n; i++) {
+		if (lanemid && i == n / 2) mlr_set_recorded_channel(0, MLR_CH_B);
+		mlr_record_sample16(in[i]); tick();
+	}
 	mlr_stop_record();
 	while (mlr_flushing) tick();
 	settle(2000);
@@ -120,13 +142,18 @@ int main(int argc, char **argv)
 	long od_stop_at = -1, od_junction_at = -1;
 	long stall_at = getenv("SIM_STALL") ? atol(getenv("SIM_STALL")) : 1;  /* odstall: samples after n / 2 */
 	long out_n = anyod ? n * 5 : n * 2;
+	double lane_e[2] = { 0, 0 };  /* Out 1 / Out 2 energy over the last third */
 	for (long i = 0; i < out_n; i++) {
 		if (!strcmp(scenario, "cuts") && i % 4000 == 2000) mlr_cut(0, (int)((i / 4000) * 5 % 16));
 		if (!strcmp(scenario, "speed") && i == out_n / 3) mlr_set_speed_frac(0, 300);
 		if (!strcmp(scenario, "reverse") && i == out_n / 3) mlr_set_reverse(0, true);
 		uint32_t p = mlr_tracks[0].playhead;
 		if (anyod && od_phase == 0 && i == n / 3) {
+			if (odla || odpk) mlr_set_recorded_channel(0, MLR_CH_B);
+			if (odpk || odsm) mlr_set_pan(0, 0);
 			if (!mlr_overdub_start(0)) { fprintf(stderr, "overdub refused\n"); return 3; }
+			if (odl) mlr_set_recorded_channel(0, MLR_CH_B);
+			if (odlab) mlr_set_recorded_channel(0, MLR_CH_A);
 			od_phase = 1;
 		}
 		if (od && od_phase == 1 && mlr_sim_overdub_passes == 2) {
@@ -154,6 +181,7 @@ int main(int argc, char **argv)
 			io_per_sample = 4;
 			od_phase = 3;
 		}
+		if (i >= out_n * 2 / 3) { lane_e[0] += (double)l * l; lane_e[1] += (double)r * r; }
 		int16_t lr[2] = { l, r };
 		fwrite(lr, 2, 2, fo);
 		tick();
@@ -213,6 +241,21 @@ int main(int argc, char **argv)
 		printf(", overdub passes %u commits %u junctions %u (at %ld) starves %u overflows %u erase holds %u",
 		       mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions, od_stop_at,
 		       mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds);
+	if (anylane) {
+		/* lane 2 (Out 2) for lane, lanemid, odlane and odlanearm, lane 1
+		 * (Out 1) for odlaneab: the other output silent, the pan hard to
+		 * that side. odpankeep, odsame: centre, both outputs equal. */
+		bool centre = odpk || odsm;
+		int side = odlab ? 0 : 1;
+		int want_pan = centre ? 0 : side ? MLR_PAN_STEPS : -MLR_PAN_STEPS;
+		bool lane_ok = centre
+			? (lane_e[0] > 0 && lane_e[0] == lane_e[1] && tr->pan == 0)
+			: (lane_e[side] > 0 && lane_e[side ^ 1] <= lane_e[side] * 1e-6 && tr->pan == want_pan &&
+			   (!lane || lane_armed_pan == want_pan));
+		printf("\nlane: pan %d (want %d), armed pan %d, out 1 / out 2 energy %.3g / %.3g",
+		       tr->pan, want_pan, lane_armed_pan, lane_e[0], lane_e[1]);
+		if (!lane_ok) bad = 1;
+	}
 	printf("\n%s\n", bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;
 }

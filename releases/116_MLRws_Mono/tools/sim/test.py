@@ -9,7 +9,8 @@ to within the 6-bit ADPCM error."""
 import subprocess, sys, os, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__))
 RATE = int(os.environ.get("RATE", "24000"))
-SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall"]
+SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall",
+        "lane", "lanemid", "odlane", "odlanearm", "odlaneab", "odpankeep", "odsame"]
 OPEN_MAX_DB = -40.0   # 6-bit ADPCM of a -14 dBFS signal: ~-44 dB
 
 subprocess.run(["make", "-s", "-C", here, f"RATE={RATE}", "sim"], check=True)

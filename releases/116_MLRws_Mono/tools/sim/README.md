@@ -25,6 +25,14 @@ that ends early keeps the old codes and keyframes after that point.
   Afterwards it checks track 1's codes and keyframes in flash against the
   model and prints underruns, page drops and the overdub counters; exit
   status 3 if anything is off.
+- Lane scenarios check that the arm key's lane (`recorded_channel`) routes
+  the output: `lane` (lane 2 picked on the empty track: its pan moves to
+  Out 2 at once, so the monitor follows), `lanemid` (lane switched halfway
+  through the take), `odlane` (switched while an overdub runs),
+  `odlanearm` (picked just before the overdub starts), `odlaneab` (an A+B
+  track overdubbed on lane 1 plays on Out 1 only), `odpankeep` (a pan set
+  after the pick wins) and `odsame` (an overdub on the track's own lane
+  keeps its pan).
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
