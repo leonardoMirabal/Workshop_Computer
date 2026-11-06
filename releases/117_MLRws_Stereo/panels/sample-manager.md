@@ -80,6 +80,17 @@ For each of the six tracks the app shows:
   flash size (16 MB, from the firmware build) and the longest mono track
   it holds.
 
+The **Card** line under the status names the connected card, e.g.
+`MLRws Stereo 2.0.0 · 16 MB card · 12-bit PCM 32 kHz, mono or stereo · up to
+49.1 s per track (24.5 s stereo)` or `MLRws Mono 1.3.1 · card size not
+reported (this firmware uses 2 MB of any card) · 6-bit ADPCM 24 kHz, mono`.
+The app only uploads tracks in that card's own format and length: a track
+that doesn't fit is refused before anything is sent. A track whose header is
+damaged shows as unreadable; the other tracks still load, and uploading or
+clearing replaces it. The 16 MB MLRws Stereo firmware on a 2 MB card still
+reports a 16 MB card (it can't tell the app otherwise) but refuses every
+upload; the app then says so.
+
 You can load source audio by clicking **Load Audio** to pick a file, or by
 **dragging an audio file straight onto the track row**. Both work the same
 way and accept whatever the browser can decode (WAV/AIFF/MP3/FLAC/etc.).

@@ -21,6 +21,20 @@ The app picks the format from the card's info header: firmware 2.0 reports
 the card's flash layout; older firmware doesn't, so its version
 decides. Downloads are decoded by the magic in the track header.
 
+The card line under the status names what is connected: the product by its
+track format (`MLRP` MLRws Stereo, `MLR6` MLRws Mono, `MLR4` MLRws 1.2.x),
+the version, the card size (2.0 reports its build's `FLASH`; 1.x firmware
+doesn't report one and uses the first 2 MB of any card), the format and the
+longest track. Before anything goes to the card, the app checks the track
+against it (`checkUpload` in `codecs.js`): it must be in the card's own
+format, fit its track slot, have no more channels than the card plays, and
+have a header that matches the data; anything else is refused. A card whose
+info header names a track format the app doesn't know gets no uploads.
+
+The firmware can't report the chip itself: a 16 MB MLRws Stereo build on a
+2 MB card says `FLASH 16` and refuses every upload with `ERR`, which the app
+then explains.
+
 ## Files
 
 - `index.html`, `MLRws.js`: the app (UI, Web Serial protocol).
@@ -28,11 +42,22 @@ decides. Downloads are decoded by the magic in the track header.
   parsing, WAV). No DOM, so Node can load it too.
 - `test/run-tests.js`: checks `codecs.js` against the firmware sources
   (builds `test/fw_harness.c` with `cc` around both `mlr.h` files), then runs
-  `test/app-smoke.js` (the app in a stub DOM). Plain Node, no packages:
+  `test/app-smoke.js` (the app in a stub DOM) and `test/card-detect.js`.
+  Plain Node, no packages:
 
   ```
   node releases/117_MLRws_Stereo/web/test/run-tests.js
   ```
+
+- `test/card-detect.js`: the app connects, in a stub DOM, to each firmware's
+  own sample manager (`device_mode.c` and `mlr.c` of `15_MLRws`,
+  `116_MLRws_Mono` and `117_MLRws_Stereo`, built for the host by
+  `test/emu/`) booted from flash images that firmware's engine recorded: 2 MB
+  1.2.1, 2 MB and 16 MB Mono 1.3.1, 16 MB and 2 MB Stereo 2.0.0 (with the
+  7-slot spare map), erased cards, damaged headers, and the 16 MB build on a
+  2 MB card. For each it checks what the app calls the card, that the tracks
+  load, that an upload lands and reads back, and that unsafe uploads are
+  refused before a byte is sent.
 
 ## Running it locally
 

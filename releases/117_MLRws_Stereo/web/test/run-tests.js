@@ -287,6 +287,49 @@ section('Card format detection (info header)');
     slotCases.push(line);
   }
   console.log(`  ${cases.length + slotCases.length} info headers classified`);
+
+  // what the app calls each card, and the uploads it refuses
+  const named = [
+    ['MLR1 1 FW 1.2.1 ROT 100 CV2 LPF CV1M 0 CV2M 0', 'MLRws 1.2.1', 'card size not reported'],
+    ['MLR1 1 FW 1.3.1 ROT 100 CV2 LPF CV1M 0 CV2M 0', 'MLRws Mono 1.3.1', 'card size not reported'],
+    [slotCases[0].replace('2.0.0-dev', '2.0.0').replace('MAXCH 1', 'MAXCH 2'), 'MLRws Stereo 2.0.0', '2 MB card'],
+    [slotCases[1].replace('2.0.0-dev', '2.0.0').replace('MAXCH 1', 'MAXCH 2'), 'MLRws Stereo 2.0.0', '16 MB card'],
+  ];
+  for (const [line, name, card] of named) {
+    const d = C.describeCard(fmt(line), name.split(' ').pop());
+    check(d.supported && d.name === name && d.summary.startsWith(name) && d.summary.includes(card), `"${line}" -> ${d.summary}`);
+  }
+  const unknown = fmt('MLR1 1 FW 3.0.0 CODEC PCM16 RATE 48000 MAXCH 2 FLASH 16');
+  check(!unknown.supported && unknown.reportedCodec === 'PCM16' && !C.describeCard(unknown, '3.0.0').supported,
+    `unknown CODEC: not supported (${C.describeCard(unknown, '3.0.0').summary})`);
+  check(/PCM16/.test(C.checkUpload(unknown, C.buildTrackBlob(C.encodeTrack('PCM12', [new Int16Array(10)])), 0)),
+    'unknown CODEC: uploads refused');
+
+  const f16 = fmt(named[3][0]), f2 = fmt(named[2][0]), f13 = fmt(named[1][0]), f12 = fmt(named[0][0]);
+  const mk = (codec, ch, n, bytes = 1 << 30) =>
+    C.buildTrackBlob(C.encodeTrack(codec, Array.from({ length: ch }, () => new Int16Array(n))), {}, bytes);
+  const ok = mk('PCM12', 2, 1000);
+  check(C.checkUpload(f16, ok, 0) === null && C.checkUpload(f2, ok, 5) === null, 'stereo PCM12 track: ok on 2.0 cards');
+  check(C.checkUpload(null, ok, 0) !== null, 'no card identified: refused');
+  check(C.checkUpload(f16, ok, 6) !== null && C.checkUpload(f16, ok, -1) !== null, 'track out of range: refused');
+  check(C.checkUpload(f13, mk('ADPCM6', 1, 1000), 0) === null && C.checkUpload(f12, mk('ADPCM4', 1, 1000), 0) === null,
+    'ADPCM tracks: ok on their own firmware');
+  for (const [f, codec] of [[f16, 'ADPCM6'], [f16, 'ADPCM4'], [f13, 'PCM12'], [f13, 'ADPCM4'], [f12, 'ADPCM6'], [f12, 'PCM12']]) {
+    check(/this is a .* track; the card/.test(C.checkUpload(f, mk(codec, 1, 1000), 0) || ''), `${codec} track on a ${f.codec} card: refused`);
+  }
+  const s16max = C.maxFrames('PCM12', 2, C.SLOT_BYTES_16MB);
+  check(C.checkUpload(f16, mk('PCM12', 2, s16max), 0) === null, '16 MB stereo track of max length: ok on 16 MB');
+  check(/holds at most 262144/.test(C.checkUpload(f2, mk('PCM12', 2, s16max), 0)), '16 MB stereo track: refused on 2 MB');
+  check(C.checkUpload(f16, mk('PCM12', 2, s16max + 1), 0) !== null, 'one frame over the 16 MB slot: refused');
+  const monoCard = fmt(slotCases[1]);  // MAXCH 1
+  check(/mono tracks only/.test(C.checkUpload(monoCard, mk('PCM12', 2, 100), 0)), 'stereo track on a mono-only card: refused');
+  const lying = mk('PCM12', 1, 1000);
+  new DataView(lying.buffer).setUint32(4, 5000, true);
+  check(/byte count/.test(C.checkUpload(f16, lying, 0)), 'header disagreeing with the audio: refused');
+  // damaged headers in 1.x info lines
+  check(C.trackInfoProblem(f13, { sampleCount: 0x0FFFFFFF, audioBytes: 0x7FFFFFF0, channels: 1 }) !== null &&
+        C.trackInfoProblem(f13, { sampleCount: 24000, audioBytes: 18000, channels: 1 }) === null &&
+        C.trackInfoProblem(f13, { sampleCount: 0, audioBytes: 0, channels: 1 }) === null, 'damaged 1.x header lines flagged');
 }
 
 // ======================================================================
@@ -314,4 +357,12 @@ try {
 } catch (_) {
   smokeOk = false;
 }
-process.exit(failures || !smokeOk ? 1 : 0);
+
+section('Card detection (MLRws.js against the firmwares\' sample managers, card_emu)');
+let detectOk = true;
+try {
+  execFileSync(process.execPath, [path.join(__dirname, 'card-detect.js')], { stdio: 'inherit' });
+} catch (_) {
+  detectOk = false;
+}
+process.exit(failures || !smokeOk || !detectOk ? 1 : 0);

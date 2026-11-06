@@ -10,6 +10,8 @@ body { font-family: monospace; font-size: 14px; padding: 20px; max-width: 900px;
 h1 { margin-bottom: 10px; }
 #status { margin: 10px 0; padding: 8px; border: 1px solid #ccc; }
 #status.error { border-color: #b00020; color: #b00020; }
+#card-info { margin: -4px 0 10px; padding: 6px 8px; border: 1px solid #ccc; border-top: none; font-size: 12px; }
+#card-info.error { border-color: #b00020; color: #b00020; }
 .track { border: 1px solid #ccc; margin: 8px 0; padding: 10px; }
 .track.drag-over { border-color: #1f6feb; background: rgba(31,111,235,0.06); }
 .track-header { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -51,6 +53,7 @@ h1 { margin-bottom: 10px; }
 <h1>MLRws Sample Manager</h1>
 <button id="connect-btn">Connect</button>
 <div id="status">Not connected</div>
+<div id="card-info">Card: not connected</div>
 <div id="card-settings" hidden>
   <div class="cv-row" id="cv1-row" hidden>
     <label>CV In 1</label>
@@ -90,7 +93,7 @@ h1 { margin-bottom: 10px; }
 <div id="tracks"></div>
 <div id="firmware-version">Firmware: --</div>
 
-<script src="codecs.js?v=2.0.0-1"></script>
-<script src="MLRws.js?v=2.0.0-1"></script>
+<script src="codecs.js?v=2.0.0-2"></script>
+<script src="MLRws.js?v=2.0.0-2"></script>
 </body>
 </html>

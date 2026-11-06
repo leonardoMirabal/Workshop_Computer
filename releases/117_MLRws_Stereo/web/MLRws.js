@@ -738,6 +738,9 @@ async function cmdInfo(options = {}) {
   if (!sawEnd) {
     throw new Error('Metadata frame missing END');
   }
+  /* 1.x firmware reports a damaged header as it reads: don't try to load
+   * such a track (its read length is junk), say so instead. */
+  for (const t of tracks) t.problem = MLRC.trackInfoProblem(cardFormat, t);
 
   deviceTrackInfo = tracks;
   const hadPan = cardHasPan;
@@ -948,7 +951,23 @@ async function syncCv1PitchSetting(track, enabled) {
   throw lastError || new Error('Metadata sync failed');
 }
 
+/* Why the card refused a write ('ERR'): the app only sends what the card's
+ * info header allows, so on a 16 MB firmware it is most likely a 2 MB card
+ * (the firmware checks the chip at boot and then refuses every upload). */
+function writeRejectedMessage() {
+  if (cardFormat.flashMb && cardFormat.flashMb > 2) {
+    return `Write rejected by the card. ${MLRC.describeCard(cardFormat, firmwareVersion).name} is the ` +
+      `${cardFormat.flashMb} MB build: on a card with less flash (a 2 MB program card) it refuses every upload. ` +
+      `Use a ${cardFormat.flashMb} MB card, or MLRws Mono on a 2 MB card.`;
+  }
+  return 'Write rejected by device';
+}
+
 async function cmdWrite(track, blob, progressCb) {
+  /* Last check before the card's flash is touched: the blob must be in the
+   * connected card's own format and fit its track slot. */
+  const problem = MLRC.checkUpload(firmwareVersion ? cardFormat : null, blob, track);
+  if (problem) throw new Error('Upload refused: ' + problem);
   await cmdSync();
   const lenBuf = new Uint8Array(4);
   new DataView(lenBuf.buffer).setUint32(0, blob.length, true);
@@ -958,8 +977,17 @@ async function cmdWrite(track, blob, progressCb) {
 
   // Wait for write-ready ACK before streaming data
   const ack = await waitForLine(5000);
-  if (ack === 'BUSY') throw new Error('Device busy');
-  if (ack === 'ERR') throw new Error('Write rejected by device');
+  if (ack === 'BUSY' || ack === 'ERR') {
+    /* The card now discards the next blob.length bytes (device_mode.c
+     * SAMPLE_RX_DRAIN_DATA) and ignores commands until they arrive or 10 s
+     * pass: send them, so it answers again straight away. 0xFF is an
+     * ignored command byte too, should the card not be draining. */
+    const filler = new Uint8Array(4096).fill(0xFF);
+    for (let i = 0; i < blob.length; i += filler.length) {
+      await serialWrite(filler.subarray(0, Math.min(filler.length, blob.length - i)));
+    }
+    throw new Error(ack === 'BUSY' ? 'Device busy' : writeRejectedMessage());
+  }
   if (ack !== 'OK') throw new Error('Unexpected write response: ' + ack);
 
   // Send in chunks
@@ -1074,16 +1102,31 @@ function assertSupportedBrowser() {
   }
 }
 
+/* The bottom-right label and the card line under the status: which
+ * firmware (MLRws Stereo 2.0, MLRws Mono 1.3.x, MLRws 1.2.x), the card
+ * size, the track format and the longest track. */
 function updateFirmwareVersionLabel() {
   const el = document.getElementById('firmware-version');
-  if (!el) return;
-  if (!firmwareVersion) { el.textContent = 'Firmware: --'; return; }
-  const ch = cardFormat.maxChannels >= 2 ? ', stereo' : '';
-  /* 7-slot cards: the flash size and the longest (mono) track */
-  const flash = cardFormat.flashMb
-    ? `, ${cardFormat.flashMb} MB card, up to ${(cardFormat.maxFrames / cardFormat.rate).toFixed(1)} s per track`
-    : '';
-  el.textContent = `Firmware: ${firmwareVersion} (${MLRC.CODECS[cardFormat.codec].label}, ${+(cardFormat.rate / 1000).toFixed(1)} kHz${ch}${flash})`;
+  const line = document.getElementById('card-info');
+  if (!firmwareVersion) {
+    if (el) el.textContent = 'Firmware: --';
+    if (line) { line.textContent = 'Card: not connected'; line.classList.remove('error'); }
+    return;
+  }
+  const d = MLRC.describeCard(cardFormat, firmwareVersion);
+  if (el) {
+    const ch = cardFormat.maxChannels >= 2 ? ', stereo' : '';
+    /* 7-slot cards: the flash size and the longest (mono) track */
+    const flash = cardFormat.flashMb
+      ? `, ${cardFormat.flashMb} MB card, up to ${(cardFormat.maxFrames / cardFormat.rate).toFixed(1)} s per track`
+      : '';
+    el.textContent = `Firmware: ${d.name} (${MLRC.CODECS[cardFormat.codec].label}, ${+(cardFormat.rate / 1000).toFixed(1)} kHz${ch}${flash})`;
+  }
+  if (line) {
+    line.textContent = 'Card: ' + d.summary;
+    if (d.supported) line.classList.remove('error');
+    else line.classList.add('error');
+  }
 }
 
 function setStatus(msg) {
@@ -2054,7 +2097,9 @@ async function refreshInfo(options = {}) {
         if (chSel) chSel.value = t.recordedChannel;
         if (cvSel) cvSel.checked = trackState[t.index].cv1PitchEnabled;
       }
-      if (t.sampleCount > 0) {
+      if (t.problem) {
+        el.textContent = `unreadable (damaged header: ${t.problem}); upload or clear to replace it`;
+      } else if (t.sampleCount > 0) {
         const rate = t.rateMark !== null ? sampleRateForMark(t.rateMark) : getCardSampleRate();
         const dur = (t.sampleCount / rate).toFixed(2);
         const spd = speedShiftToLabel(t.recordSpeedShift);
@@ -2095,12 +2140,14 @@ function decodeTrackBlob(data) {
 async function readAllTracks() {
   if (!port) return;
   const trackInfo = deviceTrackInfo.length === MLR_NUM_TRACKS ? deviceTrackInfo : await cmdInfo();
-  const nonEmptyTracks = trackInfo.filter(t => t.sampleCount > 0);
+  const nonEmptyTracks = trackInfo.filter(t => t.sampleCount > 0 && !t.problem);
+  const unreadable = [];
   let nonEmptyIndex = 0;
 
   for (let t = 0; t < MLR_NUM_TRACKS; t++) {
     const info = trackInfo[t];
-    if (!info || info.sampleCount === 0) {
+    if (info && info.problem) unreadable.push(t + 1);
+    if (!info || info.sampleCount === 0 || info.problem) {
       if (info && info.recordedChannel !== null) {
         trackState[t].recordedChannel = info.recordedChannel;
         trackState[t].cv1PitchEnabled = info.cv1PitchEnabled !== false;
@@ -2143,6 +2190,13 @@ async function readAllTracks() {
         if (attempt < 2) {
           setStatus(`Track ${t + 1} read interrupted, retrying...`);
           await new Promise(r => setTimeout(r, 500));
+        } else if (/^(Invalid read length|Read failed)/.test(e.message)) {
+          /* the card answered, but not with this track: leave it out and
+           * load the rest (a transport error still fails the connection) */
+          console.error(`Track ${t + 1} read failed after 3 attempts:`, e);
+          unreadable.push(t + 1);
+          const el = document.getElementById(`info-${t}`);
+          if (el) el.textContent = `unreadable (${e.message}); upload or clear to replace it`;
         } else {
           console.error(`Track ${t + 1} read failed after 3 attempts:`, e);
           throw e;
@@ -2179,7 +2233,9 @@ async function readAllTracks() {
     drawWaveform(t);
     await yieldToUi();
   }
-  setStatus('All tracks loaded');
+  setStatus(unreadable.length
+    ? `Tracks loaded; track${unreadable.length > 1 ? 's' : ''} ${unreadable.join(', ')} unreadable`
+    : 'All tracks loaded');
 }
 
 /** Update speed dropdowns and heading after connection. */

@@ -424,6 +424,9 @@
     const { maj, min } = parseVersion(firmwareVersion);
     let codec;
     const reported = token('CODEC');
+    /* A track format this app doesn't know (newer firmware): keep a guess
+     * for the display, but write nothing (supported: false). */
+    const supported = !reported || !!CODECS[reported];
     if (reported && CODECS[reported]) codec = reported;
     else if (maj >= 2) codec = CODEC_PCM12;
     else if (maj === 1 && min >= 3) codec = CODEC_ADPCM6;
@@ -446,7 +449,92 @@
     if (!(slotBytes > HEADER_SIZE)) slotBytes = flashMb ? slotBytesFor(flashMb) : TRACK_FLASH_SIZE;
     let frames = parseInt(token('MAXFRAMES'), 10);
     if (!(frames > 0)) frames = maxFrames(codec, 1, slotBytes);
-    return { codec, rate, maxChannels, reported: !!reported, flashMb, slots, slotBytes, maxFrames: frames };
+    return {
+      codec, rate, maxChannels, reported: !!reported, supported, reportedCodec: reported || null,
+      flashMb, slots, slotBytes, maxFrames: frames,
+    };
+  }
+
+  // ---- What the app tells the user about the connected card ----
+
+  /* Product per track format: 'MLRP' tracks are MLRws Stereo (2.0, releases/
+   * 117_MLRws_Stereo), 'MLR6' MLRws Mono (1.3.x, 116_MLRws_Mono), 'MLR4'
+   * MLRws 1.2.x and earlier (15_MLRws). */
+  const PRODUCTS = { [CODEC_PCM12]: 'MLRws Stereo', [CODEC_ADPCM6]: 'MLRws Mono', [CODEC_ADPCM4]: 'MLRws' };
+
+  /* fmt: from cardFormatFromInfo; version: the FW token. Card size: 2.0
+   * reports its build's flash layout (FLASH); 1.x firmware doesn't, and
+   * keeps its tracks in the first 2 MB on any card. */
+  function describeCard(fmt, version) {
+    const product = PRODUCTS[fmt.codec] || 'MLRws';
+    const name = `${product} ${version || '?'}`;
+    const card = fmt.flashMb ? `${fmt.flashMb} MB card` : null;
+    const cardText = card || 'card size not reported (this firmware uses 2 MB of any card)';
+    const ch = fmt.maxChannels >= 2 ? 'mono or stereo' : 'mono';
+    const format = `${CODECS[fmt.codec].label} ${+(fmt.rate / 1000).toFixed(1)} kHz, ${ch}`;
+    const secs = (n) => (n / fmt.rate).toFixed(1);
+    const mono = maxFrames(fmt.codec, 1, fmt.slotBytes);
+    const maxText = fmt.maxChannels >= 2
+      ? `up to ${secs(mono)} s per track (${secs(maxFrames(fmt.codec, 2, fmt.slotBytes))} s stereo)`
+      : `up to ${secs(mono)} s per track`;
+    if (!fmt.supported) {
+      return {
+        product, name, card, supported: false,
+        summary: `${name}: track format ${fmt.reportedCodec} is not one this app knows. Uploads are off; update the app.`,
+      };
+    }
+    return { product, name, card, supported: true, format, maxText, summary: `${name} · ${cardText} · ${format} · ${maxText}` };
+  }
+
+  /* Bytes of packed audio for a track of `frames` frames. */
+  function audioBytesFor(codec, frames, channels = 1) {
+    if (codec === CODEC_PCM12) return pcm12BytesFor(frames * channels);
+    if (codec === CODEC_ADPCM6) return adpcm6BytesFor(frames);
+    return Math.ceil(frames / 2);
+  }
+
+  /* An info-header track line (sampleCount, audioBytes, channels) the card
+   * can't hold: a damaged header. 2.0 firmware checks its headers and
+   * reports those empty; 1.x reports what the header says. -> reason or null. */
+  function trackInfoProblem(fmt, t) {
+    if (!t || !(t.sampleCount > 0)) return null;
+    const ch = t.channels || 1;
+    if (ch > fmt.maxChannels) return `${ch} channels on a ${fmt.maxChannels === 1 ? 'mono' : 'stereo'} card`;
+    const max = maxFrames(fmt.codec, ch, fmt.slotBytes);
+    if (t.sampleCount > max) return `${t.sampleCount} samples, more than a track holds (${max})`;
+    if (!(t.audioBytes > 0) || t.audioBytes > fmt.slotBytes - HEADER_SIZE) return `${t.audioBytes} audio bytes, more than a track holds`;
+    return null;
+  }
+
+  /* Refuse a track blob this card can't take: another firmware's format,
+   * longer than the card's track slot, more channels than it plays, or a
+   * header that disagrees with the data. fmt: from cardFormatFromInfo (null:
+   * no card identified). -> reason or null (safe to send). */
+  function checkUpload(fmt, blob, track) {
+    if (!fmt) return 'no card identified yet: connect and wait for its tracks to load';
+    if (!fmt.supported) return `the card stores tracks as ${fmt.reportedCodec}, a format this app doesn't write`;
+    if (!(Number.isInteger(track) && track >= 0 && track < 6)) return `no track ${track}`;
+    if (!blob || blob.length < HEADER_SIZE) return 'the track has no header';
+    const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+    const codec = codecForMagic(dv.getUint32(0, true));
+    const want = CODECS[fmt.codec];
+    if (codec !== fmt.codec) {
+      const what = codec ? `${CODECS[codec].label} (${PRODUCTS[codec]})` : 'unknown-format';
+      return `this is a ${what} track; the card (${PRODUCTS[fmt.codec]}) stores ${want.label} tracks`;
+    }
+    if (blob.length > fmt.slotBytes) {
+      return `the track takes ${blob.length} bytes; a track on this ${fmt.flashMb ? fmt.flashMb + ' MB ' : ''}card holds at most ${fmt.slotBytes}`;
+    }
+    const frames = dv.getUint32(4, true), audio = dv.getUint32(8, true);
+    const ch = codec === CODEC_PCM12 ? dv.getUint32(12, true) : 1;
+    if (ch < 1 || ch > 2) return `${ch} channels`;
+    if (ch > fmt.maxChannels) return 'a stereo track, but this card plays mono tracks only';
+    const max = maxFrames(codec, ch, fmt.slotBytes);
+    if (frames < 1 || frames > max) return `${frames} frames; a track on this card holds 1 to ${max}`;
+    if (audio !== blob.length - HEADER_SIZE || audio !== audioBytesFor(codec, frames, ch)) {
+      return 'the header\'s byte count disagrees with the audio';
+    }
+    return null;
   }
 
   // ---- Resampling and WAV ----
@@ -510,6 +598,7 @@
     pcm12From16, pcm12At, pcm12Pack, pcm12Encode, pcm12Decode, pcm12BytesFor,
     encodeTrack, buildTrackBlob, parseTrackBlob,
     cardFormatFromInfo, parseVersion,
+    PRODUCTS, describeCard, audioBytesFor, trackInfoProblem, checkUpload,
     resampleTo16, encodeWav,
   };
 });
