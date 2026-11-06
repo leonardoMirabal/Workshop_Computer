@@ -370,8 +370,8 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 		rig_reply(0xEA, w, 33);
 	} break;
 	case 0xE9: {  /* core 1: io_task us, loop us, iterations, io max us, io min us, seek underruns [6],
-	               * seek waits [6] (frames), seek wait episodes, longest seek wait (frames) */
-		uint32_t w[7 + 2 * MLR_NUM_TRACKS] = { mlr_perf_c1_io_us, mlr_perf_c1_loop_us, mlr_perf_c1_iters,
+	               * seek waits [6] (frames), seek wait episodes, longest seek wait (frames), seek yields */
+		uint32_t w[8 + 2 * MLR_NUM_TRACKS] = { mlr_perf_c1_io_us, mlr_perf_c1_loop_us, mlr_perf_c1_iters,
 		                  mlr_perf_c1_io_max_us, mlr_perf_c1_min_us };
 		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 			w[5 + t] = mlr_perf_seek_underruns[t];  /* ring dry with a seek pending */
@@ -379,7 +379,8 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 		}
 		w[5 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_wait_episodes;
 		w[6 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_wait_max;
-		rig_reply(0xE9, w, 7 + 2 * MLR_NUM_TRACKS);
+		w[7 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_yields;  /* a cut left for a refill due (serve_seeks) */
+		rig_reply(0xE9, w, 8 + 2 * MLR_NUM_TRACKS);
 	} break;
 	case 0xED: {  /* TEMP underrun context: first ms after reset, core-1 activity [5], od state [4] */
 		extern volatile uint32_t mlr_perf_ur_doing[5], mlr_perf_ur_od[4], mlr_perf_ur_first_ms;

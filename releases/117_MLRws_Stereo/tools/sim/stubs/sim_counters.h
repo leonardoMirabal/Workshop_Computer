@@ -8,6 +8,9 @@ extern uint32_t mlr_sim_pcm_underruns[6];
  * frames; the current wait's length per track). */
 extern uint32_t mlr_sim_seek_waits[6], mlr_sim_seek_wait_episodes, mlr_sim_seek_wait_max, mlr_sim_seek_wait_run[6];
 extern uint32_t mlr_sim_rec_page_drops;
+/* serve_seeks left a cut pending: a ring due a refill first, or the
+ * call's primes used up (mlr.c SEEKS_PER_CALL). */
+extern uint32_t mlr_sim_seek_yields;
 extern uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 extern uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 extern uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
@@ -21,7 +24,7 @@ extern uint32_t mlr_sim_flash_last_us;
 /* Core 1 read that many bytes of flash: a refill (cached XIP) or a blank
  * check (uncached); the simulated time it takes (sim_timing.h). */
 void mlr_sim_xip_read(uint32_t bytes);
-/* Called before each frame a forward ring fill copies (track, frame index
+/* Called before each frame a ring fill copies (track, frame index
  * in this fill), when set: core 0 acting in the middle of a fill. */
 extern void (*mlr_sim_fill_hook)(int t, uint32_t i);
 void mlr_sim_xip_scan(uint32_t bytes);

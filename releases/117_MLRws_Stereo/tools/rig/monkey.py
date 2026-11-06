@@ -321,6 +321,8 @@ class Monkey:
                        od_idle_wait_active_finish=list(ur[6:10]))
         if c1:
             ctx.update(seek_underruns=list(c1["seek_underruns"]), core1_io_max_us=c1["io_max_us"])
+            if "seek_yields" in c1:
+                ctx.update(seek_yields=c1["seek_yields"])
         if ctx:
             self.log("underrun_context", **ctx)
             print(f"[{self.t():8.1f}s] underrun context: {ctx}")
@@ -339,7 +341,8 @@ class Monkey:
         waits = (c1["seek_wait_episodes"], sum(c1["seek_waits"]))
         if waits != getattr(self, "last_waits", None):
             self.last_waits = waits
-            self.log("seek_waits", episodes=waits[0], frames=c1["seek_waits"], max_ms=round(ms, 2))
+            self.log("seek_waits", episodes=waits[0], frames=c1["seek_waits"], max_ms=round(ms, 2),
+                     **({"yields": c1["seek_yields"]} if "seek_yields" in c1 else {}))
         if ms > SEEK_WAIT_MAX_MS:
             raise Failure(f"a cut waited {ms:.1f} ms silent for core 1 (limit {SEEK_WAIT_MAX_MS:.0f} ms)")
 

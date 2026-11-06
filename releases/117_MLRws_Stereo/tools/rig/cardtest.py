@@ -493,7 +493,7 @@ class FakeCard:
 
     def core1(self):
         return {"io_pct": 12.0, "io_max_us": 900, "idle_call_us": 3, "iters": 1000, "seek_underruns": [0] * 6,
-                "seek_waits": [0] * 6, "seek_wait_episodes": 0, "seek_wait_max": 0}
+                "seek_waits": [0] * 6, "seek_wait_episodes": 0, "seek_wait_max": 0, "seek_yields": 0}
 
     def verify_last(self):
         return dict(off=0, diff=0, blank=0, extra=0, sum_before=0, sum_after=0)

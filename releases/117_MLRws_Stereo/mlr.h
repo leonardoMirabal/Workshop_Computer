@@ -658,6 +658,7 @@ extern volatile uint32_t mlr_perf_pcm_underruns[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_seek_underruns[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_seek_waits[MLR_NUM_TRACKS];  /* frames silent at a cut, waiting for core 1 */
 extern volatile uint32_t mlr_perf_seek_wait_episodes, mlr_perf_seek_wait_max;  /* waits; the longest (frames) */
+extern volatile uint32_t mlr_perf_seek_yields;  /* serve_seeks left a cut for a refill due, or the next call */
 extern volatile uint32_t mlr_perf_reverse_toggle_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_count[MLR_NUM_TRACKS];

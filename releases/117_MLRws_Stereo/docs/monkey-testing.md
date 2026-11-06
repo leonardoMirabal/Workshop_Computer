@@ -263,7 +263,12 @@ Growth of `flash_verify_retries` is a warning.
 On a failure it prints the last 50 actions and exits with status 1. An
 underrun failure first logs `underrun_context`: the card's 0xED reply (the
 first underrun's time, what core 1 and the overdub were doing at each one)
-and the per-track underruns with a seek pending (0xE9).
+and the per-track underruns with a seek pending (0xE9). Since s14 0xE9 also
+counts `seek_yields`: the times core 1 left a pending cut waiting because a
+playing ring was due a refill first (or the call had primed its six cuts).
+Underruns with core 1 in "seek" but none with a seek pending mean the
+rings of the other tracks ran dry while core 1 primed cuts (the fifth card
+run: one 118 ms mlr_io_task call).
 
 ### How to run
 

@@ -211,6 +211,8 @@ class Card:
              "idle_call_us": mn, "iters": n, "seek_underruns": w[5:11]}
         if len(w) >= 19:  # since s12: cuts faded out, silent until core 1 hands them over
             r.update(seek_waits=w[11:17], seek_wait_episodes=w[17], seek_wait_max=w[18])
+        if len(w) >= 20:  # since s14: cuts serve_seeks left pending for a ring due a refill
+            r.update(seek_yields=w[19])
         return r
 
     def profile(self, wait=0.4, core=0):

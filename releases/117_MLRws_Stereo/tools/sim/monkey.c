@@ -62,6 +62,7 @@ uint32_t mlr_sim_pcm_underruns[6];
 void (*mlr_sim_fill_hook)(int t, uint32_t i);
 uint32_t mlr_sim_seek_waits[6], mlr_sim_seek_wait_episodes, mlr_sim_seek_wait_max, mlr_sim_seek_wait_run[6];
 uint32_t mlr_sim_rec_page_drops;
+uint32_t mlr_sim_seek_yields;
 uint32_t mlr_sim_erase_forced;
 uint32_t mlr_sim_takes_behind;
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;

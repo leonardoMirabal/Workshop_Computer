@@ -166,6 +166,7 @@ volatile uint32_t mlr_perf_pcm_underruns[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_seek_underruns[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_seek_waits[MLR_NUM_TRACKS];  /* frames silent at a cut, waiting for core 1 */
 volatile uint32_t mlr_perf_seek_wait_episodes, mlr_perf_seek_wait_max;  /* waits; the longest (frames) */
+volatile uint32_t mlr_perf_seek_yields;  /* serve_seeks left a cut for a ring due a refill, or for the next call */
 static uint16_t perf_seek_wait_run[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_reverse_toggle_avail[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_reverse_handoff_avail[MLR_NUM_TRACKS];
@@ -300,6 +301,7 @@ void MLR_COLD_FUNC mlr_perf_reset(void)  /* core 1 (io_task start) and boot */
 	memset((void *)mlr_perf_seek_underruns, 0, sizeof(mlr_perf_seek_underruns));
 	memset((void *)mlr_perf_seek_waits, 0, sizeof(mlr_perf_seek_waits));
 	mlr_perf_seek_wait_episodes = mlr_perf_seek_wait_max = 0;
+	mlr_perf_seek_yields = 0;
 	memset((void *)mlr_perf_reverse_toggle_avail, 0, sizeof(mlr_perf_reverse_toggle_avail));
 	memset((void *)mlr_perf_reverse_handoff_avail, 0, sizeof(mlr_perf_reverse_handoff_avail));
 	memset((void *)mlr_perf_reverse_handoff_count, 0, sizeof(mlr_perf_reverse_handoff_count));
@@ -4862,6 +4864,7 @@ static void fill_pcm_ring_reverse(int t, uint32_t max_fill)
 		uint32_t win = seam ? seam_window(seam, wrap_start, wrap_end) : 0;
 		uint32_t top = decode_start + chunk;
 		for (uint32_t i = 0; i < chunk; i++) {
+			SIM_FILL_HOOK(t, i);
 			uint32_t f = src + chunk - 1u - i;
 			uint32_t u = top - 1u - i;
 			const uint8_t *from = f < od_below ? od_data : flash_data;
@@ -5390,10 +5393,38 @@ static void handle_seek(int t)
  * ended an overdub waits until the new audio is in flash (until then its
  * last pages are still in the ring); a ring being rebased waits too.
  * Called at the start of mlr_io_task and between its refills, so a cut
- * that comes in meanwhile waits for one refill at most, not all of them. */
+ * that comes in meanwhile waits for one refill at most, not all of them.
+ *
+ * Bounded (the card's fifth monkey run): a pattern replaying recalls sent
+ * a cut every few ms, each served before any refill (a newer one too,
+ * at once), so core 1 stayed 118 ms in one mlr_io_task call priming cuts
+ * while the rings of the tracks no cut was pending on ran dry. Now:
+ * - a ring that is due (refill_due: less than SEEK_YIELD_US left at its
+ *   speed) is refilled first: a cut waits silent (seek_wait_check), a ring
+ *   running dry clicks;
+ * - at most SEEKS_PER_CALL primes per mlr_io_task call (a recall cuts every
+ *   track once); a cut that comes in after waits for the next call. */
+#define SEEK_YIELD_US  12000u
+#define SEEKS_PER_CALL MLR_NUM_TRACKS
+static uint8_t seeks_this_call;
+
+/* A playing track the refill below can take whose ring holds less than
+ * SEEK_YIELD_US at its speed (the refill's own test, mlr_io_task step 3). */
+static bool refill_due(void)
+{
+	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (!tr->has_content || !tr->playing || (tr->fill_seek_pending && !od_seek_held(t)) ||
+		    tr->seek_handoff_pending || tr->seek_xfade_active || ring_rebase[t]) continue;
+		uint32_t need = (uint32_t)(((uint64_t)SEEK_YIELD_US * MLR_SAMPLE_RATE_HZ / 1000000u * tr->speed_frac) >> 8);
+		if (tr->pcm.w - tr->pcm.r < need) return true;
+	}
+	return false;
+}
+
 static void serve_seeks(void)
 {
-	for (int n = 0; n < 2 * MLR_NUM_TRACKS; n++) {
+	for (;;) {
 		int best = -1;
 		uint32_t best_avail = 0, best_speed = 1;
 		bool best_start = true;
@@ -5413,6 +5444,11 @@ static void serve_seeks(void)
 			}
 		}
 		if (best < 0) return;
+		if (seeks_this_call >= SEEKS_PER_CALL || refill_due()) {
+			PERF_COUNT(seek_yields);
+			return;
+		}
+		seeks_this_call++;
 		handle_seek(best);
 	}
 }
@@ -6568,6 +6604,7 @@ void mlr_io_task(void)
 {
 	PERF_SERVICE_RESET_REQUEST();
 	erased_this_call = false;
+	seeks_this_call = 0;
 
 	/* Settings changed from the sample manager: save now that it's done
 	 * with flash (this task doesn't run during a sample-manager session). */
