@@ -1,6 +1,6 @@
 # Plan: A+B summed record input (mono buffer, dual-mono output)
 
-Status: plan only, nothing implemented. Base: local `main` (MLRws 1.2.1).
+Status: implemented in 1.3.0 (this is the original plan; the grid docs describe what shipped). Base: MLRws 1.2.1.
 All line numbers refer to that tree.
 
 ## 1. Goal

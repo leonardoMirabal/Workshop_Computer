@@ -43,11 +43,11 @@ panel:
     - when: { panel: gridless }
       id: AudioIn1
       name: Record In 1 / Track Offset
-      description: Records into the active track when it's the only audio input plugged in. Otherwise it offsets the active-track selection by up to six tracks, wrapping around.
+      description: Record source for the active track (with both inputs plugged, a take records In 1 + In 2 summed, played on both outputs). Patched, it also offsets the active-track selection by up to six tracks, wrapping around.
     - when: { panel: gridless }
       id: AudioIn2
       name: Record In 2 / Speed Mod
-      description: Records into the active track when it's the only audio input plugged in. Otherwise it sets the active track's playback speed, always forward (-6 V is 0.25x, 0 V is 1x, +6 V is 4x).
+      description: Record source for the active track (with both inputs plugged, a take records In 1 + In 2 summed, played on both outputs). Patched, it also sets the active track's playback speed, always forward (-6 V is 0.25x, 0 V is 1x, +6 V is 4x).
     - when: { panel: gridless }
       id: CVIn1
       name: X Mod
@@ -68,11 +68,11 @@ panel:
     - when: { panel: grid }
       id: AudioIn1
       name: Record In 1
-      description: Record source for tracks set to input 1 on the REC page (picked automatically if it's the only input plugged in).
+      description: Record source. Every grid take records Audio In 1 and Audio In 2 summed; plug into either or both. The arm key picks the output.
     - when: { panel: grid }
       id: AudioIn2
       name: Record In 2
-      description: Record source for tracks set to input 2 on the REC page.
+      description: Record source, summed with Audio In 1 in every grid take.
     - when: { panel: grid }
       id: CVIn1
       name: Pan Offset

@@ -2,7 +2,7 @@
 
 **MLRws Stereo 2.0.0, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
 
-MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../116_MLRws_Mono) (1.3.1, mono, 6-bit ADPCM).
+MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../116_MLRws_Mono) (1.3.2, mono, 6-bit ADPCM).
 
 ## About MLRws
 
@@ -18,34 +18,6 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 
 - USB Serial host-mode communication with a monome or DIY grid device via the monome mext [serial protocol](https://monome.org/docs/serialosc/serial.txt). You plug a grid right into the front of the computer. I'm hoping that the code for this problems can be leveraged to create more cards that have grid interfaces. [There is a detailed monome device protocol api doc here for those interested](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid-api.md)
 
-## What's new in 2.0.0
-
-**Breaking change: 2.0 can't read tracks or settings from 1.3.x or earlier firmware.** The track format and the flash layout have changed, so after the update every track loads empty and your settings, patterns and recalls start from their defaults. To keep your tracks, download them as WAVs with the [bundled sample manager](#sample-manager-web-app) *before* you flash 2.0 (it reads 1.3.x cards), then upload them again afterwards.
-
-- **Six true stereo tracks.** Every track can hold two channels: Audio In 1 is its left channel and Audio In 2 its right, played on Audio Out 1 and Audio Out 2. Each track keeps its own cuts, loops, speed, reverse, level, balance, filter and overdub. With only one input plugged when you arm a track, the recording is mono from that input instead, and a mono track holds twice as long as a stereo one.
-- **12-bit PCM at 32 kHz**, no codec. Tracks are stored at 32 kHz (up from 24 kHz), and the input monitor runs at 32 kHz too.
-- **Two input modes: stereo (the default) and dual mono.** Hold the switch **Down** while the Computer powers up to swap them; the mode is saved, so later power-ups keep it. At every power-up the card LEDs show the mode for about a second: all six lit = stereo, left and right columns flashing in turn = dual mono.
-  - **Stereo**: one arm key per track (col 0) on every grid. On 16-wide grids col 1 is the track's **balance** key: hold it and pick the balance on the mixer keys, like the filter on the reverse key. At the centre a stereo track plays both channels at full level. CV In 1 offsets the balance.
-  - **Dual mono**: works like 1.3.x. Each recording is mono from one input, picked with the arm keys (col 0 = Audio In 1, col 1 = Audio In 2, both = A+B on 16-wide grids), with pan mode and the hop on both arm keys.
-  - Tracks keep their own format: a stereo track plays in stereo in either mode.
-- **Seven flash slots: six tracks and a spare.** A new recording (or a copy) is written into the erased spare slot, and only when it's complete does it replace the track's audio. The old slot then becomes the spare and is erased in the background (with erase suspend) while playback carries on. If the power goes out mid-recording, the track comes back with its previous audio. A new take waits until the spare is erased; the arm key flickers fast meanwhile, as while the last take is written.
-- **Overdub passes land in the spare slot too**, so a power loss during an overdub keeps the last complete pass. **An overdub records every loop**, mono and stereo, as in 1.3.x: the next pass starts at the loop point right after the last one, while the card erases the flash it is about to write in big blocks with erase suspend.
-- **Built for the 16 MB program card** (see [Firmware and track lengths](#firmware-and-track-lengths)).
-- **The sample manager comes with the firmware.** The copy in [`web/`](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web) reads and writes both 1.3.x cards (6-bit ADPCM) and 2.0 cards (12-bit PCM), detects the card's firmware version, track format and flash size, and uploads and downloads stereo tracks as stereo WAVs.
-
-All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md), the [gridless docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) and the [sample manager docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md).
-
-### Changes from 1.3.x
-
-- Track format: 12-bit PCM, mono or stereo, at 32 kHz (1.3.x: 6-bit ADPCM, mono, at 24 kHz). Tracks from 1.3.x don't load.
-- Flash layout: six tracks plus a spare slot, sized for the 16 MB card (1.3.x: six fixed 312 KB tracks). Settings, patterns and recalls from 1.3.x don't load.
-- Maximum time per track at 1×: 49.1 s mono / 24.5 s stereo on the 16 MB card (1.3.x: 17.5 s mono on a 2 MB card).
-- Recordings and overdub passes are crash-safe: a take replaces a track only once it is all in flash.
-- Stereo input mode (new default): one arm key per track, col 1 sets the balance on 16-wide grids, no hop. Dual mono mode keeps the 1.3.x arm keys, pan mode, hop and A+B.
-- Overdubs record every loop, mono and stereo, as before.
-- Gridless mode with both inputs plugged records a stereo track in stereo input mode (A+B in dual mono mode, as in 1.3.x).
-- The bundled sample manager handles 1.3.x and 2.0 cards. The hosted web app doesn't support 1.3.x or 2.0 yet.
-
 ## Firmware and track lengths
 
 MLRws Stereo needs a 16 MB program card. Flash `UF2/MLRws-Stereo-16MB-2.0.0.uf2`:
@@ -58,9 +30,51 @@ Recording slower than 1× (on the grid's REC page or in the sample manager) trad
 
 The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB card by mistake, it refuses to write tracks: recordings, copies and sample-manager uploads are refused, so it can never write over the firmware. For the 2 MB card, use [MLRws Mono](../116_MLRws_Mono).
 
-## What's new in 1.3.0
+## Changelog
 
-These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono)), which 2.0 builds on.
+### MLRws Stereo 2.0.0 compared with MLRws 1.2.1
+
+- **Program card:** 16 MB only (1.2.1: the stock 2 MB card). On a 2 MB card the firmware refuses to write tracks, and the bundled web app warns when it connects.
+- **Track format:** 12-bit PCM at 32 kHz, mono or true stereo (1.2.1: 4-bit ADPCM, mono, at 24 kHz). Up to 49.1 s mono or 24.5 s stereo per track at 1x (196.3 s mono at 0.25x). Tracks and settings from earlier firmware load empty and start from the defaults.
+- **Stereo input mode** (the default): Audio In 1 is a track's left channel and Audio In 2 its right; col 0 is the only arm key, and on 16-wide grids col 1 sets the track's balance. With one input plugged a take is mono from that input. **Dual mono mode** (hold the switch Down at power-up to swap): mono takes from the input picked with the arm keys, with pan, pan mode and the hop, as in 1.2.1, plus A+B (both inputs summed, on both outputs).
+- **Crash-safe recording:** six tracks plus a hidden spare slot. Takes, copies and overdub passes go to the spare first and replace a track only once complete, so a power cut keeps the last complete take or pass.
+- **Direct record flow** (the new default): tap an arm key to record; an empty track listens and starts by itself when the input passes about -45 dBFS. The arm-then-switch flow is still there (Switch flow).
+- **Overdub** (16-wide grids): layer the input onto a playing track, mono or stereo, with a dub level for the old audio. A pass records on every loop while you keep recording.
+- **Input monitor switch:** on (the default) or off; it runs at 32 kHz.
+- **Filter:** slots at 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open; every track starts at 8 kHz. Both audio inputs are DC-blocked.
+- **Sample manager bundled** (`web/`, the Web Editor button): reads and writes 2.0 and MLRws Mono 1.3.x cards, uploads and downloads stereo WAVs, and shows the card's firmware, format and flash size on connect.
+
+### 2.0.0
+
+**Breaking change: 2.0 can't read tracks or settings from 1.3.x or earlier firmware.** The track format and the flash layout have changed, so after the update every track loads empty and your settings, patterns and recalls start from their defaults. To keep your tracks, download them as WAVs with the [bundled sample manager](#sample-manager-web-app) *before* you flash 2.0 (it reads 1.3.x cards), then upload them again afterwards.
+
+- **Six true stereo tracks.** Every track can hold two channels: Audio In 1 is its left channel and Audio In 2 its right, played on Audio Out 1 and Audio Out 2. Each track keeps its own cuts, loops, speed, reverse, level, balance, filter and overdub. With only one input plugged when you arm a track, the recording is mono from that input instead, and a mono track holds twice as long as a stereo one.
+- **12-bit PCM at 32 kHz**, no codec. Tracks are stored at 32 kHz (up from 24 kHz), and the input monitor runs at 32 kHz too.
+- **Two input modes: stereo (the default) and dual mono.** Hold the switch **Down** while the Computer powers up to swap them; the mode is saved, so later power-ups keep it. At every power-up the card LEDs show the mode for about a second: all six lit = stereo, left and right columns flashing in turn = dual mono.
+  - **Stereo**: one arm key per track (col 0) on every grid. On 16-wide grids col 1 is the track's **balance** key: hold it and pick the balance on the mixer keys, like the filter on the reverse key. At the centre a stereo track plays both channels at full level. CV In 1 offsets the balance.
+  - **Dual mono**: each recording is mono from one input, picked with the arm keys as in 1.2.1 (col 0 = Audio In 1, col 1 = Audio In 2; both keys = A+B on 16-wide grids), with pan mode and the hop on both arm keys. (MLRws Mono 1.3.x instead records both inputs summed, and its arm keys pick the output.)
+  - Tracks keep their own format: a stereo track plays in stereo in either mode.
+- **Seven flash slots: six tracks and a spare.** A new recording (or a copy) is written into the erased spare slot, and only when it's complete does it replace the track's audio. The old slot then becomes the spare and is erased in the background (with erase suspend) while playback carries on. If the power goes out mid-recording, the track comes back with its previous audio. A new take waits until the spare is erased; the arm key flickers fast meanwhile, as while the last take is written.
+- **Overdub passes land in the spare slot too**, so a power loss during an overdub keeps the last complete pass. **An overdub records every loop**, mono and stereo, as in 1.3.x: the next pass starts at the loop point right after the last one, while the card erases the flash it is about to write in big blocks with erase suspend.
+- **Built for the 16 MB program card** (see [Firmware and track lengths](#firmware-and-track-lengths)).
+- **The sample manager comes with the firmware.** The copy in [`web/`](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web) reads and writes both 1.3.x cards (6-bit ADPCM) and 2.0 cards (12-bit PCM), detects the card's firmware version, track format and flash size, and uploads and downloads stereo tracks as stereo WAVs.
+
+All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md), the [gridless docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) and the [sample manager docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md).
+
+#### Changes from MLRws Mono 1.3.x
+
+- Track format: 12-bit PCM, mono or stereo, at 32 kHz (1.3.x: 6-bit ADPCM, mono, at 24 kHz). Tracks from 1.3.x don't load.
+- Flash layout: six tracks plus a spare slot, sized for the 16 MB card (1.3.x: six fixed 312 KB tracks). Settings, patterns and recalls from 1.3.x don't load.
+- Maximum time per track at 1×: 49.1 s mono / 24.5 s stereo on the 16 MB card (1.3.x: 17.5 s mono on a 2 MB card).
+- Recordings and overdub passes are crash-safe: a take replaces a track only once it is all in flash.
+- Stereo input mode (new default): one arm key per track, col 1 sets the balance on 16-wide grids, no hop. Dual mono mode keeps pan mode, the hop and A+B; its arm keys pick the input (1.3.x: both inputs summed, the arm keys pick the output).
+- Overdubs record every loop, mono and stereo, as before.
+- Gridless mode with both inputs plugged records a stereo track in stereo input mode (A+B in dual mono mode, as in 1.3.x).
+- The bundled sample manager handles 1.3.x and 2.0 cards. The hosted web app doesn't support 1.3.x or 2.0 yet.
+
+### 1.3.0
+
+These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), where the 1.3.1 and 1.3.2 fixes are listed), which 2.0 builds on. In 2.0 the 1.3.0 grid input (both inputs summed, the arm keys pick the output) is replaced by the stereo and dual mono input modes.
 
 **Breaking change: 1.3.0 couldn't read tracks recorded with earlier firmware.** After the update every track loaded empty; settings carried over. The [bundled sample manager](#sample-manager-web-app) supports 1.3.x cards.
 
@@ -72,7 +86,7 @@ These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono)), 
 - Input monitor on/off: row 0 col 15 on 16-wide grids, or DELETE + REC.
 - Filter slots are now 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open.
 
-## What's new in 1.2.1
+### 1.2.1 (official MLRws, by Dune Desormeaux)
 
 - Tracks are stored at 24 kHz, which doubles the maximum time per track. The first time you boot 1.2.1, samples from earlier versions are converted automatically (the LEDs show progress). This is one-way, so don't go back to 1.1.x afterwards or your samples will play at the wrong speed.
 - Settings save themselves to the card a few seconds after you change them.

@@ -20,14 +20,27 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 
 - USB Serial host-mode communication with a monome or DIY grid device via the monome mext [serial protocol](https://monome.org/docs/serialosc/serial.txt). You plug a grid right into the front of the computer. I'm hoping that the code for this problems can be leveraged to create more cards that have grid interfaces. [There is a detailed monome device protocol api doc here for those interested](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid-api.md)
 
-## What's new in 1.3.2
+## Changelog
+
+### MLRws Mono 1.3.2 compared with MLRws 1.2.1
+
+- **Track format:** 6-bit ADPCM at 24 kHz (1.2.1: 4-bit ADPCM at 24 kHz), with less hiss. Up to 17.5 s per track at 1x, 70.1 s at 0.25x. Tracks recorded with 1.2.1 load empty; settings carry over.
+- **Inputs:** both audio inputs are DC-blocked. Every grid recording takes Audio In 1 and Audio In 2 summed. On 16-wide grids the arm key you use picks the output (col 0 = Audio Out 1, col 1 = Audio Out 2, both = A+B on both outputs), and since 1.3.2 it always sets where the track plays. In gridless mode, with both inputs plugged, a take records them summed (A+B) instead of Audio In 1 only.
+- **Direct record flow** (the new default): tap an arm key to record; an empty track listens and starts by itself when the input passes about -45 dBFS. The old arm-then-switch flow is still there (Switch flow, top row col 2).
+- **Overdub** (16-wide grids, top row col 3): layer the input onto a playing track. Passes run back to back while you keep recording, each on top of the last, with a dub level (0, 50, 75, 90 or 100 %, default 90 %) for the old audio.
+- **Input monitor switch:** on (the default) or off, from row 0 col 15 on 16-wide grids or DELETE + REC on any grid.
+- **Filter:** slots at 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open; every track starts at 8 kHz.
+- **Flash:** recorded pages are checked as they are written; many recording, overdub, copy and clear fixes (1.3.1).
+- **Sample manager:** use the web editor bundled with [MLRws Stereo](../117_MLRws_Stereo); the hosted MLRws web app only writes 1.2.1 tracks.
+
+### 1.3.2
 
 Bug fixes. Tracks and settings from 1.3.x carry over.
 
 - The arm key's output (col 0 = Audio Out 1, col 1 = Audio Out 2) now always decides where the track plays. Picking it on an empty track that listens moves the monitor there at once; switching it during a take moves the take; and an overdub armed with the other key (or with one key on an A+B track) moves the track to that side when it starts. Before, the track kept its old pan: an A+B track overdubbed on col 0 played on both outputs, and a lane switch during a take or overdub didn't change the output.
 - A track is still one mono recording: col 0 and col 1 pick where it plays, they don't hold two separate takes. In Replace mode a new take replaces the whole track; in Overdub mode it's layered onto it.
 
-## What's new in 1.3.1
+### 1.3.1
 
 Bug fixes. Tracks and settings from 1.3.0 carry over.
 
@@ -44,7 +57,7 @@ Bug fixes. Tracks and settings from 1.3.0 carry over.
 - With the CV rotating a track, playing outside its loop no longer reads past the end of the recording (a noise burst).
 - The filter no longer clicks or runs away near the open end of the CV range; everywhere else it sounds exactly as before.
 
-## What's new in 1.3.0
+### 1.3.0
 
 **Breaking change: 1.3.0 can't read tracks recorded with earlier firmware, and the [hosted sample manager web app](https://dessertplanet.github.io/MLRws-web/) doesn't support 1.3.x. Use the web editor of the [MLRws Stereo](../117_MLRws_Stereo) card, which does.** After the update every track loads empty, so play out or record anything you want to keep before you flash it. Your settings carry over.
 
@@ -58,7 +71,7 @@ Bug fixes. Tracks and settings from 1.3.0 carry over.
 
 All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md).
 
-## What's new in 1.2.1
+### 1.2.1 (official MLRws, by Dune Desormeaux)
 
 - Tracks are stored at 24 kHz, which doubles the maximum time per track. The first time you boot 1.2.1, samples from earlier versions are converted automatically (the LEDs show progress). This is one-way, so don't go back to 1.1.x afterwards or your samples will play at the wrong speed.
 - Settings save themselves to the card a few seconds after you change them.

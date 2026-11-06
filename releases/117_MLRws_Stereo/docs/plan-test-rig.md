@@ -1,6 +1,6 @@
 # MLRws: test rig and iteration procedure
 
-Status: built (`tools/rig`, see [card-tests.md](card-tests.md)). Branch `mlrws-test-rig` (from `mlrws-overdub`). Written for 1.3.0: the ADPCM track dump and the 24 kHz pass rules below predate 2.0, which stores 12-bit PCM at 32 kHz (see [plan-stereo-pcm32.md](plan-stereo-pcm32.md)).
+Status: built (`tools/rig`, see [card-tests.md](card-tests.md)). Written for 1.3.0: the ADPCM track dump and the 24 kHz pass rules below predate 2.0, which stores 12-bit PCM at 32 kHz (see [plan-stereo-pcm32.md](plan-stereo-pcm32.md)).
 
 ## 1. Goal
 
@@ -63,7 +63,7 @@ Limits found in the code:
 5. **Tools on the Mac:**
    - Python packages `pyserial`, `sounddevice`, `numpy`, `scipy`;
    - `sox`;
-   - the ARM toolchain and pico-sdk, already in the scratchpad. Move them to a stable path, e.g. `~/dev/toolchains`, so they survive the session.
+   - the ARM toolchain and pico-sdk at a stable path (the rig scripts expect `~/dev/toolchains`; edit `tools/rig/flash.sh` and `prof.py` if yours differ).
 6. **Microphone permission.** macOS asks once for the terminal to use the MOTU inputs.
 7. **Baseline backup.** Download all 6 tracks and the scene with the sample manager, and keep the copy outside the repo. Every destructive test starts from this known set and can restore it.
 
@@ -142,7 +142,7 @@ since core 1 may run code from XIP.
 
 ### 6.1 Every change (the inner loop, the agent runs it)
 
-1. **Branch.** One feature branch per change, cut from the branch it builds on. Never main; push only to the `fork` remote (Actions stay off).
+1. **Branch.** One feature branch per change, cut from the branch it builds on. Never main.
 2. **Build both variants** (normal and perf).
    - Record the RAM and FLASH sizes in the report.
    - Fail on any new warning.
@@ -155,7 +155,7 @@ since core 1 may run code from XIP.
 8. **Compare** with the last good run of the same suites.
    - A metric that got worse past its threshold (table in §6.5) blocks the change.
 9. **Flash the normal build** and repeat the smoke suite.
-10. **Commit, push to the fork, report:**
+10. **Commit and report:**
     - what changed;
     - suite results;
     - size and CPU deltas;

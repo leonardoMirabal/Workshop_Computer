@@ -8,7 +8,7 @@
 - `make all` builds the firmware.
 - `make clean` removes `build/`.
 - `make flash` builds and flashes through GDB/OpenOCD. Override `OPENOCD_HOST`, `OPENOCD_GDB_PORT`, or `GDB` when needed.
-- There is no local automated test or lint target. For firmware changes, validate by building with `make firmware`.
+- There is no lint target. For firmware changes, build with `make firmware`, then run the host simulator and the engine monkey in `tools/sim/` (see `tools/sim/README.md`); the card test rig is in `tools/rig/`.
 
 ## High-level architecture
 

@@ -4,24 +4,24 @@
 
 - These instructions are scoped to `releases/117_MLRws_Stereo`; commands below assume this directory is the current working directory.
 - The Raspberry Pi Pico SDK must be available via `PICO_SDK_PATH`; the local `GNUmakefile` defaults to `/opt/pico-sdk`.
-- `make firmware` builds `MLRws-Stereo-16MB-<version>.uf2` into `UF2/`.
+- `make firmware` builds `MLRws-Stereo-16MB-<version>.uf2` into `UF2/`. The released build is for the 16 MB program card (`MLR_FLASH_MB=16`, the default); `MLR_FLASH_MB=2` is a test build only.
 - `make all` builds the firmware.
 - `make clean` removes `build/`.
 - `make flash` builds and flashes through GDB/OpenOCD. Override `OPENOCD_HOST`, `OPENOCD_GDB_PORT`, or `GDB` when needed.
-- There is no local automated test or lint target. For firmware changes, validate by building with `make firmware`.
+- There is no lint target. For firmware changes, build with `make firmware`, then run the host simulator and the engine monkey in `tools/sim/` (see `tools/sim/README.md`); the card test rig is in `tools/rig/` (see `docs/card-tests.md` and `docs/monkey-testing.md`).
 
 ## High-level architecture
 
-- MLRws is a Pico SDK C/C++ Workshop Computer card built as a single dual-mono firmware. `CMakeLists.txt` sets `CARD_NAME` and flash layout macros; the post-build step copies UF2 files into `UF2/` and fails if the binary exceeds the reserved firmware flash area.
-- `ComputerCard.h` is vendored locally and provides the hardware abstraction. `MLRCard` derives from `ComputerCard`, does setup in its constructor, overrides `ProcessSample()`, then calls `Run()`. `ProcessSample()` runs at 24 kHz and must complete in roughly 42 microseconds.
+- MLRws is a Pico SDK C/C++ Workshop Computer card built as a single firmware with stereo and dual mono input modes. `CMakeLists.txt` sets `CARD_NAME` and flash layout macros; the post-build step copies UF2 files into `UF2/` and fails if the binary exceeds the reserved firmware flash area.
+- `ComputerCard.h` is vendored locally and provides the hardware abstraction. `MLRCard` derives from `ComputerCard`, does setup in its constructor, overrides `ProcessSample()`, then calls `Run()`. `ProcessSample()` runs at 32 kHz and must complete in roughly 31 microseconds.
 - ComputerCard handles ADC/mux sampling, smoothed knobs/CV, switch and jack detection, DAC audio outputs, PWM CV outputs, LEDs, EEPROM calibration, and optional normalisation probing. Jack indexes are zero-based internally even though panel labels are one-based.
-- Real-time audio/control is split from slower I/O across RP2040 cores. Core 0 runs `ComputerCard::ProcessSample()`, handles grid gestures/control state, records ADPCM samples, plays/mixes RAM ring buffers, and outputs audio. Core 1 runs USB tasks plus `mlr_io_task()`, refilling playback rings from flash and erasing/writing recording pages.
+- Real-time audio/control is split from slower I/O across RP2040 cores. Core 0 runs `ComputerCard::ProcessSample()`, handles grid gestures/control state, records 12-bit PCM samples, plays/mixes RAM ring buffers, and outputs audio. Core 1 runs USB tasks plus `mlr_io_task()`, refilling playback rings from flash and erasing/writing recording pages.
 - Runtime mode is selected at startup from USB power/protocol detection:
   - `HostMLR`: USB host with a directly connected monome grid.
   - `DeviceMLR`: USB device speaking mext through a host/grid proxy.
   - `DeviceGridless`: no grid protocol detected; panel-only interaction.
   - `DeviceSampleMgr`: CDC sample manager protocol owns flash/sample transfer.
-- Persistent data lives on the program card flash after the firmware reserve. Each of six tracks has a header sector plus ADPCM data; scene/pattern/recall state is stored after the track area. Keep CMake flash constants, `mlr.h` layout macros, and sample-manager protocol expectations in sync.
+- Persistent data lives on the program card flash after the firmware reserve. After the firmware reserve come the scene/pattern/recall sectors, then seven equal slots (six tracks plus a spare that takes the next recording, copy or overdub pass); each slot is a header sector plus 12-bit PCM data. `flash_sus.c` erases the spare in the background with erase suspend. Keep CMake flash constants, `mlr.h` layout macros, and sample-manager protocol expectations in sync.
 
 ## MLRws-specific conventions
 

@@ -1,6 +1,6 @@
 # Plan: A+B summed record input (mono buffer, dual-mono output)
 
-Status: implemented in 1.3.0. In 2.0, A+B is part of the dual mono input mode (see [plan-stereo-pcm32.md](plan-stereo-pcm32.md)); the ADPCM and 24 kHz details below are from 1.2.1 / 1.3.0. Base: local `main` (MLRws 1.2.1).
+Status: implemented in 1.3.0. In 2.0, A+B is part of the dual mono input mode (see [plan-stereo-pcm32.md](plan-stereo-pcm32.md)); the ADPCM and 24 kHz details below are from 1.2.1 / 1.3.0. Base: MLRws 1.2.1.
 All line numbers refer to that tree.
 
 ## 1. Goal
