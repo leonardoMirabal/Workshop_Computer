@@ -48,6 +48,8 @@ uint8_t sim_flash[SIM_FLASH_BYTES];
 static uint64_t sim_us_x1000;  /* simulated time, ns */
 
 uint32_t mlr_sim_pcm_underruns[6];
+void (*mlr_sim_fill_hook)(int t, uint32_t i);
+uint32_t mlr_sim_seek_waits[6], mlr_sim_seek_wait_episodes, mlr_sim_seek_wait_max, mlr_sim_seek_wait_run[6];
 uint32_t mlr_sim_rec_page_drops;
 uint32_t mlr_sim_erase_forced;
 uint32_t mlr_sim_takes_behind;
@@ -126,6 +128,18 @@ extern volatile bool mlr_pan_enabled;
 void mlr_event_playback_hook(const mlr_event_t *e) { (void)e; }
 
 static int io_per_sample = 4;
+
+/* A cut whose old audio would run out before core 1 hands it over fades
+ * out and waits silent (mlr.c seek_wait_check): allowed, up to this long
+ * (the V-fade's bottom; longer is a gap you hear). */
+#define SEEK_WAIT_MAX_MS 20u
+static int seek_wait_report(void)
+{
+	uint32_t f = 0;
+	for (int t = 0; t < 6; t++) f += mlr_sim_seek_waits[t];
+	printf(", seek waits %u (%u frames, longest %u)", mlr_sim_seek_wait_episodes, f, mlr_sim_seek_wait_max);
+	return mlr_sim_seek_wait_max > SEEK_WAIT_MAX_MS * MLR_SAMPLE_RATE_HZ / 1000u;
+}
 
 static void tick(void)
 {
@@ -358,9 +372,158 @@ static int scenario_recalls(const int16_t *in, long n, uint32_t ch)
 	}
 	if (!takes || mlr_sim_rec_page_drops) bad = 1;
 	printf("%d recalls, %ld takes, page drops %u", rounds, takes, mlr_sim_rec_page_drops);
+	if (seek_wait_report()) bad = 1;
 #if MLR_ERASE_SUSPEND
 	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
 #endif
+	printf("\n%s\n", bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
+
+/* Underruns since the last call: print them (scenario, step) and say so. */
+static int new_underruns(uint32_t *last, const char *what, long step)
+{
+	int bad = 0;
+	for (int t = 0; t < 6; t++) {
+		if (mlr_sim_pcm_underruns[t] == last[t]) continue;
+		const mlr_track_t *tr = &mlr_tracks[t];
+		printf("%s +%ld: track %d underruns +%u (ph %u len %u spd %u rev %d loop %d ring %u..%u "
+		       "seek %d hand %d xf %d stop %d ch %u)\n", what, step, t + 1,
+		       mlr_sim_pcm_underruns[t] - last[t], tr->playhead, tr->length_samples, tr->speed_frac,
+		       tr->reverse, tr->loop_active, tr->pcm.r, tr->pcm.w, tr->fill_seek_pending,
+		       tr->seek_handoff_pending, tr->seek_xfade_active, tr->stop_pending, tr->channels);
+		last[t] = mlr_sim_pcm_underruns[t];
+		bad = 1;
+	}
+	return bad;
+}
+
+/* seekrush, stereoseekrush: what the card's fourth monkey run failed on (a
+ * cut's old audio ran dry before core 1 got to it: underruns with the seek
+ * pending). Tracks 1-6 hold takes and play at 4x, 4x reversed, 3/2, 2x
+ * reversed, 4x and 3/2; then for 8 s, every 15-60 ms on track 2: a cut, a
+ * loop, the loop cleared, a direction change or a speed change (2x, 4x);
+ * every 250 ms a cut on another track; at 1 s a 2 s take on track 6 (its
+ * old slot erased meanwhile). Core 1 reads a refill at
+ * SIM_READ_SLOW_NS_PER_BYTE and its loop outside mlr_io_task takes
+ * SIM_LOOP_US (500 us here unless set). No underrun allowed; a cut may
+ * fade out and wait silent for core 1 (seek waits), up to SEEK_WAIT_MAX_MS. */
+static int scenario_rush(const int16_t *in, long n, uint32_t ch)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 7u;
+	if (!getenv("SIM_READ_NS")) read_ns = SIM_READ_SLOW_NS_PER_BYTE;
+	if (!getenv("SIM_LOOP_US")) loop_ns = 500000u;
+	rcl_in = in;
+	rcl_n = n;
+	rcl_k = 0;
+	static const uint16_t spd[6] = { 1024, 1024, 384, 512, 1024, 384 };
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 1 || t == 3);
+		mlr_cut(t, (int)rcl_rand(16));
+	}
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	long total = (long)MLR_SAMPLE_RATE_HZ * 8, next = 0, next_other = MLR_SAMPLE_RATE_HZ / 4;
+	long rec_at = MLR_SAMPLE_RATE_HZ, rec_end = -1;
+	int bad = 0, ops = 0, takes = 0;
+	for (long k = 0; k < total && !bad; k++) {
+		if (k == next) {
+			uint32_t r = rcl_rand(100);
+			if (r < 60) mlr_cut(1, (int)rcl_rand(16));
+			else if (r < 75) mlr_set_loop(1, (int)rcl_rand(16), (int)rcl_rand(16));
+			else if (r < 85) mlr_clear_loop(1);
+			else if (r < 95) mlr_set_reverse(1, !mlr_get_reverse(1));
+			else mlr_set_speed_frac(1, rcl_rand(2) ? 1024 : 512);
+			ops++;
+			next = k + (long)MLR_SAMPLE_RATE_HZ * (15 + (long)rcl_rand(46)) / 1000;
+		}
+		if (k == next_other) {
+			int t = (int)rcl_rand(5);
+			if (t >= 1) t++;
+			if (t != mlr_rec_track) mlr_cut(t, (int)rcl_rand(16));
+			next_other += MLR_SAMPLE_RATE_HZ / 4;
+		}
+		if (k == rec_at) {
+			if (mlr_rec_track < 0 && !mlr_flushing && mlr_take_ready(ch)) {
+				rcl_k = 0;
+				mlr_start_record_ch(5, ch);
+				rec_end = k + (long)MLR_SAMPLE_RATE_HZ * 2;
+				takes++;
+			} else {
+				rec_at++;
+			}
+		}
+		if (mlr_rec_track == 5 && k >= rec_end) mlr_stop_record();
+		play_tick();
+		bad |= new_underruns(last, "rush", k);
+	}
+	if (!takes || mlr_sim_rec_page_drops) bad = 1;
+	printf("%d changes on track 2, %d takes, page drops %u", ops, takes, mlr_sim_rec_page_drops);
+	if (seek_wait_report()) bad = 1;
+#if MLR_ERASE_SUSPEND
+	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
+#endif
+	printf("\n%s\n", bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
+/* seekrace: a cut that comes in while core 1 hands the one before it over
+ * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
+ * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
+ * The first must not be handed over: its prime was cut short, so it would
+ * play the few frames it got and run dry until core 1 serves the second.
+ * The second must land. Ten times, with the latency model on and core 1's
+ * loop outside mlr_io_task taking SIM_LOOP_US (2 ms here unless set). */
+static int race_armed, race_col, race_fired;
+static void race_hook(int t, uint32_t i)
+{
+	if (t != 0 || !race_armed || i != 64) return;
+	race_armed = 0;
+	race_fired++;
+	mlr_cut(0, race_col);
+}
+
+static int scenario_race(void)
+{
+	if (!getenv("SIM_READ_NS")) read_ns = SIM_READ_SLOW_NS_PER_BYTE;
+	if (!getenv("SIM_LOOP_US")) loop_ns = 2000000u;  /* core 1 slow to come back, as on the card */
+	mlr_set_speed_frac(0, 1024);
+	mlr_cut(0, 0);
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	mlr_sim_fill_hook = race_hook;
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	int bad = 0, off = 0;
+	uint32_t len = mlr_tracks[0].length_samples;
+	for (int round = 0; round < 10 && !bad; round++) {
+		race_col = (round * 7 + 3) % 16;
+		race_armed = 1;
+		mlr_cut(0, (round * 5 + 11) % 16);
+		long k;
+		for (k = 0; k < (long)MLR_SAMPLE_RATE_HZ / 10; k++) {
+			int16_t r;
+			(void)mlr_play_mix_dual(&r);
+			tick();
+			bad |= new_underruns(last, "race", k);
+		}
+		/* about 100 ms at 4x after the second cut's place */
+		uint32_t want = ((uint32_t)race_col * len / 16u + 4u * (uint32_t)k) % len;
+		uint32_t ph = mlr_tracks[0].playhead;
+		uint32_t d = ph > want ? ph - want : want - ph;
+		if (d > len / 2) d = len - d;
+		if (d > (uint32_t)MLR_SAMPLE_RATE_HZ / 10u) {  /* the second cut lost, or the first one landed after it */
+			printf("round %d: playhead %u, the second cut's place %u\n", round, ph, want);
+			off++;
+			bad = 1;
+		}
+	}
+	mlr_sim_fill_hook = NULL;
+	if (race_fired != 10) bad = 1;
+	printf("%d races, %d landed elsewhere", race_fired, off);
+	if (seek_wait_report()) bad = 1;
 	printf("\n%s\n", bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;
 }
@@ -393,8 +556,10 @@ int main(int argc, char **argv)
 	bool cutf = !strcmp(scenario, "cutflurry") || !strcmp(scenario, "stereocutflurry");
 	bool takes = !strcmp(scenario, "takes") || !strcmp(scenario, "stereotakes");
 	bool rcl = !strcmp(scenario, "recalls") || !strcmp(scenario, "stereorecalls");
+	bool rush = !strcmp(scenario, "seekrush") || !strcmp(scenario, "stereoseekrush");
+	bool race = !strcmp(scenario, "seekrace");
 	if (!strcmp(scenario, "stereolat") || strstr(scenario, "lat") || worst || od4x || strstr(scenario, "short") ||
-	    odlong || odnow || cutf || takes || rcl) {
+	    odlong || odnow || cutf || takes || rcl || rush || race) {
 		lat = 1;
 		prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) :
 		                     worst ? (st ? 1200u : 2500u) : 0u);
@@ -450,7 +615,8 @@ int main(int argc, char **argv)
 	 * track 5, a loop on it, cuts on tracks 1 and 2, a header rewrite on
 	 * track 1 (its channel), a settings save, a take on track 6 (its old
 	 * slot erased while the rest play on). No underrun allowed. */
-	if (cutf || rcl) {
+	if (race) return scenario_race();
+	if (cutf || rcl || rush) {
 		for (int t = 1; t < 6; t++) {
 			while (!mlr_spare_ready() || mlr_flushing) tick();
 			mlr_start_record_ch(t, ch);
@@ -464,6 +630,7 @@ int main(int argc, char **argv)
 		while (mlr_flushing) tick();
 		settle(2000);
 		if (rcl) return scenario_recalls(in, n, ch);
+		if (rush) return scenario_rush(in, n, ch);
 		for (int t = 0; t < 6; t++) {
 			mlr_set_speed_frac(t, 1024);
 			mlr_set_reverse(t, true);
@@ -605,6 +772,7 @@ int main(int argc, char **argv)
 	       tr->length_samples, tr->channels > 1u ? "stereo" : "mono", tr->length_bytes, mism);
 	if (first >= 0) printf(" (first at %ld)", first);
 	printf("\nunderruns %u, page drops %u", ur, mlr_sim_rec_page_drops);
+	if (seek_wait_report()) bad = 1;
 	if (anyod)
 		printf(", overdub passes %u commits %u junctions %u (at %ld) starves %u overflows %u erase holds %u"
 		       "\nlands %u, skipped wraps %u, erase waits %u",

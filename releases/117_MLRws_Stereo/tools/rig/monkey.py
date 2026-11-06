@@ -6,8 +6,12 @@ over USB, rig commands, counters) with seeded random gestures weighted
 toward what players do: taps, holds, two-key loops, fast flurries on a row,
 arm + record, cuts while recording, overdub toggles, page switches, mixer,
 filter, speed, reverse, patterns and recalls. Every few seconds it reads the
-counters and fails on a hung card, overruns, flash verify failures, or
-growing underruns / record page drops / overdub overflows. Optionally it
+counters and fails on a hung card, overruns, flash verify failures,
+growing underruns / record page drops / overdub overflows, or (perf builds
+since s12) a cut that waited silent for core 1 longer than SEEK_WAIT_MAX_MS:
+a cut whose old audio would run dry first fades out and waits for the
+handoff (mlr.c seek_wait_check), a declicked gap counted apart from the
+underruns, allowed while short. Optionally it
 plays a 1 kHz tone (or noise) into the card through a MOTU M6 and checks
 the card's output for dead air and clicks (warnings only).
 
@@ -36,6 +40,7 @@ PATTERN_COLS, RECALL_COLS = range(4, 8), range(9, 13)
 # 2..6 mixer (filter while 7 is held), 7 reverse, 8..14 speed (11 = 1x), 15 play
 COL_ARM, COL_ARM2, MIXER_COLS, COL_REV, SPEED_COLS, COL_PLAY = 0, 1, range(2, 7), 7, range(8, 15), 15
 MASTER_ROW = 7
+SEEK_WAIT_MAX_MS = 20.0   # longest silent wait of a faded-out cut (the sim's limit too)
 
 # rig.py perf commands (main.cpp PERF_CMD_*), repeated so --dry-run needs no rig.py
 PLAY, STOP, REC_START, REC_STOP, TOUCH, LOOP, PAN, LPF, OVERDUB = 1, 2, 3, 4, 5, 7, 9, 11, 13
@@ -320,6 +325,24 @@ class Monkey:
             self.log("underrun_context", **ctx)
             print(f"[{self.t():8.1f}s] underrun context: {ctx}")
 
+    def check_seek_waits(self, c):
+        """Cuts that faded out and waited silent for core 1 (perf builds since
+        s12, 0xE9): logged; the longest must stay under SEEK_WAIT_MAX_MS."""
+        core1 = getattr(self.card, "core1", None)
+        try:
+            c1 = core1() if core1 else None
+        except Exception:
+            return
+        if not c1 or "seek_wait_max" not in c1:
+            return
+        ms = 1000.0 * c1["seek_wait_max"] / (c.get("sample_rate") or 32000)
+        waits = (c1["seek_wait_episodes"], sum(c1["seek_waits"]))
+        if waits != getattr(self, "last_waits", None):
+            self.last_waits = waits
+            self.log("seek_waits", episodes=waits[0], frames=c1["seek_waits"], max_ms=round(ms, 2))
+        if ms > SEEK_WAIT_MAX_MS:
+            raise Failure(f"a cut waited {ms:.1f} ms silent for core 1 (limit {SEEK_WAIT_MAX_MS:.0f} ms)")
+
     def poll(self):
         now = self.clock.now()
         c = self.card.counters()
@@ -349,6 +372,7 @@ class Monkey:
         if ur > 0:
             self.underrun_context()
             raise Failure(f"playback underruns grew by {ur}")
+        self.check_seek_waits(c)
         if grew("flash_verify_retries") > 0:
             self.n_warn += 1
             msg = f"flash verify retries +{grew('flash_verify_retries')} (total {c['flash_verify_retries']})"

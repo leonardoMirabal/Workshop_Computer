@@ -251,6 +251,12 @@ because playback content depends on what was recorded.
 - `flash_verify_failures` above 0.
 - `rec_page_drops` or `od_overflows` grew since the last poll.
 - Any `underruns_t*` grew since the last poll.
+- A cut waited silent for core 1 longer than `SEEK_WAIT_MAX_MS` (20 ms;
+  perf builds since s12, 0xE9). A cut whose old audio would run dry before
+  core 1 hands it over fades out (2.5 ms) and waits silent, then the new
+  place fades in: a declicked gap, counted apart from the underruns
+  (`seek_waits` in the log) and allowed while short. The sim's scenarios
+  hold it to the same limit.
 
 Growth of `flash_verify_retries` is a warning.
 

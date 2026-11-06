@@ -492,7 +492,8 @@ class FakeCard:
                 "defer_underruns": 3 if bad else 0, "defer_min_level": 2 if bad else 7, "pwm_avg": 100}
 
     def core1(self):
-        return {"io_pct": 12.0, "io_max_us": 900, "idle_call_us": 3, "iters": 1000, "seek_underruns": [0] * 6}
+        return {"io_pct": 12.0, "io_max_us": 900, "idle_call_us": 3, "iters": 1000, "seek_underruns": [0] * 6,
+                "seek_waits": [0] * 6, "seek_wait_episodes": 0, "seek_wait_max": 0}
 
     def verify_last(self):
         return dict(off=0, diff=0, blank=0, extra=0, sum_before=0, sum_after=0)

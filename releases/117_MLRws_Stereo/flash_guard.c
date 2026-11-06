@@ -37,7 +37,10 @@ void mlr_flash_check_size(void)
 	/* capacity byte: 2^n bytes (0x15 = 2 MB, 0x18 = 16 MB); anything odd
 	 * (no chip answer) leaves the build's size */
 	uint8_t cap = rx[3];
-	if (cap >= 0x14 && cap <= 0x1F) chip_bytes = 1u << cap;
+	if (cap >= 0x14 && cap <= 0x1F) {
+		chip_bytes = 1u << cap;
+		mlr_flash_chip_mb = (uint8_t)(chip_bytes >> 20);
+	}
 	mlr_flash_too_small = chip_bytes < MLR_FLASH_BYTES;
 }
 

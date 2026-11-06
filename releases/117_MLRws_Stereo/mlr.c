@@ -164,6 +164,9 @@ volatile uint32_t mlr_perf_pcm_ring_avail[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_pcm_ring_min[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_pcm_underruns[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_seek_underruns[MLR_NUM_TRACKS];
+volatile uint32_t mlr_perf_seek_waits[MLR_NUM_TRACKS];  /* frames silent at a cut, waiting for core 1 */
+volatile uint32_t mlr_perf_seek_wait_episodes, mlr_perf_seek_wait_max;  /* waits; the longest (frames) */
+static uint16_t perf_seek_wait_run[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_reverse_toggle_avail[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_reverse_handoff_avail[MLR_NUM_TRACKS];
 volatile uint32_t mlr_perf_reverse_handoff_count[MLR_NUM_TRACKS];
@@ -295,6 +298,8 @@ void MLR_COLD_FUNC mlr_perf_reset(void)  /* core 1 (io_task start) and boot */
 	memset((void *)mlr_perf_pcm_ring_avail, 0, sizeof(mlr_perf_pcm_ring_avail));
 	memset((void *)mlr_perf_pcm_underruns, 0, sizeof(mlr_perf_pcm_underruns));
 	memset((void *)mlr_perf_seek_underruns, 0, sizeof(mlr_perf_seek_underruns));
+	memset((void *)mlr_perf_seek_waits, 0, sizeof(mlr_perf_seek_waits));
+	mlr_perf_seek_wait_episodes = mlr_perf_seek_wait_max = 0;
 	memset((void *)mlr_perf_reverse_toggle_avail, 0, sizeof(mlr_perf_reverse_toggle_avail));
 	memset((void *)mlr_perf_reverse_handoff_avail, 0, sizeof(mlr_perf_reverse_handoff_avail));
 	memset((void *)mlr_perf_reverse_handoff_count, 0, sizeof(mlr_perf_reverse_handoff_count));
@@ -421,6 +426,15 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 	if (mlr_tracks[(track)].fill_seek_pending || mlr_tracks[(track)].seek_reverse_pending) \
 		mlr_perf_seek_underruns[(track)]++; \
 } while (0)
+#define PERF_NOTE_SEEK_WAIT_END(track) do { \
+	if (perf_seek_wait_run[(track)]) mlr_perf_seek_wait_episodes++; \
+	perf_seek_wait_run[(track)] = 0; \
+} while (0)
+#define PERF_NOTE_SEEK_WAIT(track) do { \
+	mlr_perf_seek_waits[(track)]++; \
+	if (perf_seek_wait_run[(track)] < 0xFFFFu) perf_seek_wait_run[(track)]++; \
+	if (perf_seek_wait_run[(track)] > mlr_perf_seek_wait_max) mlr_perf_seek_wait_max = perf_seek_wait_run[(track)]; \
+} while (0)
 #define PERF_NOTE_REVERSE_TOGGLE(track) do { \
 	if ((track) >= 0 && (track) < MLR_NUM_TRACKS) \
 		mlr_perf_reverse_toggle_avail[(track)] = pcm_ring_avail(&mlr_tracks[(track)].pcm); \
@@ -441,6 +455,14 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #include "sim_counters.h"
 #define PERF_NOTE_PCM_AVAIL(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PCM_UNDERRUN(track) (mlr_sim_pcm_underruns[(track)]++)
+#define PERF_NOTE_SEEK_WAIT_END(track) do { \
+	if (mlr_sim_seek_wait_run[(track)]) mlr_sim_seek_wait_episodes++; \
+	mlr_sim_seek_wait_run[(track)] = 0; \
+} while (0)
+#define PERF_NOTE_SEEK_WAIT(track) do { \
+	mlr_sim_seek_waits[(track)]++; \
+	if (++mlr_sim_seek_wait_run[(track)] > mlr_sim_seek_wait_max) mlr_sim_seek_wait_max = mlr_sim_seek_wait_run[(track)]; \
+} while (0)
 #define PERF_NOTE_REVERSE_TOGGLE(track) do { (void)(track); } while (0)
 #define PERF_NOTE_REVERSE_HANDOFF(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PAGE_RING_USED() do { } while (0)
@@ -451,6 +473,8 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #else
 #define PERF_NOTE_PCM_AVAIL(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PCM_UNDERRUN(track) do { (void)(track); } while (0)
+#define PERF_NOTE_SEEK_WAIT_END(track) do { (void)(track); } while (0)
+#define PERF_NOTE_SEEK_WAIT(track) do { (void)(track); } while (0)
 #define PERF_NOTE_REVERSE_TOGGLE(track) do { (void)(track); } while (0)
 #define PERF_NOTE_REVERSE_HANDOFF(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PAGE_RING_USED() do { } while (0)
@@ -465,9 +489,11 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #ifdef MLR_SIM
 #define SIM_XIP_READ(bytes) mlr_sim_xip_read(bytes)
 #define SIM_XIP_SCAN(bytes) mlr_sim_xip_scan(bytes)
+#define SIM_FILL_HOOK(t, i) do { if (mlr_sim_fill_hook) mlr_sim_fill_hook((t), (i)); } while (0)
 #else
 #define SIM_XIP_READ(bytes) ((void)0)
 #define SIM_XIP_SCAN(bytes) ((void)0)
+#define SIM_FILL_HOOK(t, i) ((void)0)
 #endif
 
 volatile uint8_t mlr_event_playback_source = MLR_PLAYBACK_SOURCE_NONE;
@@ -573,6 +599,7 @@ static bool     spare_trim;                 /* core 1: its dirty extent may end 
 static volatile uint32_t spare_runway;
 static uint32_t slot_seq;                   /* highest header sequence number written */
 volatile bool mlr_flash_too_small;
+volatile uint8_t mlr_flash_chip_mb;
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -906,8 +933,51 @@ static void __attribute__((noinline)) __not_in_flash_func(drop_pending_seek)(mlr
 	transition_update_track_state(tr);
 }
 
-static inline void check_seek_handoff(mlr_track_t *tr)
+/* Source frames that `frames` output frames (plus a block) take at the
+ * track's speed. */
+static inline uint32_t frames_at_speed(const mlr_track_t *tr, uint32_t frames)
 {
+	return (((frames + (uint32_t)MLR_BLOCK_FRAMES) * tr->speed_frac) >> 8) + 2u;
+}
+
+/* A cut (loop, direction change) waits for core 1 (serve_seeks), and the
+ * old place plays on until the handoff from a ring core 1 no longer fills.
+ * About to run dry (what is left covers just the handoff's crossfade and a
+ * block at the track's speed): fade it out now and wait silent, the V-fade
+ * (MLR_FADE_SAMPLES each way) the cut had before the crossfade, instead of
+ * running dry, which holds the last frame (a click, counted as underruns).
+ * The wait is as long as core 1 takes to get to the cut (counted:
+ * seek_waits, the longest seek_wait_max). Core 0, once per block.
+ * A fade-out that ends after the ring does (one already running from a
+ * speed change or a wrap, or this one, with little left at a high speed:
+ * a jump from 1/4x to 4x just before the cut) is shortened to end with
+ * what is left, a slightly steeper fade instead of running dry. */
+static void __attribute__((noinline)) __not_in_flash_func(seek_wait_check)(int t, mlr_track_t *tr)
+{
+	uint32_t avail = tr->pcm.w - tr->pcm.r;
+	if (!tr->fade_out_active) {
+		if (avail >= frames_at_speed(tr, MLR_SEEK_PREVIEW_SAMPLES + MLR_BLOCK_FRAMES)) return;
+		/* from where a fade-in got to, down */
+		tr->fade_out_count = (uint16_t)(MLR_FADE_SAMPLES - (tr->fade_in_count < MLR_FADE_SAMPLES ? tr->fade_in_count : MLR_FADE_SAMPLES));
+		tr->fade_in_count = 0;
+		tr->fade_out_active = true;
+	}
+	/* output frames what is left covers at the track's speed (a frame
+	 * spare for the interpolation) */
+	uint32_t cover = avail > 2u ? ((avail - 2u) << 8) / tr->speed_frac : 0u;
+	if (cover < tr->fade_out_count) tr->fade_out_count = (uint16_t)cover;
+	transition_update_track_state(tr);
+	(void)t;
+}
+
+static void __attribute__((noinline)) __not_in_flash_func(check_seek_handoff)(mlr_track_t *tr)
+{
+	/* A newer cut came in while core 1 was handing this one over (core 1
+	 * saw it too late): this handoff is stale, its prime cut short by the
+	 * new cut. Taking it would play the few frames it got and run dry until
+	 * core 1 serves the new one (counted as a seek underrun). Core 1's
+	 * handling of the new cut replaces it. */
+	if (tr->fill_seek_pending) return;
 	if (tr->seek_handoff_pending && tr->seek_handoff_start_pending) {
 		tr->pcm.r = tr->seek_handoff_r;
 		tr->playhead = tr->seek_handoff_playhead;
@@ -919,14 +989,31 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		tr->stop_pending = false;
 		tr->playing = true;
 		tr->seek_handoff_pending = false;
+		if (tr->fade_out_active && tr->fade_out_count == 0) tr->fade_out_active = false;  /* waited silent */
 		tr->fade_in_count = MLR_FADE_SAMPLES;
 		transition_update_track_state(tr);
 	} else if (tr->seek_handoff_pending && !tr->seek_xfade_active) {
+		/* faded out (silent): no crossfade from the old place, which may
+		 * hold nothing more; the new one fades in (the preview's frames
+		 * are skipped: the prime starts right after them) */
+		bool silent = tr->fade_out_active && tr->fade_out_count == 0;
+		if (!silent && tr->fade_out_active && !tr->stop_pending) {
+			/* Fading out (seek_wait_check, a wrap, a speed change) with too
+			 * little of the old place left for the crossfade: let the fade
+			 * end while what is left covers it, then come in from silence;
+			 * else cut in now. With enough left, the crossfade as before. */
+			int32_t left = (int32_t)(tr->seek_handoff_r - tr->pcm.r);
+			uint32_t old_left = left > 0 ? (uint32_t)left : 0u;
+			if (old_left < frames_at_speed(tr, MLR_SEEK_PREVIEW_SAMPLES)) {
+				if (old_left >= frames_at_speed(tr, tr->fade_out_count)) return;
+				silent = true;
+			}
+		}
 		tr->fade_out_active = false;
 		tr->fade_out_count = 0;
 		tr->fade_in_count = 0;
 		tr->seek_xfade_pos = 0;
-		tr->seek_xfade_active = (tr->seek_preview_count > 0);
+		tr->seek_xfade_active = (tr->seek_preview_count > 0) && !silent;
 		tr->seek_handoff_pending = false;
 		if (!tr->seek_xfade_active) {
 			tr->pcm.r = tr->seek_handoff_r;
@@ -944,7 +1031,7 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		 * press is ignored until something else stops it). */
 		if (tr->stop_pending) {
 			tr->fade_out_active = true;
-			tr->fade_out_count = MLR_FADE_SAMPLES;
+			tr->fade_out_count = silent ? 1 : MLR_FADE_SAMPLES;  /* silent: stops at once */
 			tr->fade_in_count = 0;
 		}
 		transition_update_track_state(tr);
@@ -976,7 +1063,7 @@ static inline void trigger_track_fade_and_seek(mlr_track_t *tr, uint32_t target,
 static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap_start, uint32_t wrap_end)
 {
 	if (!tr->wrap_preview_ready || tr->seek_xfade_active || tr->seek_handoff_pending ||
-	    tr->fill_seek_pending || tr->stop_pending || tr->fade_out_active)
+	    tr->fill_seek_pending || tr->seek_serving || tr->stop_pending || tr->fade_out_active)
 		return;
 	uint32_t source_span = wrap_preview_source_span(tr->speed_frac, tr->speed_accum);
 	if (wrap_end <= wrap_start || wrap_end - wrap_start <= source_span) return;
@@ -2078,7 +2165,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(take_admit)(uint32_t c
 static void __attribute__((noinline)) __not_in_flash_func(od_try_begin)(int t, mlr_track_t *tr, uint8_t flags)
 {
 	if (tr->playhead != 0 || tr->stop_pending || tr->speed_accum != 0 ||
-	    (flags & (MLR_TRANS_HANDOFF | MLR_TRANS_XFADE)) || tr->fill_seek_pending ||
+	    (flags & (MLR_TRANS_HANDOFF | MLR_TRANS_XFADE)) || tr->fill_seek_pending || tr->seek_serving ||
 	    tr->pcm.w == tr->pcm.r)
 		return;
 	/* Core 1 busy with other flash work (a settings save, say): the first
@@ -2248,6 +2335,15 @@ static bool __attribute__((noinline)) __not_in_flash_func(mix_track_frame)(int t
 		check_seek_handoff(tr);
 		transition_flags = tr->transition_flags;
 	}
+	/* Faded out, waiting for a cut's handoff: silent, the ring left alone
+	 * (counted unless the track was stopping: then it is a start, silent
+	 * until it begins anyway). */
+	if (tr->fade_out_active && tr->fade_out_count == 0 &&
+	    (tr->fill_seek_pending || tr->seek_serving || tr->seek_handoff_pending)) {
+		if (!tr->stop_pending) PERF_NOTE_SEEK_WAIT(t);
+		return false;
+	}
+	PERF_NOTE_SEEK_WAIT_END(t);
 	if (!tr->playing && !tr->stop_pending) return false;
 
 	/* Wrap boundaries — computed once and reused by the wrap-preview
@@ -2480,14 +2576,19 @@ static bool __attribute__((noinline)) __not_in_flash_func(mix_track_frame)(int t
 				tr->fade_out_count--;
 				sl = (sl * tr->fade_out_count) / MLR_FADE_SAMPLES;
 				sr = (sr * tr->fade_out_count) / MLR_FADE_SAMPLES;
-				if (tr->fade_out_count == 0 && !tr->seek_handoff_pending && tr->fill_seek_pending) {
+				bool seeking = tr->fill_seek_pending || tr->seek_serving;
+				if (tr->fade_out_count == 0 &&
+				    (tr->stop_pending ? (seeking && !tr->seek_handoff_pending)
+				                      : (seeking || tr->seek_handoff_pending))) {
+					/* faded out for a cut core 1 hasn't handed over: silent
+					 * until it does (check_seek_handoff fades the new place in) */
 					sl = sr = 0;
 					transition_update_track_state(tr);
 				} else if (tr->fade_out_count == 0) {
 					tr->fade_out_active = false;
 					if (tr->stop_pending) {
 						finish_pending_stop(tr);
-					} else if (!tr->fill_seek_pending) {
+					} else if (!seeking) {
 						if (tr->channel_swap_pending) {
 							tr->recorded_channel = tr->pending_channel;
 							tr->channel_swap_pending = false;
@@ -2701,6 +2802,11 @@ static void __not_in_flash_func(render_block)(void)
 			flags = tr->transition_flags;
 		}
 		if (!tr->playing && !tr->stop_pending) continue;
+		if ((tr->fill_seek_pending || tr->seek_serving) && !tr->stop_pending &&
+		    !(tr->fade_out_active && tr->fade_out_count == 0)) {
+			seek_wait_check(t, tr);
+			flags = tr->transition_flags;
+		}
 		uint32_t wrap_end   = tr->loop_active ? tr->loop_end_sample   : tr->length_samples;
 		uint32_t wrap_start = tr->loop_active ? tr->loop_start_sample : 0;
 		if (mix_track_block_kernel(t, tr, flags, wrap_start, wrap_end, mixL, mixR))
@@ -2835,8 +2941,12 @@ void __not_in_flash_func(mlr_stop_track)(int track)
 	if (od_hold(track)) return;  /* overdub pass: ignored, or commits during the finish */
 	mlr_track_t *tr = &mlr_tracks[track];
 	if (!tr->playing || tr->stop_pending) return;
+	/* already silent, waiting for a cut's handoff: stays so, and stops
+	 * with it (check_seek_handoff) */
+	bool waiting = tr->fade_out_active && tr->fade_out_count == 0 &&
+	               (tr->fill_seek_pending || tr->seek_serving || tr->seek_handoff_pending);
 	tr->fade_out_active = true;
-	tr->fade_out_count = MLR_FADE_SAMPLES;
+	if (!waiting) tr->fade_out_count = MLR_FADE_SAMPLES;
 	tr->stop_pending = true;
 	transition_update_track_state(tr);
 }
@@ -3168,7 +3278,7 @@ bool MLR_COLD_FUNC mlr_track_seek_pending(int track)
 {
 	if (track < 0 || track >= MLR_NUM_TRACKS) return false;
 	const mlr_track_t *tr = &mlr_tracks[track];
-	return tr->fill_seek_pending || tr->seek_reverse_pending || tr->seek_handoff_pending ||
+	return tr->fill_seek_pending || tr->seek_serving || tr->seek_reverse_pending || tr->seek_handoff_pending ||
 	       tr->seek_handoff_reverse_pending || tr->seek_xfade_active;
 }
 
@@ -4660,6 +4770,7 @@ static void fill_pcm_ring_forward(int t, uint32_t max_fill)
 	uint32_t slot = tr->pcm.w % size;
 
 	for (uint32_t i = 0; i < to_fill; i++) {
+		SIM_FILL_HOOK(t, i);
 		if (tr->fill_seek_pending && !od_seek_held(t)) break;  /* (held: the old place plays on) */
 
 		if (tr->fill_sample_pos >= wrap_end) {
@@ -5159,6 +5270,17 @@ static void handle_seek(int t)
 	bool reverse_change = tr->seek_reverse_pending;
 	bool target_reverse = reverse_change ? tr->seek_reverse_target : tr->reverse;
 	bool start_pending = tr->seek_start_pending;
+	/* Taken. A cut (loop, direction change) that comes in from here on is
+	 * a new seek: it sets fill_seek_pending again, the prime fill below
+	 * stops at it, and this one is not handed over (the new one replaces
+	 * it; serve_seeks takes it next). Clearing the flag only after the
+	 * preview, as before, lost such a cut's flag while the stale handoff
+	 * went ahead with a prime cut short. */
+	tr->seek_start_pending = false;
+	tr->seek_serving = true;  /* the old place still plays until the handoff */
+	__dmb();
+	tr->fill_seek_pending = false;
+	__dmb();
 
 #ifdef MLR_PERF_PROFILING
 	uint32_t start = time_us_32();
@@ -5188,7 +5310,6 @@ static void handle_seek(int t)
 		new_start = tr->pcm.w;
 		handoff_playhead = target;
 		tr->seek_preview_count = 0;
-		tr->fill_seek_pending = false;
 		fill_pcm_ring_limited_dir(t, MLR_SEEK_PRIME_SAMPLES, target_reverse);
 		__dmb();
 		handoff_avail = tr->pcm.w - new_start;
@@ -5217,10 +5338,19 @@ static void handle_seek(int t)
 			if (handoff_playhead >= we) handoff_playhead = ws;
 		}
 		new_start = tr->pcm.w;
-		tr->fill_seek_pending = false;
 		fill_pcm_ring_limited_dir(t, MLR_SEEK_PRIME_SAMPLES, target_reverse);
 		__dmb();
 		handoff_avail = tr->pcm.w - new_start;
+	}
+
+	if (tr->fill_seek_pending) {
+		/* a new seek came in meanwhile: it replaces this one (a direction
+		 * change pending stays pending, for it) */
+		tr->seek_serving = false;
+#ifdef MLR_PERF_PROFILING
+		mlr_perf_c1_doing = 0;
+#endif
+		return;
 	}
 
 	if (reverse_change) {
@@ -5238,15 +5368,53 @@ static void handle_seek(int t)
 	tr->seek_handoff_start_pending = start_pending;
 	__dmb();
 	tr->seek_handoff_pending = true;
+	__dmb();
+	tr->seek_serving = false;
 	transition_update_track_state(tr);
 
-	tr->seek_start_pending = false;
 #ifdef MLR_PERF_PROFILING
 	uint32_t elapsed = time_us_32() - start;
 	mlr_perf_c1_doing = 0;
 	perf_update_max(&mlr_perf.seek_max_us, elapsed);
 	perf_update_max(&mlr_perf_seek_max_us, elapsed);
 #endif
+}
+
+/* Serve every pending seek, the most urgent first: a playing track with
+ * the least of its old audio left (ring time at its speed: the old place
+ * plays on until the handoff, and its ring isn't refilled meanwhile) runs
+ * dry first; a start (silent until the handoff) goes last. Each takes a
+ * prime fill (~1.8 ms for a stereo one on the card): in index order a 4x
+ * track's cut waited behind the others' and its old ring ran dry (the
+ * card's monkey; the sim's recalls with a slow core-1 loop). A cut that
+ * ended an overdub waits until the new audio is in flash (until then its
+ * last pages are still in the ring); a ring being rebased waits too.
+ * Called at the start of mlr_io_task and between its refills, so a cut
+ * that comes in meanwhile waits for one refill at most, not all of them. */
+static void serve_seeks(void)
+{
+	for (int n = 0; n < 2 * MLR_NUM_TRACKS; n++) {
+		int best = -1;
+		uint32_t best_avail = 0, best_speed = 1;
+		bool best_start = true;
+		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+			const mlr_track_t *tr = &mlr_tracks[t];
+			if (!tr->fill_seek_pending || od_seek_held(t) || ring_rebase[t]) continue;
+			bool start = tr->seek_start_pending || !tr->playing;
+			uint32_t avail = tr->pcm.w - tr->pcm.r;
+			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;
+			if (best >= 0 && start && !best_start) continue;
+			if (best < 0 || (best_start && !start) ||
+			    (uint64_t)avail * best_speed < (uint64_t)best_avail * speed) {
+				best = t;
+				best_avail = avail;
+				best_speed = speed;
+				best_start = start;
+			}
+		}
+		if (best < 0) return;
+		handle_seek(best);
+	}
 }
 
 /* ---- Erase hold-off (core 1) ------------------------------------------
@@ -6421,14 +6589,9 @@ void mlr_io_task(void)
 	/* 0b. A slice of the background erase in flight. */
 	bg_service();
 
-	/* 1. Handle pending seeks (always scan all — seeks are rare + cheap) */
-	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
-		/* A cut that ended an overdub waits until the new audio is in
-		 * flash: until then its last pages are still in the ring. */
-		if (mlr_tracks[t].fill_seek_pending && !od_seek_held(t) && !ring_rebase[t]) {
-			handle_seek(t);
-		}
-	}
+	/* 1. Handle pending seeks, most urgent first (and again between the
+	 *    refills below: one that comes in meanwhile doesn't wait for them) */
+	serve_seeks();
 
 	/* 2. Drain recording pages first so record writes are not starved by
 	 *    playback refill work when many tracks are running. */
@@ -6462,6 +6625,7 @@ void mlr_io_task(void)
 	 *    so each low ring gets its turn soon, soonest dry first. */
 	int od_first = mlr_od_state >= MLR_OD_ACTIVE ? mlr_od_track : -1;
 	for (int pass = 0; pass < 2 * MLR_NUM_TRACKS; pass++) {
+		serve_seeks();
 		int best = -1, lows = 0;
 		uint32_t best_avail = 0, best_speed = 1;
 		bool od_pick = false;
@@ -6510,6 +6674,8 @@ void mlr_io_task(void)
 		fill_rr = (best + 1) % MLR_NUM_TRACKS;
 		if (tr->pcm.w - tr->pcm.r <= best_avail) break;  /* nothing to read (a seek came in) */
 	}
+
+	serve_seeks();
 
 	/* 4. Prepare one wrap crossfade preview opportunistically. */
 	for (int i = 0; i < MLR_NUM_TRACKS; i++) {

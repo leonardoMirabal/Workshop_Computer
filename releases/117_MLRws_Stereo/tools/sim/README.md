@@ -13,7 +13,12 @@ compared sample by sample without a card.
   from the start), `cuts`, `speed`, `reverse`, `overdub` (two passes, then
   the finishing pass), `odjunction` (record stop mid-pass, then a cut that
   commits early), `odstall` (core 1 stops mid-pass: the page ring overflows
-  and the pass commits early; `SIM_STALL=<samples>` moves the stall).
+  and the pass commits early; `SIM_STALL=<samples>` moves the stall),
+  and more (sim.c): `seekrush` / `stereoseekrush` (rapid cuts, loops and
+  direction changes on one track while the others play at 4x, 3/2 and 2x
+  and another records) and `seekrace` (a cut that comes in while core 1
+  hands the one before it over), with core 1's flash reads and loop time
+  modelled.
   Afterwards it checks track 1's audio in flash against what it should hold
   (the input at 12 bits, plus the overdub passes) and prints underruns,
   page drops and the overdub counters; exit status 3 if anything is off.

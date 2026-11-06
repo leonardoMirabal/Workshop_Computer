@@ -207,8 +207,11 @@ class Card:
         if not w:
             return None
         io, loop, n, mx, mn = w[:5]
-        return {"io_pct": 100.0 * io / max(loop, 1), "io_max_us": mx,
-                "idle_call_us": mn, "iters": n, "seek_underruns": w[5:]}
+        r = {"io_pct": 100.0 * io / max(loop, 1), "io_max_us": mx,
+             "idle_call_us": mn, "iters": n, "seek_underruns": w[5:11]}
+        if len(w) >= 19:  # since s12: cuts faded out, silent until core 1 hands them over
+            r.update(seek_waits=w[11:17], seek_wait_episodes=w[17], seek_wait_max=w[18])
+        return r
 
     def profile(self, wait=0.4, core=0):
         """One profiler batch: the card's PC samples (1024 since s10, 2048 before;

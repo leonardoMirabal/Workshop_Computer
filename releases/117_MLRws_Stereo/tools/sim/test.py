@@ -4,10 +4,14 @@ Usage: test.py [2|16]  (builds ./sim, or ./sim16 for the 16 MB card layout,
 at RATE, default 32000; FLASH_MB=16 in the environment does the same;
 exit 1 on a failure). Each scenario runs twice: with the background erase
 (MLR_ERASE_SUSPEND 1, ./sim) and with plain 4 KB erases (./sim_plain).
-od4x, stereocutflurry and the recalls run only with the background erase:
-a plain 4 KB erase (50-58 ms) outlasts a stereo ring at 4x (48 ms), and a
-recall that speeds a track up while one runs leaves it too little, so such
-tracks underrun across it.
+od4x, stereocutflurry, stereoseekrush and the recalls run only with the
+background erase: a plain 4 KB erase (50-58 ms) outlasts a stereo ring at
+4x (48 ms), and a recall that speeds a track up while one runs leaves it
+too little, so such tracks underrun across it.
+
+Every scenario reports its seek waits (a cut that would run its old audio
+dry before core 1 gets to it fades out and waits silent): the longest must
+stay under sim.c's SEEK_WAIT_MAX_MS.
 
 With plain 4 KB erases a stereo overdub with flash latency (and a mono one
 with 2.5 ms page programs) can't keep up: a 4 KB erase every 50-58 ms
@@ -30,8 +34,9 @@ SIM = "sim" if FLASH_MB == "2" else f"sim{FLASH_MB}"
 SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall",
         "stereo", "stereood", "stereolat", "odlat", "stereoodlat", "odworst", "stereoodworst",
         "od4x", "odshort", "stereoodshort", "cutflurry", "stereocutflurry", "takes", "stereotakes",
-        "recalls", "stereorecalls", "odlong", "stereoodlong", "odnow", "stereoodnow"]
-SUS_ONLY = {"od4x", "stereocutflurry", "recalls", "stereorecalls"}
+        "recalls", "stereorecalls", "odlong", "stereoodlong", "odnow", "stereoodnow",
+        "seekrace", "seekrush", "stereoseekrush"]
+SUS_ONLY = {"od4x", "stereocutflurry", "recalls", "stereorecalls", "stereoseekrush"}
 PLAIN_LIMIT = {"stereoodlat", "stereoodworst", "stereoodshort", "stereoodlong", "stereoodnow", "odworst"}
 OPEN_MAX_DB = -58.0   # 12-bit quantization of a -14 dBFS signal: ~-60 dB
 

@@ -394,6 +394,7 @@ typedef struct {
 	volatile bool     wrap_preview_ready;
 	volatile bool  fill_seek_pending;  /* set by cut, core 1 refills */
 	volatile bool     seek_handoff_pending;
+	volatile bool     seek_serving;     /* core 1 in handle_seek (fill_seek_pending already clear) */
 	uint16_t       volume_frac;         /* fixed 8.8: current (slewed)    */
 	uint16_t       volume_target;       /* fixed 8.8: target from slot    */
 	uint16_t       speed_frac;          /* fixed 8.8: effective playback */
@@ -655,6 +656,8 @@ extern volatile uint32_t mlr_perf_pcm_ring_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_pcm_ring_min[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_pcm_underruns[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_seek_underruns[MLR_NUM_TRACKS];
+extern volatile uint32_t mlr_perf_seek_waits[MLR_NUM_TRACKS];  /* frames silent at a cut, waiting for core 1 */
+extern volatile uint32_t mlr_perf_seek_wait_episodes, mlr_perf_seek_wait_max;  /* waits; the longest (frames) */
 extern volatile uint32_t mlr_perf_reverse_toggle_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_count[MLR_NUM_TRACKS];
@@ -796,8 +799,11 @@ void     mlr_flash_quiesce(void);
  * or upload is accepted and flash_guard.c drops writes past the chip's end,
  * which would wrap onto the firmware. */
 extern volatile bool mlr_flash_too_small;
-/* Read the chip's JEDEC capacity and set mlr_flash_too_small (core 0, at
- * boot, before core 1 runs; flash_guard.c). */
+/* The chip's size in MB as read at boot (0 = the chip gave no answer); the
+ * sample manager reports it as CHIP next to the build's FLASH. */
+extern volatile uint8_t mlr_flash_chip_mb;
+/* Read the chip's JEDEC capacity and set mlr_flash_too_small and
+ * mlr_flash_chip_mb (core 0, at boot, before core 1 runs; flash_guard.c). */
 void     mlr_flash_check_size(void);
 /* Core 1, sample manager only (engine idle, mlr_io_task not running):
  * erase every header that names `track`, the track's own last, so a power

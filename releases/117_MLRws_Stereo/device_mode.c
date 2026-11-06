@@ -231,11 +231,14 @@ static bool __attribute__((section(".flashdata.devmode"))) sample_mgr_send_info(
     info_str(&o, " CODEC PCM12 RATE "); info_uint(&o, MLR_SAMPLE_RATE_HZ);
     info_str(&o, " MAXCH "); info_uint(&o, MLR_MAX_CHANNELS);
     /* Flash layout, so the web app knows the longest track this card holds:
-     * FLASH = chip size (MB), SLOTS = track slots (6 tracks + the spare),
+     * FLASH = the build's flash layout (MB), CHIP = the card's flash chip
+     * as read at boot (MB, 0 = unknown; smaller than FLASH = a 16 MB build
+     * on a 2 MB card, which refuses uploads), SLOTS = track slots (6 tracks + the spare),
      * SLOTBYTES = bytes per slot (4 KB header + audio; an upload's total
      * length may not exceed it), MAXFRAMES = longest track in mono frames
      * (a stereo track holds half). */
     info_str(&o, " FLASH "); info_uint(&o, MLR_FLASH_BYTES / (1024u * 1024u));
+    info_str(&o, " CHIP "); info_uint(&o, mlr_flash_chip_mb);
     info_str(&o, " SLOTS "); info_uint(&o, MLR_NUM_SLOTS);
     info_str(&o, " SLOTBYTES "); info_uint(&o, MLR_TRACK_FLASH_SIZE);
     info_str(&o, " MAXFRAMES "); info_uint(&o, MLR_MAX_SAMPLES);
