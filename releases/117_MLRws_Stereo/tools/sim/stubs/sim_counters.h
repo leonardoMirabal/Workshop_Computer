@@ -1,0 +1,21 @@
+/* Counters mlr.c keeps in the host build (MLR_SIM), defined in sim.c. */
+#ifndef SIM_COUNTERS_H
+#define SIM_COUNTERS_H
+#include <stdint.h>
+extern uint32_t mlr_sim_pcm_underruns[6];
+extern uint32_t mlr_sim_rec_page_drops;
+extern uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
+extern uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
+extern uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
+/* Plain erases the hold-off let through with a playback ring low. */
+extern uint32_t mlr_sim_erase_forced;
+/* Fresh takes started behind the spare's erase (mlr.c take_admit). */
+extern uint32_t mlr_sim_takes_behind;
+/* Latency the simulated chip charged for the last erase or program (us),
+ * which mlr.c reads instead of timing the call. */
+extern uint32_t mlr_sim_flash_last_us;
+/* Core 1 read that many bytes of flash: a refill (cached XIP) or a blank
+ * check (uncached); the simulated time it takes (sim_timing.h). */
+void mlr_sim_xip_read(uint32_t bytes);
+void mlr_sim_xip_scan(uint32_t bytes);
+#endif

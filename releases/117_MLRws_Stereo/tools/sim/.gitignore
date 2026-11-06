@@ -1,0 +1,16 @@
+sim
+last_*.npy
+test_mix_block
+monkey
+monkey_asan
+*.dSYM/
+runs/
+flash_sus_test
+sim16
+monkey16
+monkey_asan16
+runs16/
+*_plain
+runs_plain/
+runs16_plain/
+test_od_route
