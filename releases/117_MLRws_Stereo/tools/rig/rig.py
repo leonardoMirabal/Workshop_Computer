@@ -46,6 +46,7 @@ def rec_state(k):
 # perf commands (main.cpp PERF_CMD_*)
 PLAY, STOP, REC_START, REC_STOP, TOUCH = 1, 2, 3, 4, 5
 LOOP, PAN, LPF, OVERDUB = 7, 9, 11, 13
+DEFAULTS = 14  # s11 on: the known state (REC page reset, monitor on, Replace, Direct)
 
 
 def card_ports():

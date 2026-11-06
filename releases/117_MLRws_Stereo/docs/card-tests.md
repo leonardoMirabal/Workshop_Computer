@@ -36,6 +36,14 @@ tracks.
 - Audio runs through a MOTU M6 at 48 kHz (6 in / 4 out). M6 output index 2
   feeds card In 2; card Out 2 comes back on M6 input index 4. The loop loses
   about 12 dB.
+- The card saves its settings (volumes, speeds, loops, the monitor, ...)
+  and reloads them at boot, so a run starts from what the last session left,
+  a monkey session included. The connect stage sends DEFAULTS (rig command
+  14, s11 on) to undo it, and the monkey stage sends it again at the end and
+  waits for the autosave. Older firmware acks DEFAULTS and does nothing:
+  there, a muted track, a slow track or the monitor off from an earlier
+  monkey run fails the monitor, tracks and overdub stages (the third card
+  run).
 - After REC_STOP a track starts playing by itself. The tool stops every
   track before each measurement and waits 3.5 s after each take (flush and
   header write) before the next record start; the flash stage starts the
@@ -82,7 +90,7 @@ remaining stages for that firmware are skipped.
 
 | Stage | What it does | Checks |
 |---|---|---|
-| connect | power cycle, optional reflash, read counters, set a known state (all stopped, Replace mode, filters open, pans centred) | counters answer; `sample_rate` == `--rate` (32000) |
+| connect | power cycle, optional reflash, read counters, set a known state (DEFAULTS from s11: the REC page reset, loops cleared, monitor on, Direct flow; then all stopped, Replace mode, filters open, pans centred) | counters answer; `sample_rate` == `--rate` (32000) |
 | monitor | live input to output, no track playing: silence, 1 kHz at -1/-21/-41 dBFS, sweep, 5 s steady tone | silence <= -65 dBFS (20-16k), <= -70 dBFS (4-15.5k); -1 dBFS level in -22..-10 dBFS; SINAD >= 40 / 22 / 5 dB; response re 1 kHz at 4k in -3..+1.5, 8k in -6..+1.5, 12k in -10..+1.5 dB; 0 glitch ms |
 | tracks | a different tone per track (500, 1k, 2k, 3k, 4k, 6k Hz), record all six, then play each alone | header (magic, frames, audio sum) changed after its own take: 6; other tracks' headers unchanged: 6; each track plays its own tone within 20 Hz above -40 dBFS: 6; takes started: 6; longest wait for a take to be allowed <= 2 s |
 | quality | takes on tracks 1-6: sweep, silence, 1 kHz at -1/-21/-41 dBFS, 5.5 s steady tone; compared with the monitor | playback SINAD within 5 dB of the monitor at -1 and -21 dBFS; noise within 6 dB (both bands); level within 6 dB; response within 1.5 dB of the monitor up to 12 kHz; 0 glitch ms on the steady take; no growth of `underruns_t*`; takes started: 6; longest wait for a take <= 2 s |

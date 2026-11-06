@@ -254,7 +254,10 @@ because playback content depends on what was recorded.
 
 Growth of `flash_verify_retries` is a warning.
 
-On a failure it prints the last 50 actions and exits with status 1.
+On a failure it prints the last 50 actions and exits with status 1. An
+underrun failure first logs `underrun_context`: the card's 0xED reply (the
+first underrun's time, what core 1 and the overdub were doing at each one)
+and the per-track underruns with a seek pending (0xE9).
 
 ### How to run
 

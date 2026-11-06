@@ -37,7 +37,7 @@ from scipy.signal import butter, filtfilt, iirnotch, sosfilt
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import rig  # noqa: E402
-from rig import LPF, OVERDUB, PAN, PLAY, REC_START, REC_STOP, STOP  # noqa: E402
+from rig import DEFAULTS, LPF, OVERDUB, PAN, PLAY, REC_START, REC_STOP, STOP  # noqa: E402
 
 FS = 48000                       # M6 rate
 PAN_CENTRE, LPF_OPEN, SPEED_1X = 6, 4, 3
@@ -687,8 +687,14 @@ class Session:
         self.card.idle(0.3)
 
     def prepare(self):
-        """Known state: all stopped, Replace mode, filters open, pans centred."""
+        """Known state: all stopped, Replace mode, filters open, pans centred.
+        DEFAULTS (s11 on; older firmware acks it and does nothing) first
+        undoes what the card saved from its last session: the third card run
+        booted with the second run's monkey settings (monitor off, track 1
+        muted, track 2 at 1/4x, track 5 at -6 dB), so the monitor, track 1's
+        takes and the overdub on track 1 all played silent."""
         self.card.idle(1.0)
+        self.cmd(DEFAULTS, 0)
         for t in range(6):
             self.cmd(STOP, t)
             self.cmd(LPF, t, LPF_OPEN)
@@ -772,6 +778,9 @@ class Session:
         m = self.measure_monitor()
         self.fw["monitor"] = m
         self.measure(**m)
+        if m["level_m1_dbfs"] < -60:
+            self.log("  monitor silent: the input monitor is off (grid Col 15, or DELETE + REC; "
+                     "DEFAULTS turns it on from s11), Knob X is at 0, or nothing reaches In 2")
         for k in ("silence_dbfs", "silence_hf_dbfs", "level_m1_dbfs", "sinad_m1_db", "sinad_m21_db", "sinad_m41_db"):
             self.check(k, m[k])
         for f in ("4k", "8k", "12k"):
@@ -1098,6 +1107,10 @@ class Session:
                      warnings=m.n_warn + check.warnings, log=os.path.join(mdir, "actions.jsonl"))
         self.check("failure", failure)
         self.stop_all()
+        # leave the card as the next run expects it: the monkey's settings
+        # (a muted track, the monitor off, ...) would be saved and reloaded
+        self.cmd(DEFAULTS, 0)
+        self.card.idle(5.0)  # the settings autosave (4 s) writes it
 
     # -- driver
     def run_stage(self, name):

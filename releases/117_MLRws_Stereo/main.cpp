@@ -145,6 +145,8 @@ enum {
 	PERF_CMD_CV        = 12, /* track = CV input (0 = In 1, 1 = In 2); arg 0 = real jack,
 	                          * 1..254 = held value (arg - 128) * 16, 255 = fast sweep */
 	PERF_CMD_OVERDUB   = 13, /* track 0; arg bit 0 = Overdub mode, bits 1..3 = dub slot 0..4 */
+	PERF_CMD_DEFAULTS  = 14, /* track 0: the rig's known state (perf_defaults); saved like a
+	                          * setting change. Ignored (rec_busy) while recording or flushing */
 };
 static int perf_splice_override = -1;  /* Q16 splice standing in for CV In 2, -1 = use CV */
 /* Fake CV In 1/2 for the stress test, through the real CV paths: PERF_CV_REAL =
@@ -3829,6 +3831,35 @@ private:
 	}
 
 #ifdef MLR_PERF_PROFILING
+	/* The rig's known state (PERF_CMD_DEFAULTS). Everything a settings save
+	 * carries over a power cycle and a test relies on: the REC page reset
+	 * (DELETE held: speed 1x, forward, unity volume, pans, filters, loops
+	 * cleared, groups and gate modes off), the input monitor on (the build
+	 * default), Direct flow, Replace at the default dub level, patterns and
+	 * recalls not recording, CV and splice back to the jacks. The input mode
+	 * and the master level stay as they are (the switch at power-up and the
+	 * knob own them). A monkey session saves whatever it left (a muted
+	 * track, a 1/4x track, the monitor off), and the next run's cardtest
+	 * boots into it: this undoes that. */
+	void perf_defaults()
+	{
+		for (int p = 0; p < MLR_NUM_PATTERNS; p++)
+			mlr_pattern_rec_stop(p);
+		for (int r = 0; r < MLR_NUM_RECALLS; r++)
+			if (mlr_recalls[r].recording) mlr_recall_rec_stop(r);
+		mlr_scene_reset_params_to_defaults();
+		if (stereo_input())
+			for (int t = 0; t < MLR_NUM_TRACKS; t++)
+				mlr_set_pan(t, 0);
+		mlr_monitor_mode = MLR_MON_DEFAULT;
+		mlr_rec_flow = MLR_REC_FLOW_DIRECT;
+		mlr_rec_overdub = MLR_REC_REPLACE;
+		mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
+		perf_cv_override[0] = perf_cv_override[1] = PERF_CV_REAL;
+		perf_splice_override = -1;
+		note_settings_changed();
+	}
+
 	void service_perf_cmd()
 	{
 		uint32_t cmd = mlr_perf_cmd;
@@ -3898,6 +3929,12 @@ private:
 			case PERF_CMD_LOOP:
 				if (arg) mlr_set_loop(t, arg >> 4, arg & 0x0F);
 				else     mlr_clear_loop(t);
+				break;
+			case PERF_CMD_DEFAULTS:
+				if (mlr_rec_track < 0 && !mlr_flushing && mlr_od_state == MLR_OD_IDLE && rec_armed_track < 0)
+					perf_defaults();
+				else
+					mlr_perf_rec_busy++;
 				break;
 			case PERF_CMD_SPLICE:
 				last_touched_track_ = t;

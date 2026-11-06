@@ -299,6 +299,27 @@ class Monkey:
             self.key(x, y, False)
 
     # -- counters
+    def underrun_context(self):
+        """Log what the card says about the underrun (perf builds: 0xED, the
+        first underrun's time and what core 1 and the overdub were doing at
+        each underrun; 0xE9, the underruns with a seek pending, per track)."""
+        req = getattr(self.card, "request", None)
+        core1 = getattr(self.card, "core1", None)
+        try:
+            ur = req([0xED], 0xED) if req else None
+            c1 = core1() if core1 else None
+        except Exception:
+            return
+        ctx = {}
+        if ur and len(ur) >= 10:
+            ctx.update(first_ms=ur[0] - 1 if ur[0] else None, core1_idle_erase_program_seek_refill=list(ur[1:6]),
+                       od_idle_wait_active_finish=list(ur[6:10]))
+        if c1:
+            ctx.update(seek_underruns=list(c1["seek_underruns"]), core1_io_max_us=c1["io_max_us"])
+        if ctx:
+            self.log("underrun_context", **ctx)
+            print(f"[{self.t():8.1f}s] underrun context: {ctx}")
+
     def poll(self):
         now = self.clock.now()
         c = self.card.counters()
@@ -326,6 +347,7 @@ class Monkey:
         if grew("od_overflows") > 0:
             raise Failure(f"overdub overflows grew by {grew('od_overflows')}")
         if ur > 0:
+            self.underrun_context()
             raise Failure(f"playback underruns grew by {ur}")
         if grew("flash_verify_retries") > 0:
             self.n_warn += 1
