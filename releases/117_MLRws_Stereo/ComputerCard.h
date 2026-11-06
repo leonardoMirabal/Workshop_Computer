@@ -67,9 +67,13 @@ static inline void cc_set_input_lpf(uint32_t hz)
  * DEPTH samples of extra latency. 0 = run ProcessSample() in the ISR.
  * MLRws renders its tracks in blocks of 16 frames (mlr.c, render_block):
  * one sample in 16 carries the whole block, several sample periods long,
- * so the queue is 16 deeper than the 8 the per-sample engine needed. */
+ * so the queue is 16 deeper than the 8 the per-sample engine needed.
+ * 28, not 24: the card's cpu stage saw the queue's lowest level fall from
+ * 13 (fourth run) to 3 (sixth) with no change on core 0 between them (its
+ * audio path all in RAM; core 1's seek serving changed), so 4 more samples
+ * of margin, +0.125 ms latency, no RAM (the queue stays 32). */
 #ifndef CC_DEFER_DEPTH
-#define CC_DEFER_DEPTH 24
+#define CC_DEFER_DEPTH 28
 #endif
 #define CC_DEFER_QUEUE 32  /* power of two, > CC_DEFER_DEPTH */
 

@@ -682,6 +682,17 @@ class Session:
         self.check("takes_started", self.st.get("takes_started", 0))
         self.check("take_wait_max_s", round(max(tw), 3), f"mean {sum(tw) / len(tw):.2f} s over {len(tw)}")
 
+    def wait_flush(self, limit=60.0):
+        """Wait while the card flushes (rec_state), up to limit seconds;
+        the seconds waited (0 if it wasn't, or the firmware doesn't say)."""
+        t0 = self.clock.now()
+        while self.clock.now() - t0 < limit:
+            rs = rig.rec_state(self.counters())
+            if not rs or not rs["flushing"]:
+                break
+            self.card.idle(0.5)
+        return self.clock.now() - t0 if self.clock.now() - t0 >= 0.5 else 0.0
+
     def stop_all(self):
         for t in range(6):
             self.cmd(STOP, t)
@@ -1081,10 +1092,10 @@ class Session:
         os.makedirs(mdir, exist_ok=True)
         clock = self.clock if self.a.dry_run else mk.RealClock()
         m = mk.Monkey(self.card, clock, random.Random(seed), seed, mdir, fail_overruns=False)
-        check = mk.AudioCheck(m.log)
+        check = mk.AudioCheck(m.log, save_dir=mdir)
         audio = (mk.FakeAudio(check, random.Random(seed + 2)) if self.a.dry_run
                  else mk.M6Audio(check, "sine"))
-        m.audio = audio
+        m.attach_audio(audio)
         if self.a.dry_run and "monkey" in self.card.fails:
             self.card.monkey_fail_at = self.clock.now() + 30.0
         self.log(f"  monkey: seed {seed}, {self.a.monkey} min, log {mdir}/actions.jsonl")
@@ -1105,8 +1116,18 @@ class Session:
             m.log_f.close()
         self.card.monkey_fail_at = None
         self.measure(seed=seed, actions=m.n_actions, seconds=round(m.t(), 1),
-                     warnings=m.n_warn + check.warnings, log=os.path.join(mdir, "actions.jsonl"))
+                     warnings=m.n_warn + check.warnings, log=os.path.join(mdir, "actions.jsonl"),
+                     clicks_isolated=check.clicks_isolated, clicks_at_keys=check.clicks_expected,
+                     content_changes=check.changes)
+        self.log(f"  audio: {check.summary()}")
         self.check("failure", failure)
+        # The card takes no rig command while it flushes (main.cpp: the UI
+        # tick, where they are served, pauses): after an overdub that
+        # overflowed it completes the pass from the old audio first, seconds
+        # for a long track. Commands sent meanwhile time out (run 6).
+        waited = self.wait_flush()
+        if waited:
+            self.log(f"  waited {waited:.1f} s for the card's flush before stopping the tracks")
         self.stop_all()
         # leave the card as the next run expects it: the monkey's settings
         # (a muted track, the monitor off, ...) would be saved and reloaded

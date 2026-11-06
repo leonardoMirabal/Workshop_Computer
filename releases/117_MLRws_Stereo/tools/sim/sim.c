@@ -472,6 +472,82 @@ static int scenario_rush(const int16_t *in, long n, uint32_t ch)
 	return bad ? 3 : 0;
 }
 
+/* odrush, stereoodrush: what the card's sixth monkey run failed on (a
+ * stereo overdub's page ring overflowed behind the spare's erase while
+ * cuts and a loop on the other tracks kept their rings low). Tracks 2-6
+ * hold stereo takes and play as the card's did: 4x, 1/2 (looped), 4x
+ * reversed, 1/8 and 4x; track 1 takes an overdub, OD_RUSH_PASSES passes
+ * (each into the spare, behind its erase), then the record stop.
+ * Meanwhile, every 100-400 ms (SIM_GAP_MS, SIM_GAP_RANGE_MS) on one of
+ * tracks 2-6: a cut, a loop, the loop cleared or a direction change. Core
+ * 1's loop outside mlr_io_task takes SIM_LOOP_US (150 us here unless set).
+ * No page drop, overdub overflow, starve or underrun allowed; every pass
+ * lands. Before the deadline slices (bg_service) a stereo pass overflowed
+ * here (this seed, 11: the sixth pass). Much busier (cuts every 15-40 ms,
+ * or a 200 us loop) core 1 is over its budget either way. */
+#define OD_RUSH_PASSES 6u
+#define OD_RUSH_GAP_MIN_MS   100
+#define OD_RUSH_GAP_RANGE_MS 300
+#define OD_RUSH_LOOP_US  150u   /* (main: the takes before it too) */
+static int scenario_odrush(void)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 11u;
+	/* the card's tracks then: 4x, 1/2 (a loop), 4x reversed, 1/8, 4x */
+	static const uint16_t spd[6] = { 256, 1024, 128, 1024, 64, 1024 };
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 3);
+		if (t) mlr_cut(t, (int)rcl_rand(16));
+	}
+	mlr_set_loop(2, 2, 15);
+	mlr_cut(0, 0);
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	if (!mlr_overdub_start(0)) { fprintf(stderr, "odrush: overdub refused\n"); return 3; }
+	long len = (long)mlr_tracks[0].length_samples;
+	long total = len * (long)(OD_RUSH_PASSES + 3u), next = 0;
+	int bad = 0, ops = 0, stopped = 0;
+	long gmin = getenv("SIM_GAP_MS") ? atol(getenv("SIM_GAP_MS")) : OD_RUSH_GAP_MIN_MS;
+	long grange = getenv("SIM_GAP_RANGE_MS") ? atol(getenv("SIM_GAP_RANGE_MS")) : OD_RUSH_GAP_RANGE_MS;
+	for (long k = 0; k < total && !bad; k++) {
+		if (k == next) {
+			int t = 1 + (int)rcl_rand(5);
+			uint32_t r = rcl_rand(100);
+			if (r < 60) mlr_cut(t, (int)rcl_rand(16));
+			else if (r < 75) mlr_set_loop(t, (int)rcl_rand(16), (int)rcl_rand(16));
+			else if (r < 90) mlr_clear_loop(t);
+			else mlr_set_reverse(t, !mlr_get_reverse(t));
+			ops++;
+			next = k + (long)MLR_SAMPLE_RATE_HZ * (gmin + (long)rcl_rand((uint32_t)grange)) / 1000;
+		}
+		if (!stopped && mlr_sim_overdub_passes >= OD_RUSH_PASSES) {
+			mlr_stop_record();  /* the finishing pass, then the commit */
+			stopped = 1;
+		}
+		uint32_t p = mlr_tracks[0].playhead;
+		mlr_od_input = od_in(p);
+		mlr_od_input_r = od_in_r(p);
+		play_tick();
+		bad |= new_underruns(last, "odrush", k);
+	}
+	while (mlr_flushing) tick();
+	if (!stopped || mlr_sim_rec_page_drops || mlr_sim_overdub_overflows || mlr_sim_overdub_starves ||
+	    mlr_sim_overdub_junctions || mlr_sim_overdub_commits != 1 ||
+	    mlr_sim_overdub_lands != mlr_sim_overdub_passes) bad = 1;
+	printf("%d changes on tracks 2-6, overdub passes %u commits %u junctions %u overflows %u starves %u "
+	       "lands %u erase waits %u, page drops %u",
+	       ops, mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions,
+	       mlr_sim_overdub_overflows, mlr_sim_overdub_starves, mlr_sim_overdub_lands,
+	       mlr_sim_overdub_erase_waits, mlr_sim_rec_page_drops);
+	if (seek_wait_report()) bad = 1;
+#if MLR_ERASE_SUSPEND
+	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
+#endif
+	printf("\n%s\n", bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* seekrace: a cut that comes in while core 1 hands the one before it over
  * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
  * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
@@ -694,13 +770,15 @@ int main(int argc, char **argv)
 	bool rush = !strcmp(scenario, "seekrush") || !strcmp(scenario, "stereoseekrush");
 	bool race = !strcmp(scenario, "seekrace");
 	bool replay = !strcmp(scenario, "replayrush") || !strcmp(scenario, "stereoreplayrush");
+	bool odrush = !strcmp(scenario, "odrush") || !strcmp(scenario, "stereoodrush");
 	if (!strcmp(scenario, "stereolat") || strstr(scenario, "lat") || worst || od4x || strstr(scenario, "short") ||
-	    odlong || odnow || cutf || takes || rcl || rush || race || replay) {
+	    odlong || odnow || cutf || takes || rcl || rush || race || replay || odrush) {
 		lat = 1;
 		prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) :
 		                     worst ? (st ? 1200u : 2500u) : 0u);
 		erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 0u);
-		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 50u);
+		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) :
+		                      odrush ? OD_RUSH_LOOP_US : 50u);
 		if (getenv("SIM_READ_NS")) read_ns = (uint64_t)atol(getenv("SIM_READ_NS"));
 	}
 
@@ -752,7 +830,7 @@ int main(int argc, char **argv)
 	 * track 1 (its channel), a settings save, a take on track 6 (its old
 	 * slot erased while the rest play on). No underrun allowed. */
 	if (race) return scenario_race();
-	if (cutf || rcl || rush || replay) {
+	if (cutf || rcl || rush || replay || odrush) {
 		for (int t = 1; t < 6; t++) {
 			while (!mlr_spare_ready() || mlr_flushing) tick();
 			mlr_start_record_ch(t, ch);
@@ -768,6 +846,7 @@ int main(int argc, char **argv)
 		if (rcl) return scenario_recalls(in, n, ch);
 		if (rush) return scenario_rush(in, n, ch);
 		if (replay) return scenario_replay();
+		if (odrush) return scenario_odrush();
 		for (int t = 0; t < 6; t++) {
 			mlr_set_speed_frac(t, 1024);
 			mlr_set_reverse(t, true);

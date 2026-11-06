@@ -382,13 +382,21 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 		w[7 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_yields;  /* a cut left for a refill due (serve_seeks) */
 		rig_reply(0xE9, w, 8 + 2 * MLR_NUM_TRACKS);
 	} break;
-	case 0xED: {  /* TEMP underrun context: first ms after reset, core-1 activity [5], od state [4] */
+	case 0xED: {  /* TEMP underrun context: first ms after reset, core-1 activity [5], od state [4];
+	               * record page drops: first ms, core-1 activity [5], at the first the erase in
+	               * flight (len, slices, us running), bge_gap_us, od_e4_us; deadline slices */
 		extern volatile uint32_t mlr_perf_ur_doing[5], mlr_perf_ur_od[4], mlr_perf_ur_first_ms;
-		uint32_t w[10];
+		extern volatile uint32_t mlr_perf_drop_first_ms, mlr_perf_drop_doing[5], mlr_perf_drop_erase[5];
+		extern volatile uint32_t mlr_perf_deadline_slices;
+		uint32_t w[22];
 		w[0] = mlr_perf_ur_first_ms;
 		for (int i = 0; i < 5; i++) w[1 + i] = mlr_perf_ur_doing[i];
 		for (int i = 0; i < 4; i++) w[6 + i] = mlr_perf_ur_od[i];
-		rig_reply(0xED, w, 10);
+		w[10] = mlr_perf_drop_first_ms;
+		for (int i = 0; i < 5; i++) w[11 + i] = mlr_perf_drop_doing[i];
+		for (int i = 0; i < 5; i++) w[16 + i] = mlr_perf_drop_erase[i];
+		w[21] = mlr_perf_deadline_slices;
+		rig_reply(0xED, w, 22);
 	} break;
 	case 0xE8: {  /* ISR probes: max [8], then sum >> 4 [8] */
 		uint32_t w[2 * MLR_PERF_PROBES];

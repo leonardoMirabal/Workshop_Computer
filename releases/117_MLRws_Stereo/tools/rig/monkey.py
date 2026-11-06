@@ -122,15 +122,86 @@ class FakeCard:
 
 class AudioCheck:
     """Per-second level log and click detection on the card's output.
-    Clicks: notch the strongest tone (the 1 kHz test tone, or whatever speed
-    the tracks play it at), then flag 1 ms windows whose residual RMS is
-    more than 8x the chunk's median window. Warnings only."""
-    def __init__(self, log, signal="sine"):
+
+    Clicks: notch the strongest tones (up to MAX_TONES spectral peaks within
+    TONE_RANGE_DB of the strongest: the tracks play the 1 kHz test tone at
+    their speeds, so several pitches sound at once), then flag 1 ms windows
+    whose residual RMS is more than 8x the median of the chunk's non-silent
+    windows. A run of flagged windows up to CLICK_MAX_MS long is a click;
+    a longer one is a change of content (a track starting or stopping, a
+    pitch the notches don't cover), logged, not a click. Run 6 warned 22
+    times, all but a few on such changes (a tone starting after silence,
+    a second pitch for part of the second): the old detector notched one
+    tone and took the median over silence too.
+    A click within GESTURE_BEFORE_S / GESTURE_AFTER_S of a key or rig
+    command (events(): its cut, fade, crossfade, speed or volume change is
+    meant to be heard) is logged as expected; one with no key or command
+    near is a warning, and its second of audio is saved to
+    save_dir/click-<t>.npy (48 kHz float) for a look. Warnings only."""
+    MAX_TONES = 4
+    TONE_RANGE_DB = 30.0
+    CLICK_MAX_MS = 3
+    GESTURE_BEFORE_S = 0.03   # a click this long before the key (timing slack)
+    GESTURE_AFTER_S = 0.15    # ... or this long after it (USB, the UI tick, a block, a fade)
+
+    def __init__(self, log, signal="sine", events=None, save_dir=None):
         self.log, self.signal = log, signal
+        self.events, self.save_dir = events, save_dir
         self.silent_s = 0
         self.warnings = 0
+        self.clicks_expected = 0
+        self.clicks_isolated = 0
+        self.changes = 0
 
-    def analyse(self, t, x):
+    def find_clicks(self, x):
+        """(clicks, changes): runs of flagged 1 ms windows as (start ms,
+        length ms), the short ones and the long ones; None if the chunk is
+        too quiet or short to tell."""
+        import numpy as np
+        if len(x) < 4096:
+            return None
+        spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+        spec[0] = 0
+        top = float(spec.max())
+        if top <= 0:
+            return None
+        y = x
+        for _ in range(self.MAX_TONES):
+            k = int(np.argmax(spec))
+            if spec[k] < top * 10 ** (-self.TONE_RANGE_DB / 20):
+                break
+            spec[max(0, k - 8): k + 9] = 0
+            w = 2 * math.pi * k / len(x)
+            y = y[2:] - 2 * math.cos(w) * y[1:-1] + y[:-2]  # zeros at +-w: that tone is gone
+        win = SR // 1000
+        n = len(y) // win
+        e = np.sqrt(np.mean(y[: n * win].reshape(n, win) ** 2, axis=1))
+        raw = np.sqrt(np.mean(x[: n * win].reshape(n, win) ** 2, axis=1))
+        live = raw > 10 ** (-60 / 20)
+        if live.sum() < n // 4:
+            return None
+        med = float(np.median(e[live])) + 1e-9
+        hits = np.nonzero(e > 8 * med)[0]
+        clicks, changes = [], []
+        i = 0
+        while i < len(hits):
+            j = i
+            while j + 1 < len(hits) and hits[j + 1] - hits[j] <= 2:
+                j += 1
+            run = (int(hits[i]), int(hits[j] - hits[i] + 1))
+            (clicks if run[1] <= self.CLICK_MAX_MS else changes).append(run)
+            i = j + 1
+        return clicks, changes
+
+    def near_gesture(self, t):
+        if not self.events:
+            return False
+        return any(t - self.GESTURE_AFTER_S <= e <= t + self.GESTURE_BEFORE_S for e in self.events())
+
+    def analyse(self, t, x, t0=None):
+        """One chunk of output, received by monkey time t; t0: the monkey
+        time of its first sample (None: unknown, every click counts as
+        isolated)."""
         import numpy as np
         x = np.asarray(x, dtype=float)
         rms = float(np.sqrt(np.mean(x * x))) + 1e-12
@@ -142,25 +213,45 @@ class AudioCheck:
                 self.warn(t, "output silent for 3 s (fine if nothing plays)")
         else:
             self.silent_s = 0
-        if db < -60 or len(x) < 4096:
+        if db < -60:
             return
-        spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
-        k = int(np.argmax(spec[1:])) + 1
-        w = 2 * math.pi * k / len(x)
-        y = x[2:] - 2 * math.cos(w) * x[1:-1] + x[:-2]  # zeros at +-w: the tone is gone
-        win = SR // 1000
-        n = len(y) // win
-        e = np.sqrt(np.mean(y[: n * win].reshape(n, win) ** 2, axis=1))
-        med = float(np.median(e)) + 1e-9
-        hits = np.nonzero(e > 8 * med)[0]
-        if len(hits):
-            ms = [int(h) for h in hits[:5]]
-            self.warn(t, f"click: {len(hits)} 1 ms windows > 8x median residual (at ms {ms}, tone {k * SR / len(x):.0f} Hz)")
+        found = self.find_clicks(x)
+        if not found:
+            return
+        clicks, changes = found
+        if not clicks and not changes:
+            return
+        isolated, expected = [], []
+        for ms, ln in clicks:
+            at = None if t0 is None else t0 + ms / 1000.0
+            (expected if at is not None and self.near_gesture(at) else isolated).append(
+                round(at, 3) if at is not None else ms)
+        self.clicks_expected += len(expected)
+        self.clicks_isolated += len(isolated)
+        self.changes += len(changes)
+        self.log("audio_clicks", t0=None if t0 is None else round(t0, 3), isolated=isolated, expected=expected,
+                 changes=[[ms, ln] for ms, ln in changes])
+        if isolated:
+            saved = ""
+            if self.save_dir:
+                try:
+                    os.makedirs(self.save_dir, exist_ok=True)
+                    path = os.path.join(self.save_dir, f"click-{t:09.3f}.npy")
+                    np.save(path, x.astype(np.float32))
+                    saved = f", audio {os.path.basename(path)}"
+                except OSError:
+                    pass
+            where = "s" if t0 is not None else "ms into the chunk"
+            self.warn(t, f"click: {len(isolated)} with no key or command near (at {where} {isolated[:5]}){saved}")
 
     def warn(self, t, msg):
         self.warnings += 1
         self.log("warn", what="audio", msg=msg)
         print(f"[{t:8.1f}s] warning: {msg}")
+
+    def summary(self):
+        return (f"clicks {self.clicks_isolated} isolated, {self.clicks_expected} at a key or command; "
+                f"{self.changes} content changes")
 
 
 class M6Audio:
@@ -179,6 +270,8 @@ class M6Audio:
             raise SystemExit("MOTU M6 not found (use --no-audio)")
         self.phase, self.signal, self.rng = 0, signal, np.random.default_rng(1)
         self.buf = []
+        self.buf_t0 = None      # time.monotonic() of the buffered audio's first sample
+        self.t_base = None      # time.monotonic() at monkey time 0 (set by the monkey)
         self.stream = sd.Stream(device=(dev, dev), samplerate=SR, channels=(IN_CH + 1, OUT_CH + 1),
                                 dtype="float32", callback=self._cb)
 
@@ -191,7 +284,10 @@ class M6Audio:
             n = np.arange(self.phase, self.phase + frames)
             outdata[:, OUT_CH] = 0.5 * np.sin(2 * np.pi * 1000 * n / SR)
             self.phase = (self.phase + frames) % SR
-        self.q.put(indata[:, IN_CH].copy())
+        # when this buffer's first sample was captured (the stream's input
+        # latency before the callback, the buffer itself)
+        lat = self.stream.latency[0] if isinstance(self.stream.latency, (tuple, list)) else self.stream.latency
+        self.q.put((time.monotonic() - lat - frames / SR, indata[:, IN_CH].copy()))
 
     def start(self):
         self.stream.start()
@@ -201,12 +297,17 @@ class M6Audio:
 
     def poll(self, t):
         while not self.q.empty():
-            self.buf.append(self.q.get())
+            ta, data = self.q.get()
+            if not self.buf:
+                self.buf_t0 = ta
+            self.buf.append(data)
             n = sum(len(b) for b in self.buf)
             if n >= SR:
                 x = self.np.concatenate(self.buf)
+                t0 = None if self.t_base is None else self.buf_t0 - self.t_base
                 self.buf = [x[SR:]] if n > SR else []
-                self.check.analyse(t, x[:SR])
+                self.buf_t0 += 1.0
+                self.check.analyse(t, x[:SR], t0)
 
 
 class FakeAudio:
@@ -232,7 +333,7 @@ class FakeAudio:
                 x[self.rng.randrange(SR)] += 0.8   # a click
             elif r < 0.08:
                 x[:] = 0                           # silence
-            self.check.analyse(self.next_t, x)
+            self.check.analyse(self.next_t, x, self.next_t - 1.0)
             self.next_t += 1.0
 
 
@@ -246,6 +347,7 @@ class Monkey:
         self.poll_s, self.audio, self.replaying = poll_s, audio, replaying
         self.t0 = clock.now()
         self.last = deque(maxlen=50)
+        self.recent = deque(maxlen=400)   # monkey times of the last keys and commands (AudioCheck)
         self.log_f = open(os.path.join(run_dir, "actions.jsonl"), "w")
         self.held = set()
         self.page = None
@@ -268,6 +370,19 @@ class Monkey:
         if kind in ("key", "cmd", "gesture"):
             self.last.append(rec)
             self.n_actions += kind != "gesture"
+            if kind != "gesture":
+                self.recent.append(rec["t"])
+
+    def event_times(self):
+        """Monkey times of the recent keys and rig commands (AudioCheck)."""
+        return list(self.recent)
+
+    def attach_audio(self, audio):
+        """Use this audio check; M6 audio gets the monkey's time base so its
+        chunks carry monkey times."""
+        self.audio = audio
+        audio.t_base = self.t0
+        audio.check.events = self.event_times
 
     def key(self, x, y, down):
         assert 0 <= x < COLS and 0 <= y < ROWS
@@ -304,10 +419,14 @@ class Monkey:
             self.key(x, y, False)
 
     # -- counters
-    def underrun_context(self):
-        """Log what the card says about the underrun (perf builds: 0xED, the
+    def underrun_context(self, what="underrun"):
+        """Log what the card says about a failure (perf builds: 0xED, the
         first underrun's time and what core 1 and the overdub were doing at
-        each underrun; 0xE9, the underruns with a seek pending, per track)."""
+        each underrun; since s15 the same for record page drops, with the
+        erase in flight at the first one; 0xE9, the underruns with a seek
+        pending, per track, core 1's longest call and its seek yields; the
+        counters' page ring, erase and overdub state). what: "underrun" or
+        "record_drop" (page drops, overdub overflows)."""
         req = getattr(self.card, "request", None)
         core1 = getattr(self.card, "core1", None)
         try:
@@ -316,16 +435,27 @@ class Monkey:
         except Exception:
             return
         ctx = {}
-        if ur and len(ur) >= 10:
+        if ur and len(ur) >= 10 and what == "underrun":
             ctx.update(first_ms=ur[0] - 1 if ur[0] else None, core1_idle_erase_program_seek_refill=list(ur[1:6]),
                        od_idle_wait_active_finish=list(ur[6:10]))
+        if ur and len(ur) >= 22 and what == "record_drop":
+            ctx.update(first_drop_ms=ur[10] - 1 if ur[10] else None,
+                       drops_core1_idle_erase_program_seek_refill=list(ur[11:16]),
+                       erase_at_first_drop=dict(len=ur[16], slices=ur[17], running_us=ur[18]),
+                       core1_gap_us=ur[19], e4_us=ur[20], deadline_slices=ur[21])
         if c1:
-            ctx.update(seek_underruns=list(c1["seek_underruns"]), core1_io_max_us=c1["io_max_us"])
+            ctx.update(seek_underruns=list(c1["seek_underruns"]), core1_io_max_us=c1["io_max_us"],
+                       core1_io_pct=round(c1["io_pct"], 1))
             if "seek_yields" in c1:
                 ctx.update(seek_yields=c1["seek_yields"])
+        c = self.prev or {}
+        if what == "record_drop":
+            ctx.update({k: c[k] for k in ("page_ring_max", "erase_holds", "erase_forced", "od_passes", "od_lands",
+                                          "od_erase_waits", "od_overflows", "od_ring_max", "bg_erases",
+                                          "sus_suspends", "rec_state") if k in c})
         if ctx:
-            self.log("underrun_context", **ctx)
-            print(f"[{self.t():8.1f}s] underrun context: {ctx}")
+            self.log(f"{what}_context", **ctx)
+            print(f"[{self.t():8.1f}s] {what.replace('_', ' ')} context: {ctx}")
 
     def check_seek_waits(self, c):
         """Cuts that faded out and waited silent for core 1 (perf builds since
@@ -368,9 +498,12 @@ class Monkey:
                 raise Failure(f"{name}: {c[name] - self.base.get(name, 0)} since the start")
         if c.get("flash_verify_failures", 0) > self.base.get("flash_verify_failures", 0):
             raise Failure(f"flash verify failures: {c['flash_verify_failures']}")
-        if grew("rec_page_drops") > 0:
-            raise Failure(f"record page drops grew by {grew('rec_page_drops')}")
-        if grew("od_overflows") > 0:
+        if grew("rec_page_drops") > 0 or grew("od_overflows") > 0:
+            self.prev = c   # the context shows these counters as they are now
+            self.underrun_context("record_drop")
+            if grew("rec_page_drops") > 0:
+                raise Failure(f"record page drops grew by {grew('rec_page_drops')}"
+                              + (f" (overdub overflows +{grew('od_overflows')})" if grew("od_overflows") else ""))
             raise Failure(f"overdub overflows grew by {grew('od_overflows')}")
         if ur > 0:
             self.underrun_context()
@@ -629,9 +762,9 @@ def main(argv=None):
     m = Monkey(card, clock, rng, seed, run_dir, poll_s=a.poll, fail_overruns=not a.allow_overruns)
     audio = None
     if not a.no_audio:
-        check = AudioCheck(m.log, a.signal)
+        check = AudioCheck(m.log, a.signal, save_dir=run_dir)
         audio = FakeAudio(check, random.Random(seed + 2)) if a.dry_run else M6Audio(check, a.signal)
-        m.audio = audio
+        m.attach_audio(audio)
         audio.start()
     print(f"monkey: seed {seed}, {a.minutes} min{' (dry run)' if a.dry_run else ''}, log {run_dir}/actions.jsonl")
     status = 0
@@ -655,6 +788,8 @@ def main(argv=None):
         if audio:
             audio.stop()
         warns = m.n_warn + (audio.check.warnings if audio else 0)
+        if audio:
+            print(audio.check.summary())
         print(f"{m.n_actions} actions in {m.t():.1f} s, {warns} warnings; log {run_dir}/actions.jsonl")
         m.log_f.close()
     return status

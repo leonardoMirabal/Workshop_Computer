@@ -4,10 +4,13 @@ Usage: test.py [2|16]  (builds ./sim, or ./sim16 for the 16 MB card layout,
 at RATE, default 32000; FLASH_MB=16 in the environment does the same;
 exit 1 on a failure). Each scenario runs twice: with the background erase
 (MLR_ERASE_SUSPEND 1, ./sim) and with plain 4 KB erases (./sim_plain).
-od4x, stereocutflurry, stereoseekrush, stereoreplayrush and the recalls run
-only with the background erase: a plain 4 KB erase (50-58 ms) outlasts a stereo ring at
+od4x, stereocutflurry, stereoseekrush, stereoreplayrush, the odrushes and
+the recalls run only with the background erase: a plain 4 KB erase (50-58 ms) outlasts a stereo ring at
 4x (48 ms), and a recall that speeds a track up while one runs leaves it
-too little, so such tracks underrun across it.
+too little, so such tracks underrun across it. stereoodrush runs only on
+the 16 MB layout (BIG_ONLY): on the 2 MB one a stereo take fills its slot,
+so a pass's last 32 KB (the slot's end) erases in 4 KB blocks, which fall
+behind a stereo pass with the other tracks this busy.
 
 Every scenario reports its seek waits (a cut that would run its old audio
 dry before core 1 gets to it fades out and waits silent): the longest must
@@ -35,8 +38,10 @@ SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjun
         "stereo", "stereood", "stereolat", "odlat", "stereoodlat", "odworst", "stereoodworst",
         "od4x", "odshort", "stereoodshort", "cutflurry", "stereocutflurry", "takes", "stereotakes",
         "recalls", "stereorecalls", "odlong", "stereoodlong", "odnow", "stereoodnow",
-        "seekrace", "seekrush", "stereoseekrush", "replayrush", "stereoreplayrush"]
-SUS_ONLY = {"od4x", "stereocutflurry", "recalls", "stereorecalls", "stereoseekrush", "stereoreplayrush"}
+        "seekrace", "seekrush", "stereoseekrush", "replayrush", "stereoreplayrush", "odrush", "stereoodrush"]
+SUS_ONLY = {"od4x", "stereocutflurry", "recalls", "stereorecalls", "stereoseekrush", "stereoreplayrush",
+            "odrush", "stereoodrush"}
+BIG_ONLY = {"stereoodrush"}
 PLAIN_LIMIT = {"stereoodlat", "stereoodworst", "stereoodshort", "stereoodlong", "stereoodnow", "odworst"}
 OPEN_MAX_DB = -58.0   # 12-bit quantization of a -14 dBFS signal: ~-60 dB
 
@@ -71,7 +76,8 @@ def match_at(y, ref_full, c, k):
     return g, 20*np.log10(np.sqrt(np.mean(res**2)) / np.sqrt(np.mean((g*ref)**2)))
 
 bad = 0
-for s, sus in [(s, sus) for sus in (1, 0) for s in SCEN if sus or s not in SUS_ONLY]:
+for s, sus in [(s, sus) for sus in (1, 0) for s in SCEN
+             if (sus or s not in SUS_ONLY) and (FLASH_MB != "2" or s not in BIG_ONLY)]:
     if s == SCEN[0]:
         print("background erase (MLR_ERASE_SUSPEND 1)" if sus else "plain 4 KB erases (MLR_ERASE_SUSPEND 0)")
     fo = os.path.join(d, f"{s}.raw")

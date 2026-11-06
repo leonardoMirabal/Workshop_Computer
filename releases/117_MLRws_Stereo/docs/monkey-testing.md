@@ -238,11 +238,24 @@ With audio on, it plays a 1 kHz sine (or `--signal noise`) from M6 output
 index 2 into card In 2. It records card Out 2 on M6 input index 4, at 48 kHz.
 Each second it logs the level and looks for clicks:
 
-1. Notch the strongest tone (the test tone at whatever speed the tracks play it).
-2. Flag 1 ms windows whose residual RMS is more than 8x the median window.
+1. Notch the strongest tones: up to 4 spectral peaks within 30 dB of the
+   strongest (the test tone at each speed the tracks play it).
+2. Flag 1 ms windows whose residual RMS is more than 8x the median of the
+   second's non-silent windows (above -60 dB).
+3. A run of flagged windows up to 3 ms long is a click. A longer one is a
+   content change (a track starting after silence, a pitch the notches
+   don't cover), logged as `changes`, not warned about.
+4. A click from 30 ms before to 150 ms after a key or rig command is
+   expected (the cut, fade, speed or volume change it makes is heard) and
+   only logged. A click with no key or command near warns, and its second
+   of audio is saved to the run directory as `click-<t>.npy` (48 kHz
+   float32) for a look.
 
-It also warns after 3 s of silence. Audio findings are warnings, not failures,
-because playback content depends on what was recorded.
+The card run 6 detector (one notch, the median over silence too) warned 22
+times, nearly all on content changes. The summary line counts isolated
+clicks, clicks at a key or command and content changes. It also warns
+after 3 s of silence. Audio findings are warnings, not failures, because
+playback content depends on what was recorded.
 
 ### What counts as a failure
 
@@ -269,6 +282,14 @@ playing ring was due a refill first (or the call had primed its six cuts).
 Underruns with core 1 in "seek" but none with a seek pending mean the
 rings of the other tracks ran dry while core 1 primed cuts (the fifth card
 run: one 118 ms mlr_io_task call).
+Since s15 a record page drop (or an overdub overflow) logs
+`record_drop_context` the same way: 0xED words 10-21 add the first drop's
+time, what core 1 was doing at each, the erase in flight at the first one
+(length, slices run, us since it started, core 1's measured time between
+slices, the 4 KB erase time) and the deadline slices run. After a pass
+overflows the card flushes the session (the rest of the pass from the old
+audio) and pauses the grid's tick meanwhile, so rig commands wait: the
+card test waits for the flush before its next command.
 
 ### How to run
 

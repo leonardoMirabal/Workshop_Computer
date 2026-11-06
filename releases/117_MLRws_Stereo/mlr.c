@@ -244,6 +244,14 @@ static inline void perf_note_page_ring_used(void)
  * 1 erase, 2 program, 3 seek, 4 refill. */
 volatile uint8_t mlr_perf_c1_doing;
 volatile uint32_t mlr_perf_ur_doing[5], mlr_perf_ur_od[4], mlr_perf_ur_first_ms, mlr_perf_reset_ms;
+/* Record page drops (the page ring full: a take or an overdub pass core 1
+ * can't keep up with), for the rig (0xED): the first one's time, core 1's
+ * activity at each, and at the first the erase in flight (length, slices
+ * run, us since it started; 0: none), core 1's time between slices
+ * (bge_gap_us) and the 4 KB erase time it measured (od_e4_us); deadline
+ * slices run (bg_service) since the reset. */
+volatile uint32_t mlr_perf_drop_first_ms, mlr_perf_drop_doing[5], mlr_perf_drop_erase[5];
+volatile uint32_t mlr_perf_deadline_slices;
 
 static void perf_flash_erase(uint32_t off, size_t bytes)
 {
@@ -271,6 +279,10 @@ void MLR_COLD_FUNC mlr_perf_reset(void)  /* core 1 (io_task start) and boot */
 {
 	mlr_perf_reset_ms = to_ms_since_boot(get_absolute_time());
 	mlr_perf_ur_first_ms = 0;
+	mlr_perf_drop_first_ms = 0;
+	memset((void *)mlr_perf_drop_doing, 0, sizeof(mlr_perf_drop_doing));
+	memset((void *)mlr_perf_drop_erase, 0, sizeof(mlr_perf_drop_erase));
+	mlr_perf_deadline_slices = 0;
 	memset((void *)mlr_perf_ur_doing, 0, sizeof(mlr_perf_ur_doing));
 	memset((void *)mlr_perf_ur_od, 0, sizeof(mlr_perf_ur_od));
 	memset((void *)&mlr_perf, 0, sizeof(mlr_perf));
@@ -452,6 +464,8 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #define PERF_FLASH_PROGRAM(off, data, bytes) perf_flash_program((off), (data), (bytes))
 #define PERF_SERVICE_RESET_REQUEST() perf_service_reset_request()
 #define PERF_COUNT(counter) (mlr_perf_##counter++)
+static void perf_note_rec_drop(void);
+#define PERF_NOTE_REC_DROP() do { PERF_COUNT(rec_page_drops); perf_note_rec_drop(); } while (0)
 #elif defined(MLR_SIM)
 /* Host simulator (tools/sim): the same counters, kept by sim.c. */
 #include "sim_counters.h"
@@ -472,6 +486,7 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #define PERF_FLASH_PROGRAM(off, data, bytes) flash_range_program((off), (data), (bytes))
 #define PERF_SERVICE_RESET_REQUEST() do { } while (0)
 #define PERF_COUNT(counter) (mlr_sim_##counter++)
+#define PERF_NOTE_REC_DROP() PERF_COUNT(rec_page_drops)
 #else
 #define PERF_NOTE_PCM_AVAIL(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PCM_UNDERRUN(track) do { (void)(track); } while (0)
@@ -484,6 +499,7 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #define PERF_FLASH_PROGRAM(off, data, bytes) flash_range_program((off), (data), (bytes))
 #define PERF_SERVICE_RESET_REQUEST() do { } while (0)
 #define PERF_COUNT(counter) ((void)0)
+#define PERF_NOTE_REC_DROP() ((void)0)
 #endif
 
 /* Host builds: core 1's XIP reads, for the simulated time they take
@@ -1847,7 +1863,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(rec_push16)(int16_t sa
 	uint32_t used = page_ring_used_pages();
 	if ((fill == 0 && used >= MLR_PAGE_RING_COUNT) ||   /* slot w is still the page core 1 is writing */
 	    (fill + 2u > MLR_PAGE_SIZE && used + 1u >= MLR_PAGE_RING_COUNT)) {  /* ...or the next one is */
-		PERF_COUNT(rec_page_drops);
+		PERF_NOTE_REC_DROP();
 		return false;
 	}
 
@@ -1874,7 +1890,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(rec_push_frame16)(int1
 	uint32_t used = page_ring_used_pages();
 	if ((fill == 0 && used >= MLR_PAGE_RING_COUNT) ||
 	    (fill + 3u > MLR_PAGE_SIZE && used + 1u >= MLR_PAGE_RING_COUNT)) {
-		PERF_COUNT(rec_page_drops);
+		PERF_NOTE_REC_DROP();
 		return false;
 	}
 	uint32_t v = pcm12_from16(l16) | (pcm12_from16(r16) << 12);
@@ -1910,7 +1926,7 @@ static void __not_in_flash_func(rec_flush_byte)(void)
 {
 	if (rec_bit_count) {
 		if (mlr_page_ring.fill == 0 && page_ring_used_pages() >= MLR_PAGE_RING_COUNT) {
-			PERF_COUNT(rec_page_drops);
+			PERF_NOTE_REC_DROP();
 			rec_samples--;
 		} else {
 			rec_put_byte((uint8_t)rec_bit_acc);
@@ -5422,6 +5438,16 @@ static bool refill_due(void)
 	return false;
 }
 
+/* A cut or a start waits for its prime (serve_seeks). */
+static bool seek_waiting(void)
+{
+	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (tr->fill_seek_pending && !od_seek_held(t) && !ring_rebase[t]) return true;
+	}
+	return false;
+}
+
 static void serve_seeks(void)
 {
 	for (;;) {
@@ -5477,9 +5503,8 @@ static uint32_t erase4_us = ERASE4_FLOOR_US;  /* a plain 4 KB erase as measured 
  * then the spare's next sector) waits for the next call. */
 static bool     erased_this_call;
 
-/* True if the erase should wait. urgent = the data behind it can't wait.
- * Low: a playing track holds less than guard_us of audio at its speed. */
-static bool ring_hold_off(bool urgent, uint32_t guard_us)
+/* A playing track holds less than guard_us of audio at its speed. */
+static bool rings_low(uint32_t guard_us)
 {
 	bool low = false;
 	uint32_t guard_frames = (uint32_t)((uint64_t)guard_us * MLR_SAMPLE_RATE_HZ / 1000000u);
@@ -5503,6 +5528,14 @@ static bool ring_hold_off(bool urgent, uint32_t guard_us)
 		if (need > cap) need = cap;
 		if (avail < need) low = true;
 	}
+	return low;
+}
+
+/* True if the erase should wait. urgent = the data behind it can't wait.
+ * Low: a playing track holds less than guard_us of audio at its speed. */
+static bool ring_hold_off(bool urgent, uint32_t guard_us)
+{
+	bool low = rings_low(guard_us);
 	uint32_t now = time_us_32();
 	if (low && !urgent) {
 		if (!erase_holding) {
@@ -5593,6 +5626,21 @@ static uint8_t  sus_reinits;    /* window set again after a range error (the rig
 static bool     bge_on;         /* an erase is in flight (running or suspended) */
 static bool     bge_job;        /* ...of a header or scene sector (sector_erase_job), not the spare's */
 static uint32_t bge_off, bge_len, bge_t0;
+static uint16_t bge_slices;     /* slices the erase in flight has had */
+/* Deadline slices (bg_service): up to BGE_DEADLINE_MAX more slices a call,
+ * while every playback ring holds BGE_DEADLINE_GUARD_US and no cut waits;
+ * on schedule = done
+ * with BGE_DEADLINE_SHARE_PCT of the page ring's room used. */
+#define BGE_DEADLINE_MAX        6u
+#define BGE_DEADLINE_GUARD_US   24000u  /* as BGE_EXTRA_GUARD_US: 12 ms underran monkey seeds 278, 496 (latency on) */
+#define BGE_DEADLINE_SHARE_PCT  70u
+#define BGE_CHIP_E4_US          58000u   /* the chip's slowest erases (tools/sim/sim_timing.h) */
+#define BGE_CHIP_E32_US        175000u
+#define BGE_CHIP_E64_US        245000u
+static uint32_t bge_gap_us = 4000u;  /* core 1 between two bg_service calls, slices left out (rises at once, decays) */
+static uint32_t bge_call_t0;         /* time_us_32 at the last call with an erase in flight */
+static uint16_t bge_call_slices;     /* slices it ran */
+static bool     bge_call_seen;
 
 /* Set the driver up at the first erase (core 1, chip idle): erases only in
  * the scene sectors and the slots. Not on a chip smaller than the build
@@ -5661,7 +5709,14 @@ static void bge_slice(void)
 		bge_end();
 		return;
 	}
+	bge_slices++;
+#ifdef MLR_PERF_PROFILING
+	mlr_perf_c1_doing = 1;
+#endif
 	int r = flash_sus_run(ERASE_SLICE_US);
+#ifdef MLR_PERF_PROFILING
+	mlr_perf_c1_doing = 0;
+#endif
 	if (r == FLASH_SUS_DONE) bge_end();
 	else if (r != FLASH_SUS_PAUSED) bge_fail(r);
 }
@@ -5694,6 +5749,7 @@ static void bge_start(uint32_t off, uint32_t len, bool job)
 	bge_job = job;
 	bge_off = off;
 	bge_len = len;
+	bge_slices = 0;
 	if (len > MLR_SECTOR_SIZE)
 		bge_big_until = bge_t0 + (uint32_t)((uint64_t)(len == 65536u ? OD_E64_US : OD_E32_US) * od_e4_us / OD_E4_FLOOR_US) +
 		                OD_BIG_SLACK_US;
@@ -5806,7 +5862,12 @@ static uint32_t od_wrap_us(void)
  * so they wait in the page ring. 1x, the channels being packed. */
 static uint32_t erase_wait_pages(uint32_t e_us)
 {
-	uint32_t us = (uint32_t)((uint64_t)e_us * od_e4_us / OD_E4_FLOOR_US) + OD_BIG_SLACK_US;
+	uint32_t us = (uint32_t)((uint64_t)e_us * od_e4_us / OD_E4_FLOOR_US);
+	/* at most 1 + BGE_DEADLINE_MAX slices a call, core 1's other work
+	 * (bge_gap_us) between the calls */
+	uint32_t paced = e_us + (uint32_t)((uint64_t)e_us * bge_gap_us / ((1u + BGE_DEADLINE_MAX) * ERASE_SLICE_US));
+	if (paced > us) us = paced;
+	us += OD_BIG_SLACK_US;
 	uint32_t bytes = (uint32_t)((uint64_t)us * (MLR_SAMPLE_RATE_HZ * 3u / 2u) * rec_channels / 1000000u);
 	return (bytes + MLR_PAGE_SIZE - 1u) / MLR_PAGE_SIZE;
 }
@@ -6547,14 +6608,86 @@ static void __attribute__((noinline)) MLR_COLD_FUNC clear_step(int t)
 #define BGE_EXTRA_PAGES  16u  /* ...this many or more... */
 #define BGE_EXTRA_GUARD_US 24000u  /* ...while every playback ring holds this much (REFILL_LOW_US) */
 
+/* Deadline slices: a take or an overdub pass packs pages behind the erase
+ * in flight (none can be programmed until it is done), so it must be done
+ * before the page ring fills. At one slice per io_task call it takes its
+ * chip time plus core 1's other work between the slices: with the other
+ * tracks' cuts, loops and 4x refills (the card's sixth monkey run, a
+ * stereo pass: half of core 1 erasing, a 64 KB block ~0.5 s against the
+ * ring's 341 ms) the ring overflowed and the pass committed early. So a
+ * call runs as many slices as it takes to be done with the ring's room
+ * (BGE_DEADLINE_SHARE_PCT of it) to spare, given the time core 1 spends
+ * between calls (bge_gap_us), up to BGE_DEADLINE_MAX more, while every
+ * playback ring holds BGE_DEADLINE_GUARD_US (rings_low: no forced erase
+ * after a long hold here) and no cut waits for its prime (seek_waiting:
+ * serve_seeks comes after bg_service, and a cut's old audio ran dry
+ * behind the slices, monkey seed 169 with the latency model). */
+#if MLR_ERASE_SUSPEND
+
+/* A playing track would hold less than BGE_DEADLINE_GUARD_US once the
+ * call's slices so far and the next one are done (call started at t0):
+ * core 0 drains the rings meanwhile. Counted from the slices' own time
+ * where less has passed (the sim plays core 1's busy time after the call:
+ * the guard alone, checked before each slice, let six slices run a short
+ * take at 3.4x dry, monkey seed 151). */
+static bool bge_deadline_low(uint32_t t0, uint32_t slices)
+{
+	uint32_t ahead = slices * ERASE_SLICE_US, el = time_us_32() - t0;
+	return rings_low(BGE_DEADLINE_GUARD_US + (ahead > el ? ahead - el : 0u));
+}
+
+/* Slices this call past the first, to keep the erase in flight ahead of
+ * the page ring (0: on schedule, or nothing packs pages behind it). */
+static uint32_t bge_deadline_slices(void)
+{
+	if (rec_track_idx < 0 || !bge_on) return 0;
+	uint32_t used = page_ring_used_pages();
+	uint32_t free = used + 4u < MLR_PAGE_RING_COUNT ? MLR_PAGE_RING_COUNT - 4u - used : 0u;
+	uint32_t vw = (MLR_SAMPLE_RATE_HZ * 3u / 2u) * (rec_channels > 1u ? 2u : 1u);  /* bytes per second */
+	uint32_t budget = (uint32_t)((uint64_t)free * MLR_PAGE_SIZE * 1000000u / vw * BGE_DEADLINE_SHARE_PCT / 100u);
+	uint32_t chip = bge_len == 65536u ? BGE_CHIP_E64_US : bge_len == 32768u ? BGE_CHIP_E32_US : BGE_CHIP_E4_US;
+	uint32_t done = (uint32_t)bge_slices * ERASE_SLICE_US;
+	uint32_t left = chip > done + ERASE_SLICE_US ? chip - done : ERASE_SLICE_US;
+	if (left >= budget) return BGE_DEADLINE_MAX;
+	/* k slices a call: done after left + left / (k slices) * gap */
+	uint64_t den = (uint64_t)ERASE_SLICE_US * (budget - left);
+	uint64_t k = ((uint64_t)left * bge_gap_us + den - 1u) / den;
+	if (k <= 1u) return 0;
+	return k - 1u < BGE_DEADLINE_MAX ? (uint32_t)(k - 1u) : BGE_DEADLINE_MAX;
+}
+#endif
+
 /* The erase in flight gets a slice per io_task, before the refills, unless
  * a playback ring is low (then the refill goes first), or the overdub's
- * pages back up behind it. */
+ * pages back up behind it (more slices: deadline, and extra). */
 static void bg_service(void)
 {
 #if MLR_ERASE_SUSPEND
-	if (bge_on && !ring_hold_off(page_ring_used_pages() >= OD_URGENT_PAGES, ERASE_SLICE_GUARD_US)) {
+	if (!bge_on) {
+		bge_call_seen = false;
+		return;
+	}
+	uint32_t now = time_us_32();
+	if (bge_call_seen) {
+		uint32_t gap = now - bge_call_t0;
+		uint32_t sl = (uint32_t)bge_call_slices * ERASE_SLICE_US;
+		gap = gap > sl ? gap - sl : 0u;
+		if (gap > 100000u) gap = 100000u;
+		if (gap > bge_gap_us) bge_gap_us = gap;
+		else bge_gap_us -= (bge_gap_us - gap) >> 3;
+	}
+	bge_call_seen = true;
+	bge_call_t0 = now;
+	uint16_t s0 = bge_slices;
+	if (!ring_hold_off(page_ring_used_pages() >= OD_URGENT_PAGES, ERASE_SLICE_GUARD_US)) {
 		bge_slice();
+		for (uint32_t n = 0, k = bge_deadline_slices();
+		     n < k && bge_on && !seek_waiting() && !bge_deadline_low(now, (uint32_t)(uint16_t)(bge_slices - s0) + 1u); n++) {
+			bge_slice();
+#ifdef MLR_PERF_PROFILING
+			mlr_perf_deadline_slices++;
+#endif
+		}
 		/* Pages backed up behind it (a pass or a take, the refills taking
 		 * much of core 1): more slices before the refills, while every
 		 * playback ring holds 24 ms (MONKEY_READ_NS=300 seeds: a 32 KB erase
@@ -6564,8 +6697,28 @@ static void bg_service(void)
 		                !ring_hold_off(false, BGE_EXTRA_GUARD_US); n++)
 			bge_slice();
 	}
+	bge_call_slices = (uint16_t)(bge_slices - s0);
 #endif
 }
+
+#ifdef MLR_PERF_PROFILING
+/* Core 0 (rare): a record page dropped, the context for the rig. */
+static void __attribute__((noinline)) __not_in_flash_func(perf_note_rec_drop)(void)
+{
+	mlr_perf_drop_doing[mlr_perf_c1_doing < 5u ? mlr_perf_c1_doing : 0]++;
+	if (mlr_perf_drop_first_ms) return;
+	mlr_perf_drop_first_ms = to_ms_since_boot(get_absolute_time()) - mlr_perf_reset_ms + 1u;
+#if MLR_ERASE_SUSPEND
+	if (bge_on) {
+		mlr_perf_drop_erase[0] = bge_len;
+		mlr_perf_drop_erase[1] = bge_slices;
+		mlr_perf_drop_erase[2] = time_us_32() - bge_t0;
+	}
+	mlr_perf_drop_erase[3] = bge_gap_us;
+#endif
+	mlr_perf_drop_erase[4] = od_e4_us;
+}
+#endif
 
 /* Finish the erase in flight (core 1; before the sample manager writes
  * flash itself, or anything else that bypasses mlr_io_task). A header

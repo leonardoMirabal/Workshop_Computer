@@ -19,7 +19,9 @@ compared sample by sample without a card.
   and another records), `replayrush` / `stereoreplayrush` (a pattern
   replaying recalls: a cut every few ms on every track; core 0 runs on
   while core 1 reads a fill or a cut's prime, and no `mlr_io_task` call may
-  take longer than 40 ms) and `seekrace` (a cut that comes in while core 1
+  take longer than 40 ms), `odrush` / `stereoodrush` (an overdub, six
+  passes, while the other tracks play at the card's sixth run's speeds
+  with cuts and loops: no record page may drop) and `seekrace` (a cut that comes in while core 1
   hands the one before it over), with core 1's flash reads and loop time
   modelled.
   Afterwards it checks track 1's audio in flash against what it should hold
