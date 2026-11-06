@@ -1,0 +1,70 @@
+# MLRws host simulator
+
+Builds the track engine (`mlr.c`) on a computer, with the flash chip as a RAM
+array and core 1's `mlr_io_task()` run between output samples. It is
+single-threaded and deterministic, so two versions of the engine can be
+compared sample by sample without a card. Default rate 24 kHz, like the
+firmware.
+
+`adpcm_model.h` builds what a track in flash must hold (the 6-bit ADPCM
+codes and the keyframes) with the engine's own codec: a take is its input
+encoded from a fresh encoder; an overdub pass decodes the old codes from
+keyframe 0, mixes the input in and re-encodes from keyframe 0, and a pass
+that ends early keeps the old codes and keyframes after that point.
+
+## Scenarios (`sim`)
+
+- `make` builds `sim` (`make RATE=32000` for 32 kHz).
+- `sim <scenario> <in.raw> <out.raw>` records `in.raw` (int16 mono) onto
+  track 1, then plays it back and writes the DAC values (int16 L/R).
+  Scenarios: `play`, `open` (filter open), `revopen` (filter open, reverse
+  from the start), `cuts`, `speed`, `reverse`, `overdub` (two passes, then
+  the finishing pass), `odjunction` (record stop mid-pass, then a cut that
+  commits early), `odstall` (core 1 stops mid-pass: the page ring overflows
+  and the pass commits early; `SIM_STALL=<samples>` moves the stall).
+  Afterwards it checks track 1's codes and keyframes in flash against the
+  model and prints underruns, page drops and the overdub counters; exit
+  status 3 if anything is off.
+- `python3 test.py` runs every scenario and also checks that, with the
+  filter open, playback matches the input to within the ADPCM error.
+- `python3 check.py [scenario]` runs one scenario on a test tone and prints
+  levels and the match against the input.
+- `python3 regress.py [ref]` builds the engine at a git ref (with that ref's
+  `sim.c`, or this one if the ref has none) and from the working tree and
+  checks every scenario is identical. Against a ref without the simulator
+  hooks in `mlr.c` (1.3.0) the overdub scenarios differ: they wait for the
+  engine's pass counter, which that build doesn't keep.
+
+It doesn't model timing: core 1 never falls behind (except in `odstall`),
+flash writes are instant, and there is no UI (`main.cpp`).
+
+## Monkey (`monkey`)
+
+A seeded random test of the engine through its public API (`mlr.h`), the
+way `main.cpp` drives it: takes (Direct and Switch flows), overdub, cuts,
+loops, speed, reverse, pan, filter, volume, copy, clear, header rewrites,
+sample-manager rescans, patterns, recalls, groups, scene save, reboot,
+random input audio, random core-1 starvation and an optional flash latency
+model (45 ms per sector erase, 0.7 ms per page). After every sample and op
+it checks invariants: playheads, loops and ring indices in range, silence
+when nothing plays, no flash write outside the track/scene area or over
+unerased bytes, counters quiet unless core 1 was starved, and, whenever the
+engine is idle, each track's header and its ADPCM codes and keyframes
+against the model (`audio`), plus scene save + reboot bringing everything
+back (`scene`).
+
+```
+python3 tools/sim/monkey.py --seeds 500 --steps 1500 --jobs 8
+python3 tools/sim/monkey.py --asan --seeds 200 --jobs 8      # ASan + UBSan
+python3 tools/sim/monkey.py --seeds 200 --keep-going          # every seed, failures grouped by kind
+python3 tools/sim/monkey.py --replay tools/sim/runs/seed-1.ops [--shrink]
+```
+
+A failing seed leaves its ops in `tools/sim/runs/seed-<n>.ops`; `--shrink`
+removes ops while the replay still fails the same way. `--ignore a,b` counts
+failures of those kinds instead of stopping; `--lat 0|1` forces the latency
+model. Debug aids: the `trace t n` op, `MONKEY_URDBG=1`, `MONKEY_ODDBG=N`.
+
+The engine hooks it uses: `mlr_track_seek_pending()`,
+`mlr_track_flash_pending()`, `mlr_get_reverse()`, and
+`mlr_flash_verify_retries` / `mlr_flash_verify_failures`.

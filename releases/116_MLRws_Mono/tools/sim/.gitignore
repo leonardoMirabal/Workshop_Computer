@@ -1,0 +1,6 @@
+sim
+last_*.npy
+monkey
+monkey_asan
+*.dSYM/
+runs/
