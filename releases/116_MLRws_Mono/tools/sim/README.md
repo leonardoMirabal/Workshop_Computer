@@ -46,6 +46,26 @@ that ends early keeps the old codes and keyframes after that point.
 It doesn't model timing: core 1 never falls behind (except in `odstall`),
 flash writes are instant, and there is no UI (`main.cpp`).
 
+## Host card (`card/`)
+
+`main.cpp` itself (the `MLRCard` grid keys, the record state machine, the
+Direct flow) around the engine, with a stand-in `ComputerCard` (jacks,
+knobs, switch as plain fields), a virtual 16x8 grid in place of
+`monome_ws` (key events in, LED frames out) and the flash busy for 30 ms per
+sector erase and 0.5 ms per page (core 0 sees the flush flags as on a
+card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
+`test.py` runs it too.
+
+- `odlanekey`: the card's lane test key for key (the rig's grid keys, the
+  outputs measured in bands): a lane picked on an empty track, the lane
+  switched during a take, then in Overdub mode a track armed with the other
+  key moves to that side when the overdub starts and a tap on the unlit
+  key during the overdub moves it back. `DUB=<q8>` sets the saved dub
+  level: at 0 % each pass replaces the old audio, so only the overdubbed
+  tone shows the lane (a test that measures the old audio's band then reads
+  silence on both outputs whatever the pan). `PHASE=<s>` arms at another
+  point in the loop.
+
 ## Monkey (`monkey`)
 
 A seeded random test of the engine through its public API (`mlr.h`), the

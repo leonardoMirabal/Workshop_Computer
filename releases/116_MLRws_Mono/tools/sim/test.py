@@ -50,4 +50,20 @@ for s in SCEN:
     if r.stderr.strip():
         print(f"           {r.stderr.strip()}")
     bad += not ok
+
+# The host card (card/): main.cpp's grid keys and record state machine around
+# the engine, the card's lane test key for key, with the default dub level
+# and with 0 % (the old audio gone: only the overdub shows the lane).
+if RATE == 24000:
+    subprocess.run(["make", "-s", "-C", os.path.join(here, "card"), "card"], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for name, env in (("odlanekey", {}), ("odlanekey dub 0", {"DUB": "0"})):
+        r = subprocess.run([os.path.join(here, "card", "card"), "odlanekey"], capture_output=True, text=True,
+                           env={**os.environ, **env})
+        ok = r.returncode == 0
+        print(f"{name:10s} {'ok' if ok else 'FAIL'}")
+        if not ok:
+            for ln in r.stdout.strip().splitlines():
+                print(f"           {ln}")
+        bad += not ok
 sys.exit(1 if bad else 0)
