@@ -77,7 +77,7 @@ For each of the six tracks the app shows:
   Computer panel) the speed they were recorded at (e.g. `rec 0.5×`), and the
   track's storage format (e.g. `12-bit PCM 32 kHz mono`). The bottom-right
   corner shows the card's firmware version and format, and on 2.0 the card's
-  flash size (2 or 16 MB, from the firmware build) and the longest mono track
+  flash size (16 MB, from the firmware build) and the longest mono track
   it holds.
 
 You can load source audio by clicking **Load Audio** to pick a file, or by
