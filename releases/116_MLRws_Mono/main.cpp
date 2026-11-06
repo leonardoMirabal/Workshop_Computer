@@ -123,7 +123,7 @@ enum {
 	PERF_CMD_LPF       = 11, /* track, arg = low-pass slot 0..4 */
 	PERF_CMD_CV        = 12, /* track = CV input (0 = In 1, 1 = In 2); arg 0 = real jack,
 	                          * 1..254 = held value (arg - 128) * 16, 255 = fast sweep */
-	PERF_CMD_OVERDUB   = 13, /* track 0; arg bit 0 = Overdub mode, bits 1..3 = dub slot 0..4 */
+	PERF_CMD_OVERDUB   = 13, /* track 0; arg bit 0 = Overdub mode, bits 1..3 = dub slot 0..4 (Overdub only; Replace keeps the dub level) */
 };
 static int perf_splice_override = -1;  /* Q16 splice standing in for CV In 2, -1 = use CV */
 /* Fake CV In 1/2 for the stress test, through the real CV paths: PERF_CV_REAL =
@@ -3546,7 +3546,10 @@ private:
 				break;
 			case PERF_CMD_OVERDUB:
 				mlr_rec_overdub = (arg & 1) ? MLR_REC_OVERDUB : MLR_REC_REPLACE;
-				mlr_dub_q8 = mlr_dub_slot_q8((arg >> 1) & 7);
+				/* Only Overdub sets the dub level: Replace (arg 0) used to set
+				 * 0 %, which the next settings save kept on the card, and
+				 * every later overdub then wiped the old audio. */
+				if (arg & 1) mlr_dub_q8 = mlr_dub_slot_q8((arg >> 1) & 7);
 				break;
 			case PERF_CMD_REC_STOP:
 				if (rec_pulse_gated_ && mlr_rec_track >= 0) {
