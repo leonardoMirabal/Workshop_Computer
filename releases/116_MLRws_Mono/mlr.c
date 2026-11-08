@@ -808,6 +808,7 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		 * crossfade: zeroed, the old place jumped to full level. */
 		if (silent) tr->fade_in_count = 0;
 		tr->seek_xfade_pos = 0;
+		tr->xfade_seam_fade = 0;
 		tr->seek_xfade_active = (tr->seek_preview_count > 0) && !silent;
 		tr->seek_handoff_pending = false;
 		if (!tr->seek_xfade_active) {
@@ -892,6 +893,7 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 
 	tr->seek_preview_count = MLR_SEEK_PREVIEW_SAMPLES;
 	tr->seek_xfade_pos = 0;
+	tr->xfade_seam_fade = 0;
 	/* The new audio carries on source_span samples past the wrap, which is
 	 * distance samples ahead in the ring (distance can be source_span - 1 at
 	 * 2x/4x, see wrap_preview_should_start). */
@@ -921,6 +923,12 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 		return old_sample;
 	}
 
+	uint32_t sf = tr->xfade_seam_fade;
+	if (sf) {
+		/* the old place fading to its seam, then silent (xfade_seam_check) */
+		if (sf > 1u) tr->xfade_seam_fade = (uint8_t)--sf;
+		old_sample = (old_sample * (int32_t)(sf - 1u)) / MLR_FADE_SAMPLES;
+	}
 	int32_t new_sample = ((int32_t)tr->seek_preview[pos] * (int32_t)tr->volume_frac) >> 8;
 	uint32_t new_gain = (uint32_t)pos + 1u;
 	uint32_t old_gain = (uint32_t)count - new_gain;
@@ -936,6 +944,7 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 	tr->seek_xfade_pos = pos;
 	if (pos >= count) {
 		tr->seek_xfade_active = false;
+		tr->xfade_seam_fade = 0;
 		tr->seek_preview_count = 0;
 		tr->pcm.r = tr->seek_handoff_r;
 		tr->playhead = tr->seek_handoff_playhead;
@@ -2372,10 +2381,29 @@ static inline bool mix_track_steady_integer_dual(int t, mlr_track_t *tr,
  * of the old place left (frames whose output reads nothing past the seam),
  * a shorter fade if it comes later (a speed change just before the wrap).
  * A loop too short for both fades keeps the dip after the wrap. */
+/* A cut's crossfade during which the old place reaches its seam: past the
+ * seam the ring holds the frames after the wrap, so the old audio would
+ * jump there, a step in the output as large as the old audio's weight in
+ * the crossfade (no wrap crossfade or fade runs meanwhile). Instead the old
+ * place alone fades out to the seam (MLR_FADE_SAMPLES, as wrap_fade_check)
+ * and stays silent to the crossfade's end, which carries on into the new
+ * place (apply_seek_preview_xfade). A wrap's own crossfade ends at the
+ * seam, so it never gets here. u: Q8 distance to the seam from this
+ * frame's phase. */
+static void __attribute__((noinline)) __not_in_flash_func(xfade_seam_check)(mlr_track_t *tr, uint32_t u)
+{
+	uint32_t speed = tr->speed_frac, left = u / speed;
+	uint32_t rest = (uint32_t)tr->seek_preview_count - tr->seek_xfade_pos;  /* crossfade frames to come */
+	if (left + 2u > rest || left > (uint32_t)MLR_FADE_SAMPLES) return;
+	tr->xfade_seam_fade = (uint8_t)(left + 1u);
+}
+
 static void __attribute__((noinline)) __not_in_flash_func(wrap_fade_check)(mlr_track_t *tr,
 	uint32_t wrap_start, uint32_t wrap_end)
 {
-	if (tr->fade_out_active || tr->seek_xfade_active || !tr->playing || tr->stop_pending) return;
+	bool xf = tr->seek_xfade_active;
+	if (xf && tr->xfade_seam_fade) return;
+	if (tr->fade_out_active || !tr->playing || tr->stop_pending) return;
 	uint32_t ph = tr->playhead, speed = tr->speed_frac;
 	uint32_t d;  /* ring frames before the seam (maybe_start_wrap_preview_xfade's distance) */
 	if (tr->reverse) {
@@ -2389,6 +2417,10 @@ static void __attribute__((noinline)) __not_in_flash_func(wrap_fade_check)(mlr_t
 	 * u the distance in Q8 from this frame's phase */
 	uint32_t u = (d << 8) - tr->speed_accum;
 	if (u >= (uint32_t)(MLR_FADE_SAMPLES + 1) * speed) return;
+	if (xf) {
+		xfade_seam_check(tr, u);
+		return;
+	}
 	if (((wrap_end - wrap_start) << 8) < (uint32_t)(3 * MLR_FADE_SAMPLES) * speed) return;
 	uint32_t from = MLR_FADE_SAMPLES - (tr->fade_in_count < MLR_FADE_SAMPLES ? tr->fade_in_count : MLR_FADE_SAMPLES);
 	uint32_t left = u / speed;
@@ -2451,9 +2483,10 @@ static int32_t __not_in_flash_func(mlr_play_mix_dual_sum)(int32_t *out_right)
 				transition_flags = tr->transition_flags;
 			}
 		}
-		/* No crossfade under way this close to the wrap: fade to it
-		 * (wrap_fade_check). Cheap gate first: within the fade's reach. */
-		if (t != od_t && !(transition_flags & MLR_TRANS_XFADE)) {
+		/* No crossfade under way this close to the wrap: fade to it; a
+		 * cut's crossfade: the old place fades to it (wrap_fade_check).
+		 * Cheap gate first: within the fade's reach. */
+		if (t != od_t) {
 			uint32_t reach = (((uint32_t)(MLR_FADE_SAMPLES + 1) * tr->speed_frac) >> 8) + 2u;
 			if (tr->reverse ? tr->playhead <= wrap_start + reach : tr->playhead + reach >= wrap_end) {
 				wrap_fade_check(tr, wrap_start, wrap_end);

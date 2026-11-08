@@ -552,7 +552,13 @@ static int16_t od_in(long p)
  * one only in the first ms of every WRAPS_LATE_MS (preview_hold). The
  * preview of a short loop then often isn't ready when the wrap comes,
  * which fades out and in (mlr.c wrap_fade_check) instead of crossfading.
- * Prints the wraps faded so on stdout. */
+ * Prints the wraps faded so on stdout.
+ * seamcuts: short loops (columns 8-9, 3-4) at each speed, both directions,
+ * cut (to the loop's last column) each time the old place comes within k
+ * output frames of its seam, k sweeping 100-249 from cut to cut, with core
+ * 1 slow to come back (SIM_LOOP_US 1.5 ms outside mlr_io_task, SIM_FILL_NS
+ * 1000 a decoded frame), so the old place crosses its seam inside some of
+ * the cuts' crossfades (counted on stdout: seam crossfades). */
 #define WRAPS_LATE_MS 200u
 static int wraps_preview_hold(int t)
 {
@@ -561,7 +567,7 @@ static int wraps_preview_hold(int t)
 }
 
 #define WRAPS_FRAMES (MLR_SAMPLE_RATE_HZ * 6u / 10u)
-static int scenario_wraps(FILE *fo)
+static int scenario_wraps(FILE *fo, bool seam)
 {
 	static const uint16_t speeds[] = { 256, 512, 1024, 384, 128, 64, 300, 200 };
 	/* { -1, -1 }: no loop, a cut every 2500 frames */
@@ -569,19 +575,48 @@ static int scenario_wraps(FILE *fo)
 	 * so 8-9 plays on and the speed and direction change without a seek
 	 * (the playhead keeps its phase against the step) */
 	static const int loops[][2] = { { 8, 9 }, { 3, 3 }, { 0, 15 }, { -1, -1 } };
+	static const int seam_loops[][2] = { { 8, 9 }, { 3, 4 } };
+	size_t nloops = seam ? sizeof seam_loops / sizeof seam_loops[0] : sizeof loops / sizeof loops[0];
 	mlr_set_lpf_pos(0, (uint32_t)MLR_LPF_OPEN << 20);
 	bool dbg = getenv("WRAPS_DBG") != NULL;  /* jumps and crossfades on stderr */
+	mlr_track_t *tr = &mlr_tracks[0];
 	long at = 0;
-	for (size_t l = 0; l < sizeof loops / sizeof loops[0]; l++)
+	uint32_t k = 100, seam_xfades = 0, cuts = 0;
+	for (size_t l = 0; l < nloops; l++)
 		for (int rev = 0; rev < 2; rev++)
 			for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+				int a = seam ? seam_loops[l][0] : loops[l][0], b = seam ? seam_loops[l][1] : loops[l][1];
 				mlr_set_speed_frac_nondeclick(0, speeds[s]);
 				mlr_set_reverse(0, rev != 0);
-				if (loops[l][0] < 0 || (loops[l][0] == 0 && loops[l][1] == 15)) mlr_clear_loop(0);
-				else mlr_set_loop(0, loops[l][0], loops[l][1]);
-				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, loops[l][0], loops[l][1]);
+				if (a < 0 || (a == 0 && b == 15)) mlr_clear_loop(0);
+				else mlr_set_loop(0, a, b);
+				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, a, b);
+				uint32_t cool = 0;
+				bool was_xfade = false, xfade_seam = false;
+				uint32_t ph_x = tr->playhead;
 				for (uint32_t i = 0; i < WRAPS_FRAMES; i++, at++) {
-					if (loops[l][0] < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					if (!seam && a < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					if (seam) {
+						/* output frames before the old place reaches its seam */
+						uint32_t ws = tr->loop_start_sample, we = tr->loop_end_sample, ph = tr->playhead;
+						uint32_t d = rev ? (ph > ws ? ph - ws : 0u) : (ph < we ? we - ph : 0u);
+						uint32_t left = (d << 8) / speeds[s];
+						if (cool) cool--;
+						else if (i > 2000u && tr->loop_active && !tr->fill_seek_pending &&
+						         !tr->seek_handoff_pending && left <= k) {
+							mlr_cut(0, b);
+							cuts++;
+							k = 100u + (k - 100u + 7u) % 150u;
+							cool = 1500u;
+						}
+						/* a cut's crossfade during which the old place wrapped */
+						bool x = tr->seek_xfade_active;
+						if (x && !was_xfade) { xfade_seam = false; ph_x = tr->playhead; }
+						if (x && (rev ? tr->playhead > ph_x : tr->playhead < ph_x)) xfade_seam = true;
+						if (x) ph_x = tr->playhead;
+						if (!x && was_xfade && xfade_seam) seam_xfades++;
+						was_xfade = x;
+					}
 					uint32_t ph0 = mlr_tracks[0].playhead;
 					bool xf0 = mlr_tracks[0].seek_xfade_active;
 					int16_t r, lft = mlr_play_mix_dual(&r);
@@ -596,7 +631,9 @@ static int scenario_wraps(FILE *fo)
 				}
 			}
 	fclose(fo);
-	printf("wrap fades %u, underruns %u\n", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
+	printf("wrap fades %u, underruns %u", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
+	if (seam) printf(", cuts %u, seam crossfades %u", cuts, seam_xfades);
+	printf("\n");
 	return 0;
 }
 
@@ -654,7 +691,13 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "odrush")) return scenario_odrush(in, n);
 	if (!strcmp(scenario, "odhdr")) return scenario_odhdr(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
-	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
+	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo, false);
+	if (!strcmp(scenario, "seamcuts")) {
+		fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 1500u);
+		mlr_sim_fill_hook = timed_fill_hook;
+		return scenario_wraps(fo, true);
+	}
 
 	/* expected track audio: the input's ADPCM codes and keyframes */
 	static amodel_t expect;

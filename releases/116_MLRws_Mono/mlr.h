@@ -376,6 +376,8 @@ typedef struct {
 	mlr_rot_event_t   rot_hist[MLR_ROT_HIST_LEN];  /* recent fill wraps (core 1 only) */
 	uint8_t           rot_hist_w;
 	uint8_t           rot_hist_n;
+	uint8_t           xfade_seam_fade;        /* core 0: the old place's fade to its seam inside a cut's
+	                                           * crossfade, 1 + frames left (0: none, 1: silent) */
 	volatile uint32_t wrap_preview_ring_idx;  /* fill wrap the preview was rendered for */
 	uint32_t          wrap_preview_rot;
 

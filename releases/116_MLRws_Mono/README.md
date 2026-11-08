@@ -47,6 +47,9 @@ share this engine. Tracks and settings from 1.3.x carry over.
   loop point and back in, instead of jumping at full level.
 - A cut that lands during another crossfade (a loop wrap's, or a cut just
   before it) lets that one finish instead of dropping it halfway.
+- A cut on a short loop just before its loop point no longer clicks when
+  the loop point comes up during the cut's crossfade: the old place fades
+  out to it instead of jumping past it.
 - A cut pressed while the card is still setting up the one before it is no
   longer lost or played for a few milliseconds and then dropped out; when
   several tracks are cut at once (a pattern replaying recalls), the one

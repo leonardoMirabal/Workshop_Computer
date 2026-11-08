@@ -53,7 +53,8 @@ for s in SCEN:
     bad += not ok
 
 # loop wraps and cuts at every speed, both directions: no click (wraps.py)
-for w in ("wraps", "wrapslate"):
+# and seamcuts: cuts whose crossfade the old place's loop seam falls in
+for w in ("wraps", "wrapslate", "seamcuts"):
     r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, "sim"), w],
                        capture_output=True, text=True, env={**os.environ, "RATE": str(RATE)})
     print(f"{w:10s} {'ok' if r.returncode == 0 else 'FAIL'}")
