@@ -521,8 +521,8 @@ static void print_stat(void)
 	static double next;
 	if (now_s() < next) return;
 	next = now_s() + stat_ms / 1000.0;
-	fprintf(stderr, "[%.3f b%ld] rec %d od %d/%u flushing %d copying %d saving %d flush_track %d ring %u/%u busy %.1fms "
-	        "avail", now_s(), sh->boots, mlr_rec_track, mlr_od_track, mlr_od_state, mlr_flushing, mlr_copying,
+	fprintf(stderr, "[%.3f b%ld] armed %d rec %d od %d/%u flushing %d copying %d saving %d flush_track %d ring %u/%u busy %.1fms "
+	        "avail", now_s(), sh->boots, card->rec_armed_track, mlr_rec_track, mlr_od_track, mlr_od_state, mlr_flushing, mlr_copying,
 	        mlr_scene_saving, mlr_get_flush_track(), mlr_page_ring.r, mlr_page_ring.w, sim_flash_busy_ns / 1e6);
 	for (int t = 0; t < 6; t++)
 		fprintf(stderr, " %u%s", mlr_tracks[t].pcm.w - mlr_tracks[t].pcm.r, mlr_tracks[t].fill_seek_pending ? "s" : "");
@@ -563,7 +563,11 @@ static void stuck_checks(void)
 		const mlr_track_t *tr = &mlr_tracks[t];
 		bool on = tr->has_content && tr->playing && !tr->stop_pending;
 		timer(on && (tr->fill_seek_pending || tr->seek_handoff_pending), t_seek0[t], 2.0, "stuck-seek", "seek pending", t);
-		timer(on && tr->fade_out_active, t_fade0[t], 2.0, "stuck-fade", "faded out while playing", t);
+		/* a loop shorter than the fades (a take of a few frames) wraps
+		 * inside them: faded out nearly all the time, by design */
+		uint32_t span = tr->loop_active ? tr->loop_end_sample - tr->loop_start_sample : tr->length_samples;
+		bool short_loop = (uint64_t)span * 256u < (uint64_t)4u * MLR_FADE_SAMPLES * tr->speed_frac;
+		timer(on && tr->fade_out_active && !short_loop, t_fade0[t], 2.0, "stuck-fade", "faded out while playing", t);
 	}
 	if (sim_grid_frames != frames_prev || mlr_flushing) { frames_prev = sim_grid_frames; t_frames = now_s(); }
 	if (now_s() - t_frames > 2.0) fail("stuck-leds", "no grid frame for %.1f s", now_s() - t_frames);
@@ -590,6 +594,10 @@ static void refusal_check(void)
 		}
 	}
 	refuse_prev = rf;
+	/* An overdub that started from this arm moved the lane for good (the
+	 * card drops its snapshot then): stopped before its pass with the
+	 * track still armed, a later refused start has nothing to put back. */
+	if (mlr_od_track >= 0 && mlr_od_track < 6) lane_snap[mlr_od_track].valid = false;
 	for (int t = 0; t < 6; t++) {
 		if (card->rec_armed_track == t || mlr_rec_track == t) continue;
 		const mlr_track_t *tr = &mlr_tracks[t];
