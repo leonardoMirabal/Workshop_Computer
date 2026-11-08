@@ -44,7 +44,8 @@
  * Exit: 0 ok ("ok seed=..."), 3 invariant failure ("FAIL kind=..."), other:
  * a crash (sanitizer report). Run through monkey.py (seeds, replay, shrink,
  * the ops files in regress/). MKWATCH=<track 0-5> prints each change of that track's
- * transport state.
+ * transport state; MKSTAT=1 the record / flash state and each ring's fill
+ * every 0.5 s (MKSTAT=<n>: every n ms).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -269,6 +270,9 @@ static bool mon_overdub_start(int t)
 {
 	bool ok = mlr_overdub_start(t);
 	if (ok) sh->od_sessions++;
+	/* the session's commit rewrites the header in place (erase, then page
+	 * 0 last): a cut in it leaves no track, as a metadata rewrite does */
+	if (ok && t >= 0 && t < 6) cand_add(t, 0);
 	return ok;
 }
 static void mon_rescan_track(int t) { mlr_rescan_track(t); if (t >= 0 && t < 6) sh->cand_any[t] = 1; }
@@ -510,8 +514,24 @@ static void running_checks(void)
 	else if (t_not_flushing < 0) t_not_flushing = now_s();
 }
 
+/* MKSTAT=1: the record / flash state every 0.5 s (MKSTAT=<n> > 1: every n ms) */
+static int stat_ms = getenv("MKSTAT") ? (atoi(getenv("MKSTAT")) > 1 ? atoi(getenv("MKSTAT")) : 500) : 0;
+static void print_stat(void)
+{
+	static double next;
+	if (now_s() < next) return;
+	next = now_s() + stat_ms / 1000.0;
+	fprintf(stderr, "[%.3f b%ld] rec %d od %d/%u flushing %d copying %d saving %d flush_track %d ring %u/%u busy %.1fms "
+	        "avail", now_s(), sh->boots, mlr_rec_track, mlr_od_track, mlr_od_state, mlr_flushing, mlr_copying,
+	        mlr_scene_saving, mlr_get_flush_track(), mlr_page_ring.r, mlr_page_ring.w, sim_flash_busy_ns / 1e6);
+	for (int t = 0; t < 6; t++)
+		fprintf(stderr, " %u%s", mlr_tracks[t].pcm.w - mlr_tracks[t].pcm.r, mlr_tracks[t].fill_seek_pending ? "s" : "");
+	fprintf(stderr, "\n");
+}
+
 static void stuck_checks(void)
 {
+	if (stat_ms) print_stat();
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++)
 		if (mlr_patterns[p].state == MLR_PAT_PLAYING && mlr_patterns[p].loop_len_ms == 0)
 			fail("pattern-len", "pattern %d plays with loop length 0 (%u events)", p, mlr_patterns[p].count);
@@ -532,8 +552,11 @@ static void stuck_checks(void)
 	bool direct_mid = mlr_rec_flow == MLR_REC_FLOW_DIRECT && sh->sw == 1;
 	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && !mlr_tracks[a].has_content && loud_source(a) && !mlr_flushing,
 	      t_listen0, 12.0, "stuck-armed", "a Direct arm on an empty track hearing its input, no take");
-	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && card->direct_start_pending_ && !mlr_flushing, t_pending0, 12.0,
-	      "stuck-armed", "a Direct tap on a track with audio waiting to record");
+	/* (an overdub finishing its pass holds the take until the pass ends,
+	 * up to a loop of a 17.5 s track: start_direct_record retries) */
+	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && card->direct_start_pending_ && !mlr_flushing, t_pending0,
+	      12.0 + (mlr_od_state != MLR_OD_IDLE ? odlim : 0.0), "stuck-armed",
+	      "a Direct tap on a track with audio waiting to record");
 	timer(mlr_page_ring.r != mlr_page_ring.w && mlr_rec_track < 0 && mlr_od_state == MLR_OD_IDLE, t_ring0, 20.0,
 	      "stuck-pages", "record pages left in the ring with nothing recording");
 	for (int t = 0; t < 6; t++) {
