@@ -567,7 +567,9 @@ static int16_t od_in(long p)
  * direction flipped halfway through the crossfade, then 0.1 s: the
  * playhead must be within 0.15 s (at the speed) of the cut's place. Then
  * the same with the direction flipped right after the cut, before core 1
- * has served it: the cut keeps its place. */
+ * has served it: the cut keeps its place. Then, at 1x, the direction
+ * flipped and flipped back before core 1 serves the first change: the
+ * track must play on in its first direction. */
 static int scenario_revxfade(void)
 {
 	static const uint16_t speeds[] = { 256, 512, 128, 384 };
@@ -604,6 +606,23 @@ static int scenario_revxfade(void)
 			       ph, tr->reverse ? "rev" : "fwd", dist, lim);
 			bad |= !ok;
 		}
+	/* flipped and flipped back before core 1 serves the first change */
+	for (int rev = 0; rev < 2; rev++) {
+		mlr_set_speed_frac_nondeclick(0, 256);
+		mlr_set_reverse(0, rev != 0);
+		mlr_cut(0, 8);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 5; i++) play_tick();
+		uint32_t ph0 = tr->playhead;
+		mlr_set_reverse(0, rev == 0);
+		mlr_set_reverse(0, rev != 0);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+		uint32_t ph = tr->playhead;
+		bool moved_on = rev ? ph < ph0 : ph > ph0;
+		bool ok = tr->reverse == (rev != 0) && mlr_get_reverse(0) == (rev != 0) && moved_on && !tr->fill_seek_pending;
+		printf("%s flip and flip back, %s: playhead %u, then %u, now %s\n", ok ? "ok  " : "FAIL",
+		       rev ? "rev" : "fwd", ph0, ph, tr->reverse ? "rev" : "fwd");
+		bad |= !ok;
+	}
 	printf("underruns %u\n%s\n", mlr_sim_pcm_underruns[0], bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;
 }

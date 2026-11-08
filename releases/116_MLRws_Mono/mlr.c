@@ -2949,7 +2949,9 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 	if (track < 0 || track >= MLR_NUM_TRACKS) return;
 	if (od_hold(track)) return;  /* overdub pass: ignored, or commits during the finish */
 	mlr_track_t *tr = &mlr_tracks[track];
-	if (tr->reverse == reverse) return;  /* no change */
+	/* no change from where it is heading (a change still pending counts:
+	 * flipping back before it lands re-seeks in the old direction) */
+	if (mlr_get_reverse(track) == reverse) return;
 	PERF_NOTE_REVERSE_TOGGLE(track);
 
 	if (!tr->playing && !tr->stop_pending) {

@@ -58,7 +58,9 @@ that ends early keeps the old codes and keyframes after that point.
 - `revxfade`: a direction change asked for during a cut's crossfade, or
   right after a cut core 1 hasn't served yet, lands at the cut's place,
   not where the old place was (1x, 2x, 1/2x, 1.5x, each way; 1.3.3: all 16
-  landed back at the old place).
+  landed back at the old place). Then the direction flipped and flipped
+  back before core 1 serves the first change: the track plays on in its
+  first direction (1.3.3: the flip back was ignored).
 - `odrush` (not in `test.py`): an overdub on track 1, six passes, while
   tracks 2-6 play (three at 4x) and get a cut, loop or direction change
   every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`

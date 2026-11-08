@@ -3461,7 +3461,7 @@ private:
 			bool released = grid.keyUp() && grid.lastX() == 7 && grid.lastY() - 1 == t;
 			if (released) {
 				if (!(lpf_edited_mask_ & (1u << t)) && lpf_hold_samples_[t] < LPF_TAP_SAMPLES)
-					group_set_reverse(t, !mlr_tracks[t].reverse);
+					group_set_reverse(t, !mlr_get_reverse(t));  /* a change still landing counts */
 			} else if (grid.held(7, (uint8_t)(t + 1))) {
 				continue;
 			}
@@ -4070,7 +4070,7 @@ private:
 		if (small_grid_) {
 			/* 8x8 REC: col 1=reverse, cols 2-6=speed, col 7=play (gate_hold) */
 			if (column == 1) {
-				bool new_rev = !mlr_tracks[track].reverse;
+				bool new_rev = !mlr_get_reverse(track);  /* a change still landing counts */
 				group_set_reverse(track, new_rev);
 			} else if (column >= 2 && column <= 6) {
 				int speed = speed_col_to_shift_small(column);

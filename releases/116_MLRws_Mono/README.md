@@ -52,7 +52,9 @@ share this engine. Tracks and settings from 1.3.x carry over.
   out to it instead of jumping past it.
 - A direction change pressed during a cut's crossfade, or right after a
   cut, now reverses from the cut's place; it used to jump back to where
-  the track was before the cut.
+  the track was before the cut. Pressing the direction key again before
+  a change has landed now takes it back (it used to be ignored, so the
+  track ended up reversed anyway).
 - A cut pressed while the card is still setting up the one before it is no
   longer lost or played for a few milliseconds and then dropped out; when
   several tracks are cut at once (a pattern replaying recalls), the one
