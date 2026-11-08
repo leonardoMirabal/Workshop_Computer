@@ -2956,14 +2956,8 @@ private:
 
 		/* The track as it was before this arm (its lane, pending bits): a
 		 * refused overdub puts it back (begin_record). */
-		if (rec_armed_track != track && mlr_rec_track != track) {
-			const mlr_track_t *tr = &mlr_tracks[track];
-			arm_snap_track_ = (int8_t)track;
-			arm_snap_ch_ = tr->recorded_channel;
-			arm_snap_lane_pan_ = tr->lane_pan_pending;
-			arm_snap_user_chosen_ = tr->channel_user_chosen;
-			arm_snap_persist_ = !direct_take;
-		}
+		if (rec_armed_track != track && mlr_rec_track != track)
+			take_arm_snap(track, !direct_take);
 
 		/* 16-wide grid: col 0 = ch1, col 1 = ch2, both keys on the row = A+B. */
 		if (GRID_ARM_ALWAYS_AB) {
@@ -3104,6 +3098,18 @@ private:
 		return REC_STARTED;
 	}
 
+	/* The track as it is before an arm key moves its lane (persist: the
+	 * restore rewrites the header). */
+	void __attribute__((noinline)) take_arm_snap(int track, bool persist)
+	{
+		const mlr_track_t *tr = &mlr_tracks[track];
+		arm_snap_track_ = (int8_t)track;
+		arm_snap_ch_ = tr->recorded_channel;
+		arm_snap_lane_pan_ = tr->lane_pan_pending;
+		arm_snap_user_chosen_ = tr->channel_user_chosen;
+		arm_snap_persist_ = persist;
+	}
+
 	/* A refused overdub leaves the track as it was before it was armed:
 	 * the arm key had switched its lane (header too, unless a Direct take
 	 * was to write it) and set the lane pan for the overdub start. */
@@ -3153,6 +3159,7 @@ private:
 		int sw_now = SwitchVal();
 		if (sw_now == Switch::Up || sw_now == Switch::Down) return;
 		if (rec_armed_track >= 0 || mlr_rec_track >= 0 || mlr_flushing || delete_action_held()) return;
+		take_arm_snap(track, false);  /* a refused overdub puts the lane back */
 		set_track_recorded_channel(track, MLR_CH_AB, false);  /* the take writes a new header */
 		set_armed_track(track);
 		rec_limit_latched = false;

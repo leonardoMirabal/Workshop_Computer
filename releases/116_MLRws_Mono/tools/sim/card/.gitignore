@@ -1,4 +1,9 @@
 card
+monkey
+monkey_asan
 *.o
-card.dSYM/
+obj_m/
+obj_ma/
+runs/
+*.dSYM/
 !Makefile

@@ -1,0 +1,10 @@
+# A pattern still recording when the scene is saved (no loop length yet)
+# came back after the power cycle with its events and loop length 0; its key
+# then played it, firing the first event every scan and never the rest.
+# Card monkey seed 4 (shrunk: a power cut after the autosave); here with a
+# clean power cycle.   monkey -r regress/pattern_saved_recording.ops
+S 1 180.000
+k 4 0 1
+k 8 6 1
+R
+k 4 0 1

@@ -4177,10 +4177,14 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 
 	/* pattern events */
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
-		mlr_patterns[p].count = pat_counts[p];
+		/* Saved while still recording (no loop length yet): it comes back
+		 * empty. Kept, its key played it with loop length 0, firing the
+		 * first event every scan and never the rest. */
+		uint16_t n = pat_loop_lens[p] ? pat_counts[p] : 0u;
+		mlr_patterns[p].count = n;
 		mlr_patterns[p].loop_len_ms = pat_loop_lens[p];
 		mlr_patterns[p].play_idx = 0;
-		mlr_patterns[p].state = (pat_counts[p] > 0) ? MLR_PAT_STOPPED : MLR_PAT_IDLE;
+		mlr_patterns[p].state = n ? MLR_PAT_STOPPED : MLR_PAT_IDLE;
 		uint32_t sz = pat_counts[p] * sizeof(mlr_event_t);
 		if (sz > 0) {
 			memcpy(mlr_patterns[p].events, flash + pos, sz);
