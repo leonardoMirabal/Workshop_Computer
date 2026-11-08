@@ -41,6 +41,9 @@ that ends early keeps the old codes and keyframes after that point.
   the wrap previews (one only in the first ms of every 200), so most wraps
   have no crossfade ready and fade out to the seam and back in instead;
   `wraps.py sim wrapslate` also needs at least one such faded wrap.
+  `wrapsfade`: no wrap preview at all, so every wrap fades out to the
+  seam and back in, whatever core 1's timing (two more speeds, 1.2 s
+  each).
   `seamcuts`: short loops (columns 8-9, 3-4) cut just before their seam at
   every speed, both directions, core 1 slow to come back (`SIM_LOOP_US`
   1500, `SIM_FILL_NS` 1000), so the old place crosses its seam inside some
