@@ -41,6 +41,12 @@ that ends early keeps the old codes and keyframes after that point.
   the wrap previews (one only in the first ms of every 200), so most wraps
   have no crossfade ready and fade out to the seam and back in instead;
   `wraps.py sim wrapslate` also needs at least one such faded wrap.
+  `seamcuts`: short loops (columns 8-9, 3-4) cut just before their seam at
+  every speed, both directions, core 1 slow to come back (`SIM_LOOP_US`
+  1500, `SIM_FILL_NS` 1000), so the old place crosses its seam inside some
+  of the cuts' crossfades: it must fade out to the seam there, not jump
+  past it (1.3.3: 6 of 32 conditions clicked, worst 0.41 of the
+  amplitude); `wraps.py sim seamcuts` also needs at least one such cut.
 - Seek scenarios, with core 1 timed (each frame a ring fill decodes takes
   `SIM_FILL_NS`, 1000 unless set; its loop outside `mlr_io_task`
   `SIM_LOOP_US`): `seekrace` (track 1 at 4x, a second cut 64 frames into
@@ -49,13 +55,23 @@ that ends early keeps the old codes and keyframes after that point.
   15-60 ms, a take on track 6), `replayrush` (bursts of recalls one event a
   millisecond on six tracks, core 0 running on during core 1's fills: no
   underrun, no `mlr_io_task` call over 40 ms). `SIM_SEED` picks the seed.
+- `revxfade`: a direction change asked for during a cut's crossfade, or
+  right after a cut core 1 hasn't served yet, lands at the cut's place,
+  not where the old place was (1x, 2x, 1/2x, 1.5x, each way; 1.3.3: all 16
+  landed back at the old place). Then the direction flipped and flipped
+  back before core 1 serves the first change: the track plays on in its
+  first direction (1.3.3: the flip back was ignored).
 - `odrush` (not in `test.py`): an overdub on track 1, six passes, while
   tracks 2-6 play (three at 4x) and get a cut, loop or direction change
   every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`
-  700). The in-place pass never overflows its page ring here; at 700-1000 ns
-  a decoded frame a 4x ring can run dry just after the commit, when the
-  header write (an erase and a 4 KB program, ~56 ms) follows the last
-  sector erase: the erase guard (50 ms) covers the erase, not both.
+  700). The in-place pass never overflows its page ring here.
+- `odhdr`: six overdub commits on track 1 while tracks 2, 4 and 6 play at
+  4x (3 and 5 at 1/2), with flash latency (45 ms an erase, 0.7 ms a page)
+  and core 1 taking 1000 ns a decoded frame; no underrun from the commit
+  to 0.3 s past the header. The header write's erase and 4 KB program done
+  back to back (~56 ms) outlasted the 50 ms erase guard (1.3.3: four of
+  the six commits ran a 4x ring dry); its pages now go one per
+  `mlr_io_task()` call, the refills in between.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
@@ -92,11 +108,13 @@ card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
   on Out 2: the other lane's arm key (col 0) overdubs it and moves it to
   Out 1 with the old audio kept; then the lane's own key replaces it; then,
   reversed, the other key is refused (four flickers, no take, the audio as
-  it was).
+  it was, and its lane, header lane, pan and pending bits as they were), in
+  Replace mode and in Overdub mode.
 
-A take's header write ends inside one `mlr_io_task()` call; the flush flag
-is held up until the modelled flash is done, so core 0 sees it as on a card
-(a Direct arm is dropped after its take only while the flag is up).
+A take's header write spans several `mlr_io_task()` calls (its erase, then
+a page a call); the flush flag is held up until the modelled flash is done,
+so core 0 sees it as on a card (a Direct arm is dropped after its take only
+while the flag is up).
 
 ## Monkey (`monkey`)
 

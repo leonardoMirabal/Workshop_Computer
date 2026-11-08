@@ -2,7 +2,7 @@
 """Clicks at loop wraps and cuts (sim scenario `wraps`).
 
 Usage: wraps.py [sim binary] [scenario] [-v]   (default ./sim wraps; exit 1
-on a click)
+on a click; scenarios wraps, wrapslate, seamcuts)
 
 Records a 1 kHz tone (a whole number of cycles over the take) on track 1
 and lets sim.c's `wraps` scenario loop it at every speed, both directions
@@ -47,7 +47,12 @@ for at, speed, rev, a, b in conds:
         print(f"{'ok  ' if ok else 'FAIL'} {speed / 256:5.3f}x {'rev' if rev else 'fwd'} {what:10s} "
               f"worst {worst:.3f} at frame {at + 2000 + int(np.argmax(res)) + 1}")
 fades = int(r.stdout.split("wrap fades ")[1].split(",")[0]) if "wrap fades " in r.stdout else -1
-print(f"{scen}: {len(conds)} conditions, {bad} with a click (limit {LIMIT}), {fades} wraps faded")
+seamx = int(r.stdout.split("seam crossfades ")[1].split()[0]) if "seam crossfades " in r.stdout else -1
+print(f"{scen}: {len(conds)} conditions, {bad} with a click (limit {LIMIT}), {fades} wraps faded"
+      + (f", {seamx} cuts whose crossfade the seam fell in" if seamx >= 0 else ""))
+if scen == "seamcuts" and seamx < 1:
+    print("seamcuts: no seam inside a cut's crossfade, nothing tested")
+    bad += 1
 if scen == "wrapslate" and fades < 1:
     print("wrapslate: no late wrap preview, nothing tested")
     bad += 1

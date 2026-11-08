@@ -47,11 +47,23 @@ share this engine. Tracks and settings from 1.3.x carry over.
   loop point and back in, instead of jumping at full level.
 - A cut that lands during another crossfade (a loop wrap's, or a cut just
   before it) lets that one finish instead of dropping it halfway.
+- A cut on a short loop just before its loop point no longer clicks when
+  the loop point comes up during the cut's crossfade: the old place fades
+  out to it instead of jumping past it.
+- A direction change pressed during a cut's crossfade, or right after a
+  cut, now reverses from the cut's place; it used to jump back to where
+  the track was before the cut. Pressing the direction key again before
+  a change has landed now takes it back (it used to be ignored, so the
+  track ended up reversed anyway).
 - A cut pressed while the card is still setting up the one before it is no
   longer lost or played for a few milliseconds and then dropped out; when
   several tracks are cut at once (a pattern replaying recalls), the one
   about to run out of audio goes first, and the other tracks' audio is kept
   topped up meanwhile.
+- Ending an overdub (or a take) while other tracks play at 4x no longer
+  makes them drop out for a moment: the track's header is now written a
+  page at a time, with the other tracks' audio topped up in between (the
+  page that marks the track as valid goes last).
 - Replace mode (16-wide grids): arming a track that has audio with the arm
   key of the other output (the side it doesn't play on) now overdubs it, as
   in Overdub mode: the whole track moves to that side when the overdub
@@ -59,6 +71,9 @@ share this engine. Tracks and settings from 1.3.x carry over.
   start (under 2 s, reversed, looped, not 1x) the key flickers four times
   and nothing is recorded. The key of the side it plays on still replaces
   it, and an empty track records as before.
+- A refused overdub (in Overdub mode, or with the other output's key in
+  Replace mode) leaves the track as it was: it used to stay switched to the
+  other output's key, and its next overdub moved it to that side.
 
 ### 1.3.2
 

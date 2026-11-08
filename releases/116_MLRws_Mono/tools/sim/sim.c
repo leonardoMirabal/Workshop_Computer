@@ -40,12 +40,14 @@ uint32_t time_us_32(void) { return (uint32_t)(sim_us_x1000 / 1000u); }
  * 0.7 ms unless set, as the monkey's model). */
 static uint64_t erase_ns, prog_ns;
 static uint64_t c1_busy_ns, loop_ns, fill_ns;
+static void hdr_erase_note(uint32_t off);
 
 void flash_range_erase(uint32_t off, size_t count)
 {
 	if (off % FLASH_SECTOR_SIZE || count % FLASH_SECTOR_SIZE || off + count > SIM_FLASH_BYTES) {
 		fprintf(stderr, "bad erase %u %zu\n", off, count); exit(2);
 	}
+	hdr_erase_note(off);
 	memset(&sim_flash[off], 0xFF, count);
 	c1_busy_ns += erase_ns * (count / FLASH_SECTOR_SIZE);
 }
@@ -385,6 +387,92 @@ static int scenario_odrush(const int16_t *in, long n)
 	return bad ? 3 : 0;
 }
 
+/* odhdr: the header write after an overdub commit. Tracks 2, 4 and 6 play
+ * at 4x, 3 and 5 at 1/2; track 1 takes one overdub pass, then the record
+ * stop (the finishing pass) and the commit, whose header write erases a
+ * sector and programs 4 KB. Flash latency on (SIM_ERASE_US 45000 a sector
+ * erase, SIM_PROG_US 700 a page), core 1 SIM_FILL_NS a decoded frame (1000)
+ * and SIM_LOOP_US outside mlr_io_task (150). Six commits, the other tracks
+ * cut to other places each time, each played on 0.3 s past its header.
+ * Done back to back, the header's erase and program (~56 ms) outlasted the
+ * 50 ms erase guard: the 4x rings ran dry. Programmed a page per
+ * mlr_io_task call, the refills in between, no underrun. Prints, per
+ * commit, the least ring time (ms at its speed) when the header's erase
+ * began and the least from the commit on. */
+static uint32_t hdr_erase_min_ms10 = ~0u;  /* least ring time at the last header erase, 0.1 ms */
+static bool hdr_watch;
+static uint32_t ring_min_ms10(void)
+{
+	uint32_t m = ~0u;
+	for (int t = 0; t < 6; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (!tr->has_content || !tr->playing) continue;
+		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
+		uint32_t v = (uint32_t)((uint64_t)(tr->pcm.w - r) * 256u * 10000u / tr->speed_frac / MLR_SAMPLE_RATE_HZ);
+		if (v < m) m = v;
+	}
+	return m;
+}
+static void hdr_erase_note(uint32_t off)
+{
+	if (!hdr_watch) return;
+	for (int t = 0; t < 6; t++)
+		if (off == MLR_TRACK_OFFSET(t)) hdr_erase_min_ms10 = ring_min_ms10();
+}
+
+static int scenario_odhdr(const int16_t *in, long n)
+{
+	record_others(in, n);
+	erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 45000u);
+	prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) : 700u);
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 150u);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	mlr_sim_fill_hook = timed_fill_hook;
+	int bad = 0, trials = 0, dry = 0;
+	for (int trial = 0; trial < 6; trial++) {
+		for (int t = 0; t < 6; t++) {
+			mlr_set_speed_frac(t, (t & 1) ? 1024 : t ? 128 : 256);
+			mlr_cut(t, (t * 5 + trial * 3) & 15);
+		}
+		for (int i = 0; i < MLR_SAMPLE_RATE_HZ / 2; i++) play_tick();
+		uint32_t last[6];
+		memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+		uint32_t commits = mlr_sim_overdub_commits, passes = mlr_sim_overdub_passes;
+		while (!mlr_overdub_start(0)) play_tick();
+		long len = (long)mlr_tracks[0].length_samples;
+		bool stopped = false;
+		uint32_t run_min = ~0u;
+		long k, after = MLR_SAMPLE_RATE_HZ * 3 / 10;  /* played on once the header is written */
+		for (k = 0; k < len * 4 && after; k++) {
+			if (stopped && !mlr_flushing && mlr_sim_overdub_commits != commits) after--;
+			if (!stopped && mlr_sim_overdub_passes > passes && mlr_od_state == MLR_OD_ACTIVE) {
+				mlr_stop_record();
+				stopped = true;
+			}
+			hdr_watch = stopped;
+			mlr_od_input = od_in(mlr_tracks[0].playhead);
+			play_tick();
+			if (stopped && mlr_sim_overdub_commits != commits) {
+				uint32_t m = ring_min_ms10();
+				if (m < run_min) run_min = m;
+			}
+		}
+		hdr_watch = false;
+		int u = new_underruns(last, "odhdr", k);
+		dry += u;
+		bool ok = !u && !after && mlr_sim_overdub_commits == commits + 1u && !mlr_flushing;
+		printf("%s commit %d: ring %.1f ms when the header erase began, least %.1f ms from the commit on\n",
+		       ok ? "ok  " : "FAIL", trial + 1, hdr_erase_min_ms10 / 10.0, run_min / 10.0);
+		bad |= !ok;
+		trials++;
+		hdr_erase_min_ms10 = ~0u;
+	}
+	mlr_sim_fill_hook = NULL;
+	printf("%d commits, %d ran a ring dry, page drops %u\n%s\n", trials, dry, mlr_sim_rec_page_drops,
+	       bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* seekrace: a cut that comes in while core 1 hands the one before it over
  * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
  * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
@@ -464,8 +552,81 @@ static int16_t od_in(long p)
  * one only in the first ms of every WRAPS_LATE_MS (preview_hold). The
  * preview of a short loop then often isn't ready when the wrap comes,
  * which fades out and in (mlr.c wrap_fade_check) instead of crossfading.
- * Prints the wraps faded so on stdout. */
+ * Prints the wraps faded so on stdout.
+ * seamcuts: short loops (columns 8-9, 3-4) at each speed, both directions,
+ * cut (to the loop's last column) each time the old place comes within k
+ * output frames of its seam, k sweeping 100-249 from cut to cut, with core
+ * 1 slow to come back (SIM_LOOP_US 1.5 ms outside mlr_io_task, SIM_FILL_NS
+ * 1000 a decoded frame), so the old place crosses its seam inside some of
+ * the cuts' crossfades (counted on stdout: seam crossfades). */
 #define WRAPS_LATE_MS 200u
+/* revxfade: a direction change asked for during a cut's crossfade lands
+ * where playback is once the crossfade has handed over (the cut's place),
+ * not where the old place was when it was asked for. Track 1, no loop, at
+ * 1x, 2x, 1/2x and 1.5x, each way: cut to column 12 (or 4 in reverse), the
+ * direction flipped halfway through the crossfade, then 0.1 s: the
+ * playhead must be within 0.15 s (at the speed) of the cut's place. Then
+ * the same with the direction flipped right after the cut, before core 1
+ * has served it: the cut keeps its place. Then, at 1x, the direction
+ * flipped and flipped back before core 1 serves the first change: the
+ * track must play on in its first direction. */
+static int scenario_revxfade(void)
+{
+	static const uint16_t speeds[] = { 256, 512, 128, 384 };
+	mlr_track_t *tr = &mlr_tracks[0];
+	uint32_t len = tr->length_samples;
+	int bad = 0;
+	for (int at_once = 0; at_once < 2; at_once++)
+	for (int rev = 0; rev < 2; rev++)
+		for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+			mlr_set_speed_frac_nondeclick(0, speeds[s]);
+			mlr_set_reverse(0, rev != 0);
+			int from = rev ? 13 : 2, to = rev ? 4 : 12;
+			mlr_cut(0, from);
+			for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 5; i++) play_tick();
+			uint32_t old_ph = tr->playhead;
+			mlr_cut(0, to);
+			uint32_t cut_at = (uint32_t)to * len / MLR_GRID_COLS + (rev ? len / MLR_GRID_COLS - 1u : 0u);
+			int waited = 0;
+			while (!at_once && !(tr->seek_xfade_active && tr->seek_xfade_pos >= MLR_SEEK_PREVIEW_SAMPLES / 2) &&
+			       waited < 4000) {
+				play_tick(); waited++;
+			}
+			bool in_xfade = at_once ? tr->fill_seek_pending : tr->seek_xfade_active;
+			uint32_t asked_ph = tr->playhead;
+			mlr_set_reverse(0, rev == 0);
+			for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+			uint32_t ph = tr->playhead;
+			uint32_t lim = (uint32_t)((uint64_t)MLR_SAMPLE_RATE_HZ * 15u / 100u * speeds[s] >> 8);
+			uint32_t dist = ph > cut_at ? ph - cut_at : cut_at - ph;
+			bool ok = in_xfade && dist <= lim && tr->reverse == (rev == 0) && !tr->fill_seek_pending;
+			printf("%s %.3fx %s: cut from %u to %u, flipped at %u (%s), now %u %s, %u from the cut's place (limit %u)\n",
+			       ok ? "ok  " : "FAIL", speeds[s] / 256.0, rev ? "rev" : "fwd", old_ph, cut_at, asked_ph,
+			       at_once ? (in_xfade ? "cut pending" : "cut served") : in_xfade ? "in the crossfade" : "no crossfade",
+			       ph, tr->reverse ? "rev" : "fwd", dist, lim);
+			bad |= !ok;
+		}
+	/* flipped and flipped back before core 1 serves the first change */
+	for (int rev = 0; rev < 2; rev++) {
+		mlr_set_speed_frac_nondeclick(0, 256);
+		mlr_set_reverse(0, rev != 0);
+		mlr_cut(0, 8);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 5; i++) play_tick();
+		uint32_t ph0 = tr->playhead;
+		mlr_set_reverse(0, rev == 0);
+		mlr_set_reverse(0, rev != 0);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+		uint32_t ph = tr->playhead;
+		bool moved_on = rev ? ph < ph0 : ph > ph0;
+		bool ok = tr->reverse == (rev != 0) && mlr_get_reverse(0) == (rev != 0) && moved_on && !tr->fill_seek_pending;
+		printf("%s flip and flip back, %s: playhead %u, then %u, now %s\n", ok ? "ok  " : "FAIL",
+		       rev ? "rev" : "fwd", ph0, ph, tr->reverse ? "rev" : "fwd");
+		bad |= !ok;
+	}
+	printf("underruns %u\n%s\n", mlr_sim_pcm_underruns[0], bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 static int wraps_preview_hold(int t)
 {
 	(void)t;
@@ -473,7 +634,7 @@ static int wraps_preview_hold(int t)
 }
 
 #define WRAPS_FRAMES (MLR_SAMPLE_RATE_HZ * 6u / 10u)
-static int scenario_wraps(FILE *fo)
+static int scenario_wraps(FILE *fo, bool seam)
 {
 	static const uint16_t speeds[] = { 256, 512, 1024, 384, 128, 64, 300, 200 };
 	/* { -1, -1 }: no loop, a cut every 2500 frames */
@@ -481,19 +642,48 @@ static int scenario_wraps(FILE *fo)
 	 * so 8-9 plays on and the speed and direction change without a seek
 	 * (the playhead keeps its phase against the step) */
 	static const int loops[][2] = { { 8, 9 }, { 3, 3 }, { 0, 15 }, { -1, -1 } };
+	static const int seam_loops[][2] = { { 8, 9 }, { 3, 4 } };
+	size_t nloops = seam ? sizeof seam_loops / sizeof seam_loops[0] : sizeof loops / sizeof loops[0];
 	mlr_set_lpf_pos(0, (uint32_t)MLR_LPF_OPEN << 20);
 	bool dbg = getenv("WRAPS_DBG") != NULL;  /* jumps and crossfades on stderr */
+	mlr_track_t *tr = &mlr_tracks[0];
 	long at = 0;
-	for (size_t l = 0; l < sizeof loops / sizeof loops[0]; l++)
+	uint32_t k = 100, seam_xfades = 0, cuts = 0;
+	for (size_t l = 0; l < nloops; l++)
 		for (int rev = 0; rev < 2; rev++)
 			for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+				int a = seam ? seam_loops[l][0] : loops[l][0], b = seam ? seam_loops[l][1] : loops[l][1];
 				mlr_set_speed_frac_nondeclick(0, speeds[s]);
 				mlr_set_reverse(0, rev != 0);
-				if (loops[l][0] < 0 || (loops[l][0] == 0 && loops[l][1] == 15)) mlr_clear_loop(0);
-				else mlr_set_loop(0, loops[l][0], loops[l][1]);
-				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, loops[l][0], loops[l][1]);
+				if (a < 0 || (a == 0 && b == 15)) mlr_clear_loop(0);
+				else mlr_set_loop(0, a, b);
+				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, a, b);
+				uint32_t cool = 0;
+				bool was_xfade = false, xfade_seam = false;
+				uint32_t ph_x = tr->playhead;
 				for (uint32_t i = 0; i < WRAPS_FRAMES; i++, at++) {
-					if (loops[l][0] < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					if (!seam && a < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					if (seam) {
+						/* output frames before the old place reaches its seam */
+						uint32_t ws = tr->loop_start_sample, we = tr->loop_end_sample, ph = tr->playhead;
+						uint32_t d = rev ? (ph > ws ? ph - ws : 0u) : (ph < we ? we - ph : 0u);
+						uint32_t left = (d << 8) / speeds[s];
+						if (cool) cool--;
+						else if (i > 2000u && tr->loop_active && !tr->fill_seek_pending &&
+						         !tr->seek_handoff_pending && left <= k) {
+							mlr_cut(0, b);
+							cuts++;
+							k = 100u + (k - 100u + 7u) % 150u;
+							cool = 1500u;
+						}
+						/* a cut's crossfade during which the old place wrapped */
+						bool x = tr->seek_xfade_active;
+						if (x && !was_xfade) { xfade_seam = false; ph_x = tr->playhead; }
+						if (x && (rev ? tr->playhead > ph_x : tr->playhead < ph_x)) xfade_seam = true;
+						if (x) ph_x = tr->playhead;
+						if (!x && was_xfade && xfade_seam) seam_xfades++;
+						was_xfade = x;
+					}
 					uint32_t ph0 = mlr_tracks[0].playhead;
 					bool xf0 = mlr_tracks[0].seek_xfade_active;
 					int16_t r, lft = mlr_play_mix_dual(&r);
@@ -508,7 +698,9 @@ static int scenario_wraps(FILE *fo)
 				}
 			}
 	fclose(fo);
-	printf("wrap fades %u, underruns %u\n", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
+	printf("wrap fades %u, underruns %u", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
+	if (seam) printf(", cuts %u, seam crossfades %u", cuts, seam_xfades);
+	printf("\n");
 	return 0;
 }
 
@@ -564,8 +756,16 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "seekrush")) return scenario_rush(in, n);
 	if (!strcmp(scenario, "replayrush")) return scenario_replay(in, n);
 	if (!strcmp(scenario, "odrush")) return scenario_odrush(in, n);
+	if (!strcmp(scenario, "odhdr")) return scenario_odhdr(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
-	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
+	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo, false);
+	if (!strcmp(scenario, "revxfade")) return scenario_revxfade();
+	if (!strcmp(scenario, "seamcuts")) {
+		fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 1500u);
+		mlr_sim_fill_hook = timed_fill_hook;
+		return scenario_wraps(fo, true);
+	}
 
 	/* expected track audio: the input's ADPCM codes and keyframes */
 	static amodel_t expect;
