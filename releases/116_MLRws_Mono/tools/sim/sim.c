@@ -27,6 +27,8 @@ static uint64_t sim_us_x1000;  /* simulated time, ns */
 
 uint32_t mlr_sim_pcm_underruns[6];
 uint32_t mlr_sim_rec_page_drops;
+uint32_t mlr_sim_wrap_fades;
+int (*mlr_sim_preview_hold)(int t);
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 
@@ -80,6 +82,18 @@ static int16_t od_in(long p)
  * directions, filter open; out.raw gets the output, checked for clicks by
  * tools/sim/wraps.py. One condition per WRAPS_FRAMES, listed on stderr
  * ("cond <first frame> <speed> <reverse> <a> <b>", a = -1: the cuts). */
+/* wrapslate: the same with core 1 late to the wrap previews: it gets to
+ * one only in the first ms of every WRAPS_LATE_MS (preview_hold). The
+ * preview of a short loop then often isn't ready when the wrap comes,
+ * which fades out and in (mlr.c wrap_fade_check) instead of crossfading.
+ * Prints the wraps faded so on stdout. */
+#define WRAPS_LATE_MS 200u
+static int wraps_preview_hold(int t)
+{
+	(void)t;
+	return (time_us_32() / 1000u) % WRAPS_LATE_MS != 0;
+}
+
 #define WRAPS_FRAMES (MLR_SAMPLE_RATE_HZ * 6u / 10u)
 static int scenario_wraps(FILE *fo)
 {
@@ -116,6 +130,7 @@ static int scenario_wraps(FILE *fo)
 				}
 			}
 	fclose(fo);
+	printf("wrap fades %u, underruns %u\n", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
 	return 0;
 }
 
@@ -167,7 +182,8 @@ int main(int argc, char **argv)
 	while (mlr_flushing) tick();
 	settle(2000);
 
-	if (!strcmp(scenario, "wraps")) return scenario_wraps(fo);
+	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
+	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
 
 	/* expected track audio: the input's ADPCM codes and keyframes */
 	static amodel_t expect;

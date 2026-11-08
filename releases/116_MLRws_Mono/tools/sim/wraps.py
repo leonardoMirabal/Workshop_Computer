@@ -22,7 +22,11 @@ scen = args[1] if len(args) > 1 else "wraps"
 d = tempfile.mkdtemp()
 fi, fo = os.path.join(d, "in.raw"), os.path.join(d, "out.raw")
 t = np.arange(int(RATE * 1.3)) / RATE
-(0.5 * np.sin(2 * np.pi * 1000 * t) * 32767).astype("<i2").tofile(fi)
+# 1 ms fades at both ends (the take still joins up at its seam): the 6-bit ADPCM encoder starts at its smallest step, so a
+# tone at full slope from sample 0 is stored with a few frames of attack
+# (0, 11, 68, 323, 1394 ...), which an old place crossing the take's start
+# during a cut's crossfade plays as a click (content, not the engine).
+(0.5 * np.sin(2 * np.pi * 1000 * t) * np.minimum(1.0, np.minimum(t, t[-1] - t) / 0.001) * 32767).astype("<i2").tofile(fi)
 r = subprocess.run([binp, scen, fi, fo], capture_output=True, text=True)
 if r.returncode:
     sys.exit(f"{scen}: sim exit {r.returncode}: {r.stderr.strip()[-300:]}")

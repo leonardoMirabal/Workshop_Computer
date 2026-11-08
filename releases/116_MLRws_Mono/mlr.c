@@ -740,6 +740,13 @@ static inline void begin_track_declick(mlr_track_t *tr, bool stop_after)
 	transition_update_track_state(tr);
 }
 
+/* Source frames that `frames` output frames take at the track's speed (a
+ * frame spare each side for the interpolation). */
+static inline uint32_t frames_at_speed(const mlr_track_t *tr, uint32_t frames)
+{
+	return ((frames * tr->speed_frac) >> 8) + 2u;
+}
+
 static inline void check_seek_handoff(mlr_track_t *tr)
 {
 	if (tr->seek_handoff_pending && tr->seek_handoff_start_pending) {
@@ -756,11 +763,28 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		tr->fade_in_count = MLR_FADE_SAMPLES;
 		transition_update_track_state(tr);
 	} else if (tr->seek_handoff_pending && !tr->seek_xfade_active) {
+		/* Faded out (silent): no crossfade from the old place; the new one
+		 * fades in (the preview's frames are skipped: the prime starts
+		 * right after them). */
+		bool silent = tr->fade_out_active && tr->fade_out_count == 0;
+		if (!silent && tr->fade_out_active && !tr->stop_pending) {
+			/* Fading out (a wrap with no crossfade ready, a speed change):
+			 * let the fade end while what is left of the old place covers
+			 * it, then come in from silence; else cut in now. A crossfade
+			 * from here would bring the old place back up to full level at
+			 * once, a step as large as the fade had got. */
+			int32_t left = (int32_t)(tr->seek_handoff_r - tr->pcm.r);
+			uint32_t old_left = left > 0 ? (uint32_t)left : 0u;
+			if (old_left >= frames_at_speed(tr, tr->fade_out_count)) return;
+			silent = true;
+		}
 		tr->fade_out_active = false;
 		tr->fade_out_count = 0;
-		tr->fade_in_count = 0;
+		/* A fade-in under way (after a wrap's fade) goes on over the
+		 * crossfade: zeroed, the old place jumped to full level. */
+		if (silent) tr->fade_in_count = 0;
 		tr->seek_xfade_pos = 0;
-		tr->seek_xfade_active = (tr->seek_preview_count > 0);
+		tr->seek_xfade_active = (tr->seek_preview_count > 0) && !silent;
 		tr->seek_handoff_pending = false;
 		if (!tr->seek_xfade_active) {
 			tr->pcm.r = tr->seek_handoff_r;
@@ -2314,6 +2338,47 @@ static inline bool mix_track_steady_integer_dual(int t, mlr_track_t *tr,
 	return true;
 }
 
+/* A loop wrap with no crossfade coming (the wrap preview not ready in time:
+ * core 1 late, or for another wrap; the crossfade starts
+ * MLR_SEEK_PREVIEW_SAMPLES frames before the wrap, so none has by now):
+ * fade out to the seam, so the jump lands at silence, and back in after it
+ * (MLR_FADE_SAMPLES each way, the V-fade of a cut). Called before each
+ * output sample of a track near its wrap (not the overdub track: no fade at
+ * a pass's end); it fires on the frame with MLR_FADE_SAMPLES output frames
+ * of the old place left (frames whose output reads nothing past the seam),
+ * a shorter fade if it comes later (a speed change just before the wrap).
+ * A loop too short for both fades keeps the dip after the wrap. */
+static void __attribute__((noinline)) __not_in_flash_func(wrap_fade_check)(mlr_track_t *tr,
+	uint32_t wrap_start, uint32_t wrap_end)
+{
+	if (tr->fade_out_active || tr->seek_xfade_active || !tr->playing || tr->stop_pending) return;
+	uint32_t ph = tr->playhead, speed = tr->speed_frac;
+	uint32_t d;  /* ring frames before the seam (maybe_start_wrap_preview_xfade's distance) */
+	if (tr->reverse) {
+		if (ph <= wrap_start || ph > wrap_end) return;
+		d = ph - wrap_start;
+	} else {
+		if (ph < wrap_start || ph >= wrap_end) return;
+		d = wrap_end - ph;
+	}
+	/* output frames that read only frames before the seam: u / speed, with
+	 * u the distance in Q8 from this frame's phase */
+	uint32_t u = (d << 8) - tr->speed_accum;
+	if (u >= (uint32_t)(MLR_FADE_SAMPLES + 1) * speed) return;
+	if (((wrap_end - wrap_start) << 8) < (uint32_t)(3 * MLR_FADE_SAMPLES) * speed) return;
+	uint32_t from = MLR_FADE_SAMPLES - (tr->fade_in_count < MLR_FADE_SAMPLES ? tr->fade_in_count : MLR_FADE_SAMPLES);
+	uint32_t left = u / speed;
+	uint32_t n = left < from ? left : from;
+	if (!n) return;  /* at the seam already, or at silence (just faded out to it) */
+	tr->fade_out_count = (uint16_t)n;
+	tr->fade_in_count = 0;
+	tr->fade_out_active = true;
+#ifdef MLR_SIM
+	mlr_sim_wrap_fades++;
+#endif
+	transition_update_track_state(tr);
+}
+
 static int32_t __not_in_flash_func(mlr_play_mix_dual_sum)(int32_t *out_right)
 {
 	int32_t mixL = 0, mixR = 0;
@@ -2359,6 +2424,15 @@ static int32_t __not_in_flash_func(mlr_play_mix_dual_sum)(int32_t *out_right)
 			bool near = tr->reverse ? (tr->playhead <= arm) : (tr->playhead >= arm);
 			if (near) {
 				maybe_start_wrap_preview_xfade(tr, wrap_start, wrap_end);
+				transition_flags = tr->transition_flags;
+			}
+		}
+		/* No crossfade under way this close to the wrap: fade to it
+		 * (wrap_fade_check). Cheap gate first: within the fade's reach. */
+		if (t != od_t && !(transition_flags & MLR_TRANS_XFADE)) {
+			uint32_t reach = (((uint32_t)(MLR_FADE_SAMPLES + 1) * tr->speed_frac) >> 8) + 2u;
+			if (tr->reverse ? tr->playhead <= wrap_start + reach : tr->playhead + reach >= wrap_end) {
+				wrap_fade_check(tr, wrap_start, wrap_end);
 				transition_flags = tr->transition_flags;
 			}
 		}
@@ -2463,10 +2537,19 @@ static int32_t __not_in_flash_func(mlr_play_mix_dual_sum)(int32_t *out_right)
 					tr->pcm.r = pcm_r;
 				if (wrapped && !(transition_flags & MLR_TRANS_XFADE)) {
 					note_track_wrap(t);
-					tr->fade_out_active = true;
-					tr->fade_out_count = MLR_FADE_SAMPLES;
-					transition_update_track_state(tr);
-					transition_flags = tr->transition_flags;
+					/* A fade-out already running (a stop, a cut) runs on:
+					 * restarted at every wrap of a loop shorter than the
+					 * fade, it would never end. Coming back in from silence
+					 * (wrap_fade_check faded out to the seam): no dip either.
+					 * The fade can end up to a source frame before the wrap
+					 * step (256 / speed output frames, 4 at 1/4x). */
+					if (!tr->fade_out_active &&
+					    tr->fade_in_count + 2u + (256u / tr->speed_frac) < (uint32_t)MLR_FADE_SAMPLES) {
+						tr->fade_out_active = true;
+						tr->fade_out_count = MLR_FADE_SAMPLES;
+						transition_update_track_state(tr);
+						transition_flags = tr->transition_flags;
+					}
 				}
 
 				int16_t x0 = tr->last_pcm[0];
@@ -2514,7 +2597,12 @@ static int32_t __not_in_flash_func(mlr_play_mix_dual_sum)(int32_t *out_right)
 				if (tr->fade_out_count > 0) {
 					tr->fade_out_count--;
 					sample_out = (sample_out * tr->fade_out_count) / MLR_FADE_SAMPLES;
-					if (tr->fade_out_count == 0 && !tr->seek_handoff_pending && tr->fill_seek_pending) {
+					if (tr->fade_out_count == 0 &&
+					    (tr->stop_pending ? (tr->fill_seek_pending && !tr->seek_handoff_pending)
+					                      : (tr->fill_seek_pending || tr->seek_handoff_pending))) {
+						/* faded out with a cut core 1 hasn't handed over, or
+						 * whose handoff waited for this fade: silent until
+						 * check_seek_handoff brings the new place in */
 						sample_out = 0;
 						transition_update_track_state(tr);
 					} else if (tr->fade_out_count == 0) {
@@ -4765,6 +4853,9 @@ static void prepare_wrap_preview(int t)
 {
 	mlr_track_t *tr = &mlr_tracks[t];
 	if (!tr->has_content || !tr->playing || tr->stop_pending) return;
+#ifdef MLR_SIM
+	if (mlr_sim_preview_hold && mlr_sim_preview_hold(t)) return;  /* core 1 late to it (sim wrapslate) */
+#endif
 	if (t == mlr_od_track) return;  /* overdub: no wrap crossfade */
 	if (tr->fill_seek_pending || tr->seek_handoff_pending || tr->seek_xfade_active) return;
 	uint32_t steps = integer_speed_steps(tr->speed_frac);
@@ -4927,12 +5018,21 @@ static void handle_seek(int t)
 			preview_count = target_reverse ? render_wrap_preview_reverse(t, 0)
 			                               : render_wrap_preview_forward(t, 0);
 			uint32_t span = wrap_preview_source_span(tr->speed_frac, 0);
-			uint32_t len = we - ws, off = (target_reverse ? we - target : target - ws) + span;
-			off %= len;
-			/* reverse at the window's end (off 0): the same place as its
-			 * start, where the reader wraps; we itself is not a playhead */
-			if (target_reverse) tr->fill_sample_pos = off ? we - off : ws;
-			else                seek_fill_to(tr, t, ws + off);
+			uint32_t len = we - ws;
+			/* where the reader is after span frames from the target, which
+			 * can be outside the loop (it plays on into it) */
+			if (target_reverse) {
+				uint32_t p = target <= ws ? we : target;
+				uint32_t over = p - ws < span ? (span - (p - ws)) % len : 0u;
+				/* at the window's start: the same place as its end, where
+				 * the reader wraps (we itself is not a playhead) */
+				tr->fill_sample_pos = p - ws < span ? (over ? we - over : ws) : p - span;
+			} else {
+				uint32_t p = target >= we ? ws : target;
+				uint32_t pos = p + span;
+				if (pos >= we) pos = ws + (pos - we) % len;
+				seek_fill_to(tr, t, pos);
+			}
 			handoff_accum = (uint16_t)(((uint32_t)MLR_SEEK_PREVIEW_SAMPLES * tr->speed_frac) & 0xFFu);
 		}
 		if (target_reverse) tr->fill_dec_synced = false;  /* reverse chunks moved the reader */

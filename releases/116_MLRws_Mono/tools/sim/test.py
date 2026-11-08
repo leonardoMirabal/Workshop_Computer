@@ -52,7 +52,7 @@ for s in SCEN:
     bad += not ok
 
 # loop wraps and cuts at every speed, both directions: no click (wraps.py)
-for w in ("wraps",):
+for w in ("wraps", "wrapslate"):
     r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, "sim"), w],
                        capture_output=True, text=True, env={**os.environ, "RATE": str(RATE)})
     print(f"{w:10s} {'ok' if r.returncode == 0 else 'FAIL'}")

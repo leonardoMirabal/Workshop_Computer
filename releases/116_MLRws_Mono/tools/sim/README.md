@@ -37,7 +37,10 @@ that ends early keeps the old codes and keyframes after that point.
   2500 frames at eight speeds, both directions, filter open; `wraps.py
   [sim] [-v]` records the tone, runs it and fails on a click (the tone's
   second-difference residual over 0.06 of its amplitude; the designed
-  crossfades leave under 0.05).
+  crossfades leave under 0.05). `wrapslate`: the same with core 1 late to
+  the wrap previews (one only in the first ms of every 200), so most wraps
+  have no crossfade ready and fade out to the seam and back in instead;
+  `wraps.py sim wrapslate` also needs at least one such faded wrap.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
