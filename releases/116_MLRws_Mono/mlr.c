@@ -1402,6 +1402,22 @@ void mlr_choke_group_set_loop(int t, int a, int b)
 /* Init — load track metadata from flash, pre-fill rings              */
 /* ------------------------------------------------------------------ */
 
+/* A track header to load: the magic, the counts in range and every keyframe's
+ * step index a valid one. A sector erase cut short by a power loss can leave
+ * the magic (and the counts) as they were and some keyframe bytes erased:
+ * 0xFF, step index -1, which the decoder indexes its step table with. Such
+ * a header reads as no track, as one whose write was cut short does. */
+static bool MLR_COLD_FUNC hdr_usable(const mlr_track_header_t *hdr)
+{
+	if (hdr->magic != MLR_MAGIC || hdr->sample_count == 0 || hdr->sample_count > MLR_MAX_SAMPLES ||
+	    hdr->num_keyframes > MLR_MAX_KEYFRAMES)
+		return false;
+	for (uint32_t k = 0; k < hdr->num_keyframes; k++)
+		for (int ch = 0; ch < MLR_NUM_CHANNELS; ch++)
+			if ((uint8_t)hdr->keyframes[k].ch[ch].step_index > 88u) return false;
+	return true;
+}
+
 void MLR_COLD_FUNC mlr_init(void)
 {
 	memset(mlr_tracks, 0, sizeof(mlr_tracks));
@@ -1445,10 +1461,7 @@ void MLR_COLD_FUNC mlr_init(void)
 		tr->cv1_pitch_enabled = true;
 		tr->channel_user_chosen = false;
 
-		if (hdr->magic == MLR_MAGIC &&
-		    hdr->sample_count > 0 &&
-		    hdr->sample_count <= MLR_MAX_SAMPLES &&
-		    hdr->num_keyframes <= MLR_MAX_KEYFRAMES) {
+		if (hdr_usable(hdr)) {
 
 			tr->has_content    = true;
 			tr->length_samples = hdr->sample_count;
@@ -1546,10 +1559,7 @@ void MLR_COLD_FUNC mlr_rescan_track(int track)
 	tr->channel_user_chosen = false;
 	tr->fill_seek_pending = false;
 
-	if (hdr->magic == MLR_MAGIC &&
-	    hdr->sample_count > 0 &&
-	    hdr->sample_count <= MLR_MAX_SAMPLES &&
-	    hdr->num_keyframes <= MLR_MAX_KEYFRAMES) {
+	if (hdr_usable(hdr)) {
 
 		tr->has_content    = true;
 		tr->length_samples = hdr->sample_count;

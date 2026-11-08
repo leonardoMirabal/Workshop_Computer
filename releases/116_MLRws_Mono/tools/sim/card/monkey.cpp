@@ -298,7 +298,13 @@ static long flash_count(int t)
 {
 	mlr_track_header_t h;
 	memcpy(&h, &sim_flash[MLR_TRACK_OFFSET(t)], sizeof h);
-	if (h.magic != MLR_MAGIC || h.sample_count == 0 || h.sample_count > MLR_MAX_SAMPLES) return -1;
+	if (h.magic != MLR_MAGIC || h.sample_count == 0 || h.sample_count > MLR_MAX_SAMPLES ||
+	    h.num_keyframes > MLR_MAX_KEYFRAMES) return -1;
+	/* an erase cut short can leave the magic and erase keyframe bytes:
+	 * not a track (mlr.c hdr_usable) */
+	for (uint32_t k = 0; k < h.num_keyframes; k++)
+		for (int ch = 0; ch < MLR_NUM_CHANNELS; ch++)
+			if ((uint8_t)h.keyframes[k].ch[ch].step_index > 88u) return -1;
 	return (long)h.sample_count;
 }
 
