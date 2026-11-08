@@ -492,6 +492,7 @@ static volatile bool hdr_write_pending = false;
 static int           hdr_write_track   = -1;
 static bool          hdr_write_start_playback = false;
 static bool          hdr_write_od_merge = false;  /* overdub: first od_kf_merge keyframes from rec_keyframes */
+static uint8_t       hdr_prog_pages = 0;  /* core 1: header pages still to program (0: sector not erased yet) */
 static uint8_t       hdr_rewrite_pending_mask = 0;
 
 /* Clear state: one flag per track (core 0 sets, core 1 clears), so two
@@ -576,11 +577,16 @@ static inline uint32_t track_hdr_flash_off(int t)
 	return MLR_TRACK_OFFSET(t);
 }
 
+static inline const mlr_keyframe_channels_t *hdr_staging_keyframes(void);
+
 /* A track's keyframes, straight from its header in flash. Core 1 only (it
  * never reads them mid-erase); valid once the header is written, which is
- * always before the track can play. */
+ * always before the track can play. While its header is being written (a
+ * page per mlr_io_task call, the sector part erased), from the header being
+ * written: an overdub's track plays on and its refill can wrap. */
 static inline const mlr_keyframe_channels_t *track_keyframes(int t)
 {
+	if (hdr_prog_pages && t == hdr_write_track) return hdr_staging_keyframes();
 	return ((const mlr_track_header_t *)(XIP_BASE + MLR_TRACK_OFFSET(t)))->keyframes;
 }
 
@@ -3880,6 +3886,11 @@ static union {
 #define hdr_staging   (staging_buf.hdr)
 #define scene_blob    (staging_buf.scene)
 
+static inline const mlr_keyframe_channels_t *hdr_staging_keyframes(void)
+{
+	return ((const mlr_track_header_t *)hdr_staging)->keyframes;
+}
+
 static uint32_t scene_serialize(void)
 {
 	memset(scene_blob, 0xFF, MLR_SCENE_STAGING_BYTES);
@@ -5126,20 +5137,49 @@ static void handle_seek(int t)
 static bool     erase_holding = false;
 static uint32_t erase_hold_since_us;
 
-/* True if the erase should wait. urgent = the data behind it can't wait. */
-static bool erase_hold_off(bool urgent)
+/* True if a playing track's ring holds less than ms at its speed. */
+static bool rings_low(uint32_t ms)
 {
-	bool low = false;
-	for (int t = 0; t < MLR_NUM_TRACKS && !low; t++) {
+	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
 		if (!tr->has_content || !tr->playing || tr->stop_pending) continue;
 		/* Mid-cut the read index still points at the old audio until the
 		 * handoff/crossfade jumps it to seek_handoff_r; count from there. */
 		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
 		uint32_t avail = tr->pcm.w - r;
-		uint32_t need = (ERASE_GUARD_MS * (MLR_SAMPLE_RATE_HZ / 1000u) * tr->speed_frac) >> 8;
-		if (avail < need) low = true;
+		uint32_t need = (ms * (MLR_SAMPLE_RATE_HZ / 1000u) * tr->speed_frac) >> 8;
+		if (avail < need) return true;
 	}
+	return false;
+}
+
+/* A header page (mlr_io_task step 6) waits, after the header's erase, until
+ * the rings hold HDR_PAGE_GUARD_MS (the erase leaves them low and a page
+ * takes 0.7-3 ms), at most ERASE_HOLD_MAX_US. */
+#define HDR_PAGE_GUARD_MS 20u
+static bool     hdr_page_holding = false;
+static uint32_t hdr_page_hold_since_us;
+
+static bool hdr_page_hold_off(void)
+{
+	if (!rings_low(HDR_PAGE_GUARD_MS)) {
+		hdr_page_holding = false;
+		return false;
+	}
+	uint32_t now = time_us_32();
+	if (!hdr_page_holding) {
+		hdr_page_holding = true;
+		hdr_page_hold_since_us = now;
+	}
+	if (now - hdr_page_hold_since_us < ERASE_HOLD_MAX_US) return true;
+	hdr_page_holding = false;
+	return false;
+}
+
+/* True if the erase should wait. urgent = the data behind it can't wait. */
+static bool erase_hold_off(bool urgent)
+{
+	bool low = rings_low(ERASE_GUARD_MS);
 	uint32_t now = time_us_32();
 	if (low && !urgent) {
 		if (!erase_holding) {
@@ -5323,15 +5363,18 @@ static void flush_rec_page(void)
 #endif
 }
 
-/** Write the track header after recording stops or metadata changes. */
+/* The track header after recording stops or metadata changes, in steps
+ * (mlr_io_task step 6): hdr_build_and_erase builds it in hdr_staging and
+ * erases its sector, once the rings can ride the erase out (erase_hold_off);
+ * then hdr_program_page programs one 256-byte page per call, the refills
+ * running in between. Back to back, the erase and the 4 KB program (~56 ms,
+ * up to ~90 ms at the chip's slow page time) outlasted the erase guard and
+ * a 4x ring. The page with the magic goes last, so a header cut short (power
+ * lost) reads as no track, never as one with half its keyframes erased. */
 
-static void write_track_header(int t, bool start_playback)
+static void hdr_build_and_erase(int t, bool start_playback)
 {
 	mlr_track_t *tr = &mlr_tracks[t];
-
-	/* Cleared before its header was written: mlr_clear_track erases the
-	 * header, and there is nothing to play. */
-	if (tr->length_samples == 0) return;
 
 	/* build header in static buffer (too large for core 1 stack). Keyframes
 	 * come from the recording that just finished (start_playback), else they
@@ -5362,9 +5405,18 @@ static void write_track_header(int t, bool start_playback)
 	hdr->rate_mark           = tr->rate_mark;
 	hdr->cv1_pitch_mode      = tr->cv1_pitch_enabled ? MLR_CV1_PITCH_ENABLED_MODE : MLR_CV1_PITCH_DISABLED_MODE;
 
-	uint32_t hdr_off = track_hdr_flash_off(t);
-	PERF_FLASH_ERASE(hdr_off, MLR_SECTOR_SIZE);
-	PERF_FLASH_PROGRAM(hdr_off, hdr_staging, MLR_SECTOR_SIZE);
+	PERF_FLASH_ERASE(track_hdr_flash_off(t), MLR_SECTOR_SIZE);
+	hdr_prog_pages = (uint8_t)(MLR_SECTOR_SIZE / MLR_PAGE_SIZE);
+}
+
+/* Program the next header page (the last one first, page 0 last); true
+ * once the header is complete. */
+static bool hdr_program_page(int t, bool start_playback)
+{
+	mlr_track_t *tr = &mlr_tracks[t];
+	uint32_t page = (uint32_t)--hdr_prog_pages * MLR_PAGE_SIZE;
+	PERF_FLASH_PROGRAM(track_hdr_flash_off(t) + page, &hdr_staging[page], MLR_PAGE_SIZE);
+	if (hdr_prog_pages) return false;
 
 	if (start_playback) {
 		/* mark track as playable once its ring is primed (below), so core 0
@@ -5400,6 +5452,7 @@ static void write_track_header(int t, bool start_playback)
 		tr->has_content = true;
 		tr->playing     = true;
 	}
+	return true;
 }
 
 static void copy_prepare_destination_ram(int dst)
@@ -5695,9 +5748,23 @@ void mlr_io_task(void)
 		}
 	}
 
-	/* 6. Write header after recording stops or metadata changes */
-	if (hdr_write_pending && mlr_page_ring.r == mlr_page_ring.w && !erase_hold_off(false)) {
-		write_track_header(hdr_write_track, hdr_write_start_playback);
+	/* 6. Write header after recording stops or metadata changes: the erase
+	 *    once the rings can ride it out, then a page per call. Cleared
+	 *    before or while it was written (mlr_clear_track: nothing to play),
+	 *    it is dropped; step 5 erases the sector. */
+	bool hdr_done = false;
+	if (hdr_write_pending && mlr_page_ring.r == mlr_page_ring.w) {
+		int t = hdr_write_track;
+		if (mlr_tracks[t].length_samples == 0) {
+			hdr_prog_pages = 0;
+			hdr_done = true;
+		} else if (hdr_prog_pages) {
+			if (!hdr_page_hold_off()) hdr_done = hdr_program_page(t, hdr_write_start_playback);
+		} else if (!erase_hold_off(false)) {
+			hdr_build_and_erase(t, hdr_write_start_playback);
+		}
+	}
+	if (hdr_done) {
 		hdr_write_pending = false;
 		hdr_write_start_playback = false;
 		if (hdr_write_od_merge) {

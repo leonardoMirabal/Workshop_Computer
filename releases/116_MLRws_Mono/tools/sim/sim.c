@@ -40,12 +40,14 @@ uint32_t time_us_32(void) { return (uint32_t)(sim_us_x1000 / 1000u); }
  * 0.7 ms unless set, as the monkey's model). */
 static uint64_t erase_ns, prog_ns;
 static uint64_t c1_busy_ns, loop_ns, fill_ns;
+static void hdr_erase_note(uint32_t off);
 
 void flash_range_erase(uint32_t off, size_t count)
 {
 	if (off % FLASH_SECTOR_SIZE || count % FLASH_SECTOR_SIZE || off + count > SIM_FLASH_BYTES) {
 		fprintf(stderr, "bad erase %u %zu\n", off, count); exit(2);
 	}
+	hdr_erase_note(off);
 	memset(&sim_flash[off], 0xFF, count);
 	c1_busy_ns += erase_ns * (count / FLASH_SECTOR_SIZE);
 }
@@ -385,6 +387,92 @@ static int scenario_odrush(const int16_t *in, long n)
 	return bad ? 3 : 0;
 }
 
+/* odhdr: the header write after an overdub commit. Tracks 2, 4 and 6 play
+ * at 4x, 3 and 5 at 1/2; track 1 takes one overdub pass, then the record
+ * stop (the finishing pass) and the commit, whose header write erases a
+ * sector and programs 4 KB. Flash latency on (SIM_ERASE_US 45000 a sector
+ * erase, SIM_PROG_US 700 a page), core 1 SIM_FILL_NS a decoded frame (1000)
+ * and SIM_LOOP_US outside mlr_io_task (150). Six commits, the other tracks
+ * cut to other places each time, each played on 0.3 s past its header.
+ * Done back to back, the header's erase and program (~56 ms) outlasted the
+ * 50 ms erase guard: the 4x rings ran dry. Programmed a page per
+ * mlr_io_task call, the refills in between, no underrun. Prints, per
+ * commit, the least ring time (ms at its speed) when the header's erase
+ * began and the least from the commit on. */
+static uint32_t hdr_erase_min_ms10 = ~0u;  /* least ring time at the last header erase, 0.1 ms */
+static bool hdr_watch;
+static uint32_t ring_min_ms10(void)
+{
+	uint32_t m = ~0u;
+	for (int t = 0; t < 6; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (!tr->has_content || !tr->playing) continue;
+		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
+		uint32_t v = (uint32_t)((uint64_t)(tr->pcm.w - r) * 256u * 10000u / tr->speed_frac / MLR_SAMPLE_RATE_HZ);
+		if (v < m) m = v;
+	}
+	return m;
+}
+static void hdr_erase_note(uint32_t off)
+{
+	if (!hdr_watch) return;
+	for (int t = 0; t < 6; t++)
+		if (off == MLR_TRACK_OFFSET(t)) hdr_erase_min_ms10 = ring_min_ms10();
+}
+
+static int scenario_odhdr(const int16_t *in, long n)
+{
+	record_others(in, n);
+	erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 45000u);
+	prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) : 700u);
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 150u);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	mlr_sim_fill_hook = timed_fill_hook;
+	int bad = 0, trials = 0, dry = 0;
+	for (int trial = 0; trial < 6; trial++) {
+		for (int t = 0; t < 6; t++) {
+			mlr_set_speed_frac(t, (t & 1) ? 1024 : t ? 128 : 256);
+			mlr_cut(t, (t * 5 + trial * 3) & 15);
+		}
+		for (int i = 0; i < MLR_SAMPLE_RATE_HZ / 2; i++) play_tick();
+		uint32_t last[6];
+		memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+		uint32_t commits = mlr_sim_overdub_commits, passes = mlr_sim_overdub_passes;
+		while (!mlr_overdub_start(0)) play_tick();
+		long len = (long)mlr_tracks[0].length_samples;
+		bool stopped = false;
+		uint32_t run_min = ~0u;
+		long k, after = MLR_SAMPLE_RATE_HZ * 3 / 10;  /* played on once the header is written */
+		for (k = 0; k < len * 4 && after; k++) {
+			if (stopped && !mlr_flushing && mlr_sim_overdub_commits != commits) after--;
+			if (!stopped && mlr_sim_overdub_passes > passes && mlr_od_state == MLR_OD_ACTIVE) {
+				mlr_stop_record();
+				stopped = true;
+			}
+			hdr_watch = stopped;
+			mlr_od_input = od_in(mlr_tracks[0].playhead);
+			play_tick();
+			if (stopped && mlr_sim_overdub_commits != commits) {
+				uint32_t m = ring_min_ms10();
+				if (m < run_min) run_min = m;
+			}
+		}
+		hdr_watch = false;
+		int u = new_underruns(last, "odhdr", k);
+		dry += u;
+		bool ok = !u && !after && mlr_sim_overdub_commits == commits + 1u && !mlr_flushing;
+		printf("%s commit %d: ring %.1f ms when the header erase began, least %.1f ms from the commit on\n",
+		       ok ? "ok  " : "FAIL", trial + 1, hdr_erase_min_ms10 / 10.0, run_min / 10.0);
+		bad |= !ok;
+		trials++;
+		hdr_erase_min_ms10 = ~0u;
+	}
+	mlr_sim_fill_hook = NULL;
+	printf("%d commits, %d ran a ring dry, page drops %u\n%s\n", trials, dry, mlr_sim_rec_page_drops,
+	       bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* seekrace: a cut that comes in while core 1 hands the one before it over
  * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
  * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
@@ -564,6 +652,7 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "seekrush")) return scenario_rush(in, n);
 	if (!strcmp(scenario, "replayrush")) return scenario_replay(in, n);
 	if (!strcmp(scenario, "odrush")) return scenario_odrush(in, n);
+	if (!strcmp(scenario, "odhdr")) return scenario_odhdr(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
 	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
 

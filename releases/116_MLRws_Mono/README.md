@@ -52,6 +52,10 @@ share this engine. Tracks and settings from 1.3.x carry over.
   several tracks are cut at once (a pattern replaying recalls), the one
   about to run out of audio goes first, and the other tracks' audio is kept
   topped up meanwhile.
+- Ending an overdub (or a take) while other tracks play at 4x no longer
+  makes them drop out for a moment: the track's header is now written a
+  page at a time, with the other tracks' audio topped up in between (the
+  page that marks the track as valid goes last).
 - Replace mode (16-wide grids): arming a track that has audio with the arm
   key of the other output (the side it doesn't play on) now overdubs it, as
   in Overdub mode: the whole track moves to that side when the overdub

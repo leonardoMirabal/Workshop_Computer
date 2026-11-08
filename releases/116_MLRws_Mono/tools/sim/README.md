@@ -52,10 +52,14 @@ that ends early keeps the old codes and keyframes after that point.
 - `odrush` (not in `test.py`): an overdub on track 1, six passes, while
   tracks 2-6 play (three at 4x) and get a cut, loop or direction change
   every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`
-  700). The in-place pass never overflows its page ring here; at 700-1000 ns
-  a decoded frame a 4x ring can run dry just after the commit, when the
-  header write (an erase and a 4 KB program, ~56 ms) follows the last
-  sector erase: the erase guard (50 ms) covers the erase, not both.
+  700). The in-place pass never overflows its page ring here.
+- `odhdr`: six overdub commits on track 1 while tracks 2, 4 and 6 play at
+  4x (3 and 5 at 1/2), with flash latency (45 ms an erase, 0.7 ms a page)
+  and core 1 taking 1000 ns a decoded frame; no underrun from the commit
+  to 0.3 s past the header. The header write's erase and 4 KB program done
+  back to back (~56 ms) outlasted the 50 ms erase guard (1.3.3: four of
+  the six commits ran a 4x ring dry); its pages now go one per
+  `mlr_io_task()` call, the refills in between.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
@@ -94,9 +98,10 @@ card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
   reversed, the other key is refused (four flickers, no take, the audio as
   it was).
 
-A take's header write ends inside one `mlr_io_task()` call; the flush flag
-is held up until the modelled flash is done, so core 0 sees it as on a card
-(a Direct arm is dropped after its take only while the flag is up).
+A take's header write spans several `mlr_io_task()` calls (its erase, then
+a page a call); the flush flag is held up until the modelled flash is done,
+so core 0 sees it as on a card (a Direct arm is dropped after its take only
+while the flag is up).
 
 ## Monkey (`monkey`)
 
