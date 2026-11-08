@@ -71,6 +71,9 @@ share this engine. Tracks and settings from 1.3.x carry over.
   start (under 2 s, reversed, looped, not 1x) the key flickers four times
   and nothing is recorded. The key of the side it plays on still replaces
   it, and an empty track records as before.
+- A refused overdub (in Overdub mode, or with the other output's key in
+  Replace mode) leaves the track as it was: it used to stay switched to the
+  other output's key, and its next overdub moved it to that side.
 
 ### 1.3.2
 

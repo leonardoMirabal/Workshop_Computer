@@ -22,7 +22,9 @@
  *              and moves it to Out 1, the old audio kept at the dub level;
  *              2. the lane's own key (col 0) replaces it; 3. the other key
  *              on a track that can't take an overdub (reversed) is refused
- *              (the key flickers, no take, the audio as it was).
+ *              (the key flickers, no take, the audio as it was, and its
+ *              lane, pan and pending bits as they were); 4. the same in
+ *              Overdub mode.
  *
  * Environment: DUB=<0..256> the saved dub level (q8; default the firmware's
  * 90 %). At 0 % the overdub pass replaces the old audio, so the old audio's
@@ -235,24 +237,48 @@ static void odreplacekey()
 	      mlr_sim_overdub_commits == commits0, band_db(outL, F1));
 	check("2 ... new take on Out 1", loud(band_db(outL, F2)) && quiet(band_db(outR, F2)), band_db(outL, F2));
 
-	/* 3. reversed: the other key (col 1) is refused, never a take */
+	/* 3. reversed: the other key (col 1) is refused, never a take; then
+	 * 4. the same in Overdub mode. A refusal leaves the track exactly as it
+	 * was: its lane (also in its header), pan and pending bits. */
 	mlr_set_reverse(0, true);
 	idle(1.0);
-	commits0 = mlr_sim_overdub_commits;
-	key(1, 1, true); idle(0.03); key(1, 1, false);
-	bool flicker = false;
-	int takes = 0;
-	for (int i = 0; i < (int)(0.5 * MLR_SAMPLE_RATE_HZ); i++) {
-		step();
-		if (card->refuse_flash_track_ == 0 && card->refuse_flash_samples_remaining_ > 0) flicker = true;
-		if (mlr_rec_track >= 0) takes++;
+	for (int st = 3; st <= 4; st++) {
+		if (st == 4) {
+			tap(3, 0); idle(0.5);
+			/* from lane 1 (Out 1) whatever step 3 left */
+			mlr_set_recorded_channel(0, MLR_CH_A);
+			mlr_tracks[0].lane_pan_pending = false;
+		}
+		const mlr_track_t *t1 = &mlr_tracks[0];
+		const mlr_track_header_t *h1 = (const mlr_track_header_t *)&sim_flash[MLR_TRACK_OFFSET(0)];
+		uint8_t ch0 = t1->recorded_channel, hch0 = h1->recorded_channel;
+		int pan0 = t1->pan;
+		bool lpp0 = t1->lane_pan_pending, csp0 = t1->channel_swap_pending;
+		key(1, 1, true); idle(0.03); key(1, 1, false);
+		bool flicker = false;
+		int takes = 0;
+		for (int i = 0; i < (int)(0.5 * MLR_SAMPLE_RATE_HZ); i++) {
+			step();
+			if (card->refuse_flash_track_ == 0 && card->refuse_flash_samples_remaining_ > 0) flicker = true;
+			if (mlr_rec_track >= 0) takes++;
+		}
+		tone_f = FOD; tone_amp = 0.3; idle(3.0); tone_amp = 0; idle(1.0);
+		state(st == 3 ? "step 3" : "step 4 overdub mode");
+		char what[64];
+		snprintf(what, sizeof what, "%d reversed, col 1 -> refused (flicker), no take", st);
+		check(what, flicker && takes == 0 && mlr_rec_track < 0 && card->rec_armed_track < 0, (double)takes);
+		snprintf(what, sizeof what, "%d ... audio as it was, on Out 1", st);
+		check(what, loud(band_db(outL, F2)) && quiet(band_db(outR, F2)) &&
+		      quiet(band_db(outL, FOD)) && quiet(band_db(outR, FOD)), band_db(outL, F2));
+		bool same = t1->recorded_channel == ch0 && h1->recorded_channel == hch0 && t1->pan == pan0 &&
+		            t1->lane_pan_pending == lpp0 && t1->channel_swap_pending == csp0;
+		printf("     lane %u -> %u, header lane %u -> %u, pan %d -> %d, lane pan pending %d -> %d, swap pending %d -> %d\n",
+		       ch0, t1->recorded_channel, hch0, h1->recorded_channel, pan0, t1->pan, lpp0, t1->lane_pan_pending,
+		       csp0, t1->channel_swap_pending);
+		snprintf(what, sizeof what, "%d ... lane, pan and pending bits as they were", st);
+		check(what, same, (double)t1->recorded_channel);
 	}
-	tone_f = FOD; tone_amp = 0.3; idle(3.0); tone_amp = 0; idle(1.0);
-	state("step 3");
-	check("3 reversed, col 1 -> refused (flicker), no take", flicker && takes == 0 && mlr_rec_track < 0 &&
-	      card->rec_armed_track < 0, (double)takes);
-	check("3 ... audio as it was, on Out 1", loud(band_db(outL, F2)) && quiet(band_db(outR, F2)) &&
-	      quiet(band_db(outL, FOD)) && quiet(band_db(outR, FOD)), band_db(outL, F2));
+	tap(3, 0); idle(0.5);
 	mlr_set_reverse(0, false);
 }
 

@@ -108,7 +108,8 @@ card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
   on Out 2: the other lane's arm key (col 0) overdubs it and moves it to
   Out 1 with the old audio kept; then the lane's own key replaces it; then,
   reversed, the other key is refused (four flickers, no take, the audio as
-  it was).
+  it was, and its lane, header lane, pan and pending bits as they were), in
+  Replace mode and in Overdub mode.
 
 A take's header write spans several `mlr_io_task()` calls (its erase, then
 a page a call); the flush flag is held up until the modelled flash is done,

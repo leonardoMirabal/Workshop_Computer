@@ -1002,6 +1002,8 @@ public:
 		if (lane_od_track_ >= 0 && rec_armed_track != lane_od_track_ &&
 		    mlr_rec_track != lane_od_track_ && mlr_od_track != lane_od_track_)
 			lane_od_track_ = -1;
+		if (arm_snap_track_ >= 0 && rec_armed_track != arm_snap_track_)
+			arm_snap_track_ = -1;  /* disarmed: nothing to restore */
 		PERF_UI_SECTION_END(1);
 
 		PERF_UI_SECTION_START(2);
@@ -1650,6 +1652,11 @@ private:
 	uint32_t   monitor_flash_samples_remaining_ = 0;  /* REC key monitor on/off confirmation */
 	int        refuse_flash_track_ = -1;              /* overdub refused: flicker this arm key */
 	int        lane_od_track_ = -1;                   /* Replace mode: armed with the other lane's key (overdubs) */
+	int8_t     arm_snap_track_ = -1;                  /* the track as it was before its arm key (a refused */
+	uint8_t    arm_snap_ch_ = 0;                      /* overdub restores it): lane, lane pan pending, */
+	bool       arm_snap_lane_pan_ = false;            /* user-chosen lane, and whether the arm key */
+	bool       arm_snap_user_chosen_ = false;         /* rewrote the header */
+	bool       arm_snap_persist_ = false;
 	uint32_t   refuse_flash_samples_remaining_ = 0;
 	uint16_t   mon_fade_frac_ = 0;   /* monitor fade-in envelope, 0..256 */
 	uint16_t   mon_vol_last_  = 256; /* last-known armed/rec track volume_frac */
@@ -2947,6 +2954,17 @@ private:
 		bool direct_take = direct && mlr_rec_track < 0 && rec_armed_track != track &&
 		                   mlr_tracks[track].has_content;
 
+		/* The track as it was before this arm (its lane, pending bits): a
+		 * refused overdub puts it back (begin_record). */
+		if (rec_armed_track != track && mlr_rec_track != track) {
+			const mlr_track_t *tr = &mlr_tracks[track];
+			arm_snap_track_ = (int8_t)track;
+			arm_snap_ch_ = tr->recorded_channel;
+			arm_snap_lane_pan_ = tr->lane_pan_pending;
+			arm_snap_user_chosen_ = tr->channel_user_chosen;
+			arm_snap_persist_ = !direct_take;
+		}
+
 		/* 16-wide grid: col 0 = ch1, col 1 = ch2, both keys on the row = A+B. */
 		if (GRID_ARM_ALWAYS_AB) {
 			if (rec_armed_track != track && mlr_rec_track != track &&
@@ -3072,13 +3090,31 @@ private:
 		if (mlr_od_state != MLR_OD_IDLE) return REC_BUSY;
 		if (overdub_applies(track)) {
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
-			if (mlr_overdub_start(track)) return REC_STARTED;
+			if (mlr_overdub_start(track)) {
+				arm_snap_track_ = -1;
+				return REC_STARTED;
+			}
 			refuse_flash_track_ = track;
 			refuse_flash_samples_remaining_ = REFUSE_FLASH_SAMPLES;
+			if (arm_snap_track_ == track) restore_arm_snap(track);
 			return REC_REFUSED;
 		}
+		arm_snap_track_ = -1;
 		mlr_start_record(track);
 		return REC_STARTED;
+	}
+
+	/* A refused overdub leaves the track as it was before it was armed:
+	 * the arm key had switched its lane (header too, unless a Direct take
+	 * was to write it) and set the lane pan for the overdub start. */
+	void restore_arm_snap(int track)
+	{
+		mlr_track_t *tr = &mlr_tracks[track];
+		if (tr->recorded_channel != arm_snap_ch_ || tr->channel_swap_pending)
+			set_track_recorded_channel(track, arm_snap_ch_, arm_snap_persist_);
+		tr->lane_pan_pending = arm_snap_lane_pan_;
+		tr->channel_user_chosen = arm_snap_user_chosen_;
+		arm_snap_track_ = -1;
 	}
 
 	/* Direct flow: start a take on the armed track. Same path as a Pulse In 2
