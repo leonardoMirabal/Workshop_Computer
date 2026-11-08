@@ -60,7 +60,11 @@ that ends early keeps the old codes and keyframes after that point.
   not where the old place was (1x, 2x, 1/2x, 1.5x, each way; 1.3.3: all 16
   landed back at the old place). Then the direction flipped and flipped
   back before core 1 serves the first change: the track plays on in its
-  first direction (1.3.3: the flip back was ignored).
+  first direction (1.3.3: the flip back was ignored). A cut asked for with
+  a change pending lands in its column as the new direction plays it, and
+  a cut that starts a stopped track followed by a change starts it, in
+  the new direction (before: the cut landed in the next or previous
+  column; the track never started).
 - `odrush` (not in `test.py`): an overdub on track 1, six passes, while
   tracks 2-6 play (three at 4x) and get a cut, loop or direction change
   every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`
@@ -72,6 +76,12 @@ that ends early keeps the old codes and keyframes after that point.
   back to back (~56 ms) outlasted the 50 ms erase guard (1.3.3: four of
   the six commits ran a 4x ring dry); its pages now go one per
   `mlr_io_task()` call, the refills in between.
+- `copyhdr`: track 1 copied to track 5, four times, while tracks 2 and 4
+  play at 4x, cut as the copy's last audio page goes in, same flash
+  latency and core 1 as `odhdr`: no underrun, the copy's header and audio
+  as track 1's. The copy's header erase and 4 KB program done back to back
+  ran a 4x ring dry (the first copy); they now go through the header
+  write's steps.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints

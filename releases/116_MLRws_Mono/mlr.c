@@ -493,6 +493,7 @@ static int           hdr_write_track   = -1;
 static bool          hdr_write_start_playback = false;
 static bool          hdr_write_od_merge = false;  /* overdub: first od_kf_merge keyframes from rec_keyframes */
 static uint8_t       hdr_prog_pages = 0;  /* core 1: header pages still to program (0: sector not erased yet) */
+static uint8_t       copy_hdr_pages = 0;  /* core 1: the copy target's header pages still to program (0: not erased yet) */
 static uint8_t       hdr_rewrite_pending_mask = 0;
 
 /* Clear state: one flag per track (core 0 sets, core 1 clears), so two
@@ -960,9 +961,7 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 			tr->seek_target_live = false;
 			__dmb();
 		}
-		tr->seek_xfade_active = false;
 		tr->xfade_seam_fade = 0;
-		tr->seek_preview_count = 0;
 		tr->pcm.r = tr->seek_handoff_r;
 		tr->playhead = tr->seek_handoff_playhead;
 		tr->speed_accum = tr->seek_handoff_speed_accum;
@@ -972,6 +971,13 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 		}
 		tr->last_pcm[0] = tr->seek_preview[count - 1u];
 		tr->interp_prev[0] = tr->last_pcm[0];
+		tr->seek_preview_count = 0;
+		/* Last: a seek asked for during the crossfade waits for its end
+		 * (serve_seeks), then core 1 reads the ring indices and writes
+		 * the handoff fields and the preview. Cleared first, it could read
+		 * the old place's pcm.r, or have them overwritten after it. */
+		__dmb();
+		tr->seek_xfade_active = false;
 		transition_update_track_state(tr);
 	}
 
@@ -2774,7 +2780,8 @@ void __not_in_flash_func(mlr_cut)(int track, int column)
 	if (!tr->has_content) return;
 
 	uint32_t target;
-	if (tr->reverse) {
+	/* the direction playback will have once a change still pending lands */
+	if (mlr_get_reverse(track)) {
 		/* In reverse, land at the *end* of the tapped column's range so
 		 * playback going backwards stays inside the visually-pressed cell
 		 * for that column's duration before crossing into the previous
@@ -2955,6 +2962,22 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 	PERF_NOTE_REVERSE_TOGGLE(track);
 
 	if (!tr->playing && !tr->stop_pending) {
+		if ((tr->fill_seek_pending && tr->seek_start_pending) || tr->seek_serving ||
+		    (tr->seek_handoff_pending && tr->seek_handoff_start_pending)) {
+			/* A cut is starting the track and core 1 hasn't primed it yet
+			 * (or its handoff isn't taken): it starts in the new direction,
+			 * at the cut's place, as a new start seek (one being served is
+			 * not handed over). Cleared, the start was lost. */
+			tr->seek_reverse_target = reverse;
+			tr->seek_reverse_pending = true;
+			tr->seek_handoff_pending = false;
+			tr->seek_handoff_reverse_pending = false;
+			tr->seek_start_pending = true;
+			__dmb();
+			tr->fill_seek_pending = true;
+			transition_update_track_state(tr);
+			return;
+		}
 		tr->reverse = reverse;
 		tr->seek_reverse_pending = false;
 		tr->seek_handoff_reverse_pending = false;
@@ -5576,11 +5599,15 @@ static bool copy_begin_next_track(void)
 	return false;
 }
 
-static void copy_finish_track(void)
+/* The copy target's header, as a take's (mlr_io_task step 6): built in
+ * hdr_staging and its sector erased once the rings can ride the erase out
+ * (copy_track_task: erase_hold_off), then a page per call
+ * (copy_hdr_program_page), the last first and page 0 last, the refills
+ * running in between. Back to back (~56 ms) they outlasted the erase guard
+ * and a 4x ring. Until page 0 is in the target reads as no track; nothing
+ * reads its keyframes meanwhile (it is not playing). */
+static void __attribute__((noinline)) MLR_COLD_FUNC copy_hdr_build_and_erase(void)  /* core 1, in flash: once a copy */
 {
-	mlr_track_t *src = &mlr_tracks[copy_src_track];
-	mlr_track_t *dst = &mlr_tracks[copy_dst_track];
-
 	memset(hdr_staging, 0xFF, MLR_SECTOR_SIZE);
 	mlr_track_header_t *hdr = (mlr_track_header_t *)hdr_staging;
 	hdr->magic               = MLR_MAGIC;
@@ -5594,9 +5621,22 @@ static void copy_finish_track(void)
 	memcpy(hdr->keyframes, track_keyframes(copy_src_track),
 	       copy_src.num_keyframes * sizeof(mlr_keyframe_channels_t));
 
-	uint32_t hdr_off = track_hdr_flash_off(copy_dst_track);
-	PERF_FLASH_ERASE(hdr_off, MLR_SECTOR_SIZE);
-	PERF_FLASH_PROGRAM(hdr_off, hdr_staging, MLR_SECTOR_SIZE);
+	PERF_FLASH_ERASE(track_hdr_flash_off(copy_dst_track), MLR_SECTOR_SIZE);
+	copy_hdr_pages = (uint8_t)(MLR_SECTOR_SIZE / MLR_PAGE_SIZE);
+}
+
+/* Program the copy target's next header page; true once it is complete. */
+static bool __attribute__((noinline)) MLR_COLD_FUNC copy_hdr_program_page(void)  /* core 1, in flash */
+{
+	uint32_t page = (uint32_t)--copy_hdr_pages * MLR_PAGE_SIZE;
+	PERF_FLASH_PROGRAM(track_hdr_flash_off(copy_dst_track) + page, &hdr_staging[page], MLR_PAGE_SIZE);
+	return copy_hdr_pages == 0;
+}
+
+static void __attribute__((noinline)) MLR_COLD_FUNC copy_finish_track(void)  /* core 1, in flash: once a copy */
+{
+	mlr_track_t *src = &mlr_tracks[copy_src_track];
+	mlr_track_t *dst = &mlr_tracks[copy_dst_track];
 
 	dst->has_content        = true;
 	dst->length_samples     = copy_src.sample_count;
@@ -5649,7 +5689,13 @@ static void copy_track_task(void)
 		return;
 	}
 
-	if (erase_hold_off(false)) return;  /* the header write erases a sector */
+	/* the header: its erase once the rings can ride it out, then a page a
+	 * call (its last, page 0, ends the copy) */
+	if (!copy_hdr_pages) {
+		if (!erase_hold_off(false)) copy_hdr_build_and_erase();
+		return;
+	}
+	if (hdr_page_hold_off() || !copy_hdr_program_page()) return;
 	copy_finish_track();
 	copy_dst_track = -1;
 	copy_bytes_done = 0;

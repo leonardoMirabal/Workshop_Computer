@@ -41,6 +41,7 @@ uint32_t time_us_32(void) { return (uint32_t)(sim_us_x1000 / 1000u); }
 static uint64_t erase_ns, prog_ns;
 static uint64_t c1_busy_ns, loop_ns, fill_ns;
 static void hdr_erase_note(uint32_t off);
+static void (*prog_hook)(uint32_t off);
 
 void flash_range_erase(uint32_t off, size_t count)
 {
@@ -59,6 +60,7 @@ void flash_range_program(uint32_t off, const uint8_t *data, size_t count)
 	}
 	for (size_t i = 0; i < count; i++) sim_flash[off + i] &= data[i];  /* program clears bits only */
 	c1_busy_ns += prog_ns * (count / FLASH_PAGE_SIZE);
+	if (prog_hook) prog_hook(off);
 }
 
 extern volatile bool mlr_flushing;
@@ -473,6 +475,78 @@ static int scenario_odhdr(const int16_t *in, long n)
 	return bad ? 3 : 0;
 }
 
+/* copyhdr: a track copy's header write. Tracks 2 and 4 play at 4x, 3 at
+ * 1/2; track 1 is copied to track 5 (cleared first), four times. The copy
+ * erases and programs the target's audio a sector / page per call, then
+ * its header: an erase and 4 KB, which went back to back (~56 ms at
+ * SIM_ERASE_US 45000 and SIM_PROG_US 700, core 1 at SIM_FILL_NS 1000 a
+ * decoded frame), while the erase guard asks the rings for 50 ms. As the
+ * copy's last audio page goes in, the 4x tracks are cut (their rings hold
+ * only the cut's prime, so the header's erase starts as they reach the
+ * guard): before, a 4x ring ran dry after every copy. Now through the
+ * header write's steps (a page per mlr_io_task call). No underrun; the
+ * copy's header and audio must match track 1's. */
+static uint32_t copy_last_page;
+static int copy_cut_col;
+static void copy_prog_hook(uint32_t off)
+{
+	if (off != copy_last_page) return;
+	mlr_cut(1, copy_cut_col);
+	mlr_cut(3, (copy_cut_col + 7) & 15);
+}
+
+static int scenario_copyhdr(const int16_t *in, long n)
+{
+	record_others(in, n);
+	erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 45000u);
+	prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) : 700u);
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 150u);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	mlr_sim_fill_hook = timed_fill_hook;
+	int bad = 0, dry = 0;
+	for (int trial = 0; trial < 4 && !bad; trial++) {
+		mlr_clear_track(4);
+		mlr_stop_track(5);
+		while (mlr_flushing) play_tick();
+		for (int t = 0; t < 4; t++) {
+			mlr_set_speed_frac(t, t == 1 || t == 3 ? 1024 : t == 2 ? 128 : 256);
+			mlr_cut(t, (t * 5 + trial * 3) & 15);
+		}
+		for (int i = 0; i < MLR_SAMPLE_RATE_HZ / 2; i++) play_tick();
+		uint32_t last[6];
+		memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+		copy_last_page = MLR_TRACK_OFFSET(4) + MLR_HEADER_SIZE +
+		                 ((mlr_tracks[0].length_bytes - 1u) & ~(uint32_t)(MLR_PAGE_SIZE - 1u));
+		copy_cut_col = (trial * 5 + 2) & 15;
+		prog_hook = copy_prog_hook;
+		if (mlr_copy_track_mask(0, 1u << 4) != (1u << 4)) { printf("copy %d refused\n", trial + 1); bad = 1; break; }
+		long k = 0, after = MLR_SAMPLE_RATE_HZ * 3 / 10;
+		while (after && k < MLR_SAMPLE_RATE_HZ * 20) {
+			if (!mlr_flushing) after--;
+			play_tick();
+			k++;
+		}
+		prog_hook = NULL;
+		int u = new_underruns(last, "copyhdr", k);
+		dry += u;
+		const mlr_track_header_t *h0 = (const mlr_track_header_t *)&sim_flash[MLR_TRACK_OFFSET(0)];
+		const mlr_track_header_t *h4 = (const mlr_track_header_t *)&sim_flash[MLR_TRACK_OFFSET(4)];
+		bool same = h4->magic == MLR_MAGIC && h4->sample_count == h0->sample_count &&
+		            h4->num_keyframes == h0->num_keyframes &&
+		            !memcmp(h4->keyframes, h0->keyframes, h0->num_keyframes * sizeof h0->keyframes[0]) &&
+		            !memcmp(&sim_flash[MLR_TRACK_OFFSET(4) + MLR_HEADER_SIZE], &sim_flash[MLR_TRACK_OFFSET(0) + MLR_HEADER_SIZE],
+		                    h0->adpcm_bytes) &&
+		            mlr_tracks[4].has_content && mlr_tracks[4].length_samples == mlr_tracks[0].length_samples;
+		bool ok = !u && !after && same;
+		printf("%s copy %d: %.0f ms, header and audio %s\n", ok ? "ok  " : "FAIL", trial + 1,
+		       k * 1000.0 / MLR_SAMPLE_RATE_HZ, same ? "as track 1's" : "DIFFER");
+		bad |= !ok;
+	}
+	mlr_sim_fill_hook = NULL;
+	printf("%d copies ran a ring dry\n%s\n", dry, bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* seekrace: a cut that comes in while core 1 hands the one before it over
  * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
  * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
@@ -569,7 +643,10 @@ static int16_t od_in(long p)
  * the same with the direction flipped right after the cut, before core 1
  * has served it: the cut keeps its place. Then, at 1x, the direction
  * flipped and flipped back before core 1 serves the first change: the
- * track must play on in its first direction. */
+ * track must play on in its first direction; a cut asked for with a
+ * change pending lands in the tapped column as the new direction plays it;
+ * a cut that starts a stopped track, then a change before core 1 has
+ * primed it: the track starts, in the new direction, at the cut's place. */
 static int scenario_revxfade(void)
 {
 	static const uint16_t speeds[] = { 256, 512, 128, 384 };
@@ -621,6 +698,41 @@ static int scenario_revxfade(void)
 		bool ok = tr->reverse == (rev != 0) && mlr_get_reverse(0) == (rev != 0) && moved_on && !tr->fill_seek_pending;
 		printf("%s flip and flip back, %s: playhead %u, then %u, now %s\n", ok ? "ok  " : "FAIL",
 		       rev ? "rev" : "fwd", ph0, ph, tr->reverse ? "rev" : "fwd");
+		bad |= !ok;
+	}
+	/* a cut with a direction change pending: reversed, at the column's
+	 * end, so 50 ms on (a quarter of a column) the playhead is still in it */
+	uint32_t col_len = len / MLR_GRID_COLS;
+	for (int rev = 0; rev < 2; rev++) {
+		mlr_set_speed_frac_nondeclick(0, 256);
+		mlr_set_reverse(0, rev != 0);
+		mlr_cut(0, 2);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 5; i++) play_tick();
+		mlr_set_reverse(0, rev == 0);
+		mlr_cut(0, 9);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 20; i++) play_tick();
+		uint32_t ph = tr->playhead;
+		bool ok = tr->reverse == (rev == 0) && ph / col_len == 9u;
+		printf("%s cut to column 10 with a change to %s pending: playhead %u, column %u, now %s\n", ok ? "ok  " : "FAIL",
+		       rev ? "fwd" : "rev", ph, ph / col_len + 1u, tr->reverse ? "rev" : "fwd");
+		bad |= !ok;
+	}
+	/* a cut that starts a stopped track, then a direction change before
+	 * core 1 has primed it */
+	for (int rev = 0; rev < 2; rev++) {
+		mlr_set_reverse(0, rev != 0);
+		mlr_stop_track(0);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+		bool stopped = !tr->playing;
+		mlr_cut(0, 6);
+		mlr_set_reverse(0, rev == 0);
+		for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+		uint32_t at = rev ? 7u * len / MLR_GRID_COLS - 1u : 6u * len / MLR_GRID_COLS;  /* the cut's place */
+		uint32_t d = tr->playhead > at ? tr->playhead - at : at - tr->playhead;
+		bool ok = stopped && tr->playing && tr->reverse == (rev == 0) && !tr->fill_seek_pending &&
+		          d <= (uint32_t)MLR_SAMPLE_RATE_HZ * 15u / 100u;
+		printf("%s start by a cut, then a change to %s: playing %d, playhead %u (%u from the cut's place), now %s\n",
+		       ok ? "ok  " : "FAIL", rev ? "fwd" : "rev", tr->playing, tr->playhead, d, tr->reverse ? "rev" : "fwd");
 		bad |= !ok;
 	}
 	printf("underruns %u\n%s\n", mlr_sim_pcm_underruns[0], bad ? "FAIL" : "ok");
@@ -757,6 +869,7 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "replayrush")) return scenario_replay(in, n);
 	if (!strcmp(scenario, "odrush")) return scenario_odrush(in, n);
 	if (!strcmp(scenario, "odhdr")) return scenario_odhdr(in, n);
+	if (!strcmp(scenario, "copyhdr")) return scenario_copyhdr(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
 	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo, false);
 	if (!strcmp(scenario, "revxfade")) return scenario_revxfade();
