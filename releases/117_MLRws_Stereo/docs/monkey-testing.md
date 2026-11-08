@@ -250,10 +250,27 @@ Each second it logs the level and looks for clicks:
    only logged. A click with no key or command near warns, and its second
    of audio is saved to the run directory as `click-<t>.npy` (48 kHz
    float32) for a look.
+5. Before it warns, a click with no key near is sorted: a `cluster` (another
+   flagged run within 8 ms: part of a longer event, such as tones beating
+   against the mixer's soft clip), `smooth` (its 8-15 kHz level over the
+   30 ms around it stays under 6: a fade, crossfade or level change, no
+   edge) or `pattern` (a pattern plays: its pattern key lit 15 steady in
+   the rig's LED mirror; its replayed cuts are keys nobody pressed). These
+   are counted, not warned about. A warning says when the click keeps time
+   with two before it (within 4 ms): a loop wrapping with a click.
 
 The card run 6 detector (one notch, the median over silence too) warned 22
-times, nearly all on content changes. The summary line counts isolated
-clicks, clicks at a key or command and content changes. It also warns
+times, nearly all on content changes. Card run 7 warned 170 times (1438
+clicks with no key near). Looked at one by one, most were sharp
+single-frame steps keeping time with a loop: every reverse loop wrap
+skipped a frame, fractional-speed wraps handed over with the accumulator
+of the wrong frame, and cuts at 2x / 4x / 1/2x crossfaded into a 1x
+preview (all three fixed in mlr.c; tools/sim/wraps.py checks them). The
+rest were fragments of longer events (315), smooth changes (15) and, by a
+model of the pattern keys from the taps (run 7 logged no LEDs), clicks
+during pattern playback (359). The summary line counts isolated clicks
+(and how many keep time), clicks at a key or command, clicks during
+pattern playback, smooth changes, cluster parts and content changes. It also warns
 after 3 s of silence. Audio findings are warnings, not failures, because
 playback content depends on what was recorded.
 

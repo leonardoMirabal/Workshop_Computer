@@ -108,4 +108,35 @@ for s, sus in [(s, sus) for sus in (1, 0) for s in SCEN
     if r.stderr.strip():
         print(f"              {r.stderr.strip()}")
     bad += not ok
+# loop wraps and cuts at every speed, both directions: no click (wraps.py);
+# wrapslate: the same with the wrap previews late (faded wraps, no click)
+for w in ("wraps", "wrapslate"):
+    r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, SIM), w],
+                       capture_output=True, text=True)
+    print(f"{w:13s} {'ok' if r.returncode == 0 else 'FAIL'}")
+    for ln in r.stdout.strip().splitlines():
+        print(f"              {ln}")
+    bad += r.returncode != 0
+
+# The host card (card/, 16 MB layout, 32 kHz): main.cpp's grid keys, record
+# state machine and the perf build's rig commands around the engine, with the
+# card chip's flash timing. takes_rig replays the card test's flash stage
+# (In 2 only: mono takes; both jacks or neither: stereo takes).
+CARD = [("takes_rig", "takes_rig", {"JACKS": "in2"}), ("takes_rig both", "takes_rig", {"JACKS": "both"}),
+        ("takes_rig none", "takes_rig", {"JACKS": "none"}), ("pulse2_during_erase", "pulse2_during_erase", {}),
+        ("grid_direct_takes", "grid_direct_takes", {}), ("odlanekey", "odlanekey", {}),
+        ("odlanekey dub 0", "odlanekey", {"DUB": "0"}), ("defaults_cmd", "defaults_cmd", {})]
+if FLASH_MB == "16" and RATE == 32000:
+    subprocess.run(["make", "-s", "-C", os.path.join(here, "card"), "card"], check=True,
+                   stdout=subprocess.DEVNULL)
+    print("host card (card/)")
+    for name, scen, env in CARD:
+        r = subprocess.run([os.path.join(here, "card", "card"), scen], capture_output=True, text=True,
+                           env={**{k: v for k, v in os.environ.items() if k not in ("JACKS", "DUB")}, **env})
+        ok = r.returncode == 0
+        print(f"{name:20s} {'ok' if ok else 'FAIL'}")
+        if not ok:
+            for ln in (r.stdout + r.stderr).strip().splitlines():
+                print(f"              {ln}")
+        bad += not ok
 sys.exit(1 if bad else 0)

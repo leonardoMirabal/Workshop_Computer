@@ -35,17 +35,25 @@ static volatile int32_t cc_lpf_b0, cc_lpf_b1, cc_lpf_a1, cc_lpf_a2;
 static volatile bool cc_lpf_on;
 static volatile uint32_t cc_lpf_hz;
 #include <math.h>
+static inline int32_t cc_lpf_q14(float v) { return (int32_t)(v < 0.0f ? v - 0.5f : v + 0.5f); }
 static inline void cc_set_input_lpf(uint32_t hz)
 {
 	float fs = (float)MLR_SAMPLE_RATE_HZ;
 	if (hz == 0u || (float)hz >= 0.49f * fs) { cc_lpf_on = false; cc_lpf_hz = 0u; return; }
-	float w0 = 2.0f * 3.14159265f * (float)hz / fs;
-	float cw = cosf(w0), alpha = sinf(w0) / (2.0f * 0.70710678f), a0 = 1.0f + alpha;
+	/* sin and cos of the half angle x = w0 / 2 (<= 1.54 rad) by their
+	 * series to x^9 / x^10, then the double angle: the coefficients within
+	 * 1 LSB (Q14) of cosf / sinf / lroundf at every 100 Hz step, without
+	 * the float library's range reduction and rounding (~0.5 KB of the
+	 * perf build, the only build that sets it at run time: rig E4). */
+	float x = 3.14159265f * (float)hz / fs, x2 = x * x;
+	float s = x * (1.0f + x2 * (-1.0f / 6.0f + x2 * (1.0f / 120.0f + x2 * (-1.0f / 5040.0f + x2 * (1.0f / 362880.0f)))));
+	float c = 1.0f + x2 * (-0.5f + x2 * (1.0f / 24.0f + x2 * (-1.0f / 720.0f + x2 * (1.0f / 40320.0f - x2 * (1.0f / 3628800.0f)))));
+	float cw = 1.0f - 2.0f * s * s, alpha = 1.41421356f * s * c, g = 16384.0f / (1.0f + alpha);
 	cc_lpf_on = false;
-	cc_lpf_b0 = (int32_t)lroundf(16384.0f * (1.0f - cw) * 0.5f / a0);
-	cc_lpf_b1 = (int32_t)lroundf(16384.0f * (1.0f - cw) / a0);
-	cc_lpf_a1 = (int32_t)lroundf(16384.0f * (-2.0f * cw) / a0);
-	cc_lpf_a2 = (int32_t)lroundf(16384.0f * (1.0f - alpha) / a0);
+	cc_lpf_b0 = cc_lpf_q14((1.0f - cw) * 0.5f * g);
+	cc_lpf_b1 = cc_lpf_q14((1.0f - cw) * g);
+	cc_lpf_a1 = cc_lpf_q14(-2.0f * cw * g);
+	cc_lpf_a2 = cc_lpf_q14((1.0f - alpha) * g);
 	cc_lpf_hz = hz;
 	cc_lpf_on = true;
 }

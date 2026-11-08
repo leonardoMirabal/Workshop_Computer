@@ -30,6 +30,10 @@ compared sample by sample without a card.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within 12-bit quantization
   (`python3 test.py 16`, or `FLASH_MB=16`: on the 16 MB layout).
+- `python3 wraps.py [sim]` (test.py runs it too): the `wraps` scenario loops
+  a 1 kHz tone at every speed, both directions, then cuts it every 2500
+  frames; no wrap or cut may leave a sharp edge in the output (a skipped
+  frame, a pitch jump), only the 128-frame crossfades.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
   levels and the match against the input.
 - `python3 regress.py [ref]` builds the engine at a git ref (with that ref's
@@ -45,3 +49,47 @@ sees, which is now a block boundary).
 
 It doesn't model timing: core 1 never falls behind (except in `odstall`),
 flash writes are instant, and there is no UI (`main.cpp`).
+
+## Host card (`card/`)
+
+`main.cpp` itself (the `MLRCard` grid keys, the record state machine, the
+Direct flow, Pulse In 2, the take plans from the jacks and the input mode,
+the monitor, overdub arming, and the perf build's rig commands with
+`rec_state`) around the engine, on the 16 MB layout at 32 kHz. A stand-in
+`ComputerCard` (jacks, knobs, switch, pulses as plain fields), a virtual
+16x8 grid in place of `monome_ws` (key events in, LED frames out, rig
+replies kept), and the rig's USB messages (E2 commands, E0 counters) called
+as core 1 would. main.cpp builds as in the perf firmware
+(`MLR_PERF_PROFILING`); mlr.c as here (`MLR_SIM`, background erase). Core 1
+is blocked for each erase and page program as long as the card's chip takes
+(`sim_timing.h`, the spare's erase in slices through `sim_flash_sus.h`) and
+330 ns per byte it reads (`SIM_READ_NS`), with 50 us of loop per pass.
+`make -C card`, then `card/card <scenario>` (exit 3 on a failure);
+`test.py 16` runs them all.
+
+- `takes_rig`: the card test's flash stage (REC_START, a 6.2 s take,
+  REC_STOP, `rec_state` polled until two polls say ready, STOP, the next
+  REC_START), 6 tracks, two rounds, the slots holding old audio. `JACKS=in2`
+  (mono takes), `both` or `none` (stereo takes). No REC_START refused
+  (`rec_busy`), all 12 started, no page dropped, each wait from REC_STOP to
+  the next take ready at most 0.7 s (mono) / 3.0 s (stereo).
+- `pulse2_during_erase`: Pulse In 2 goes high while the spare's erase block is in
+  flight (`mlr_take_soon`, not `mlr_take_ready`): the take starts once it
+  may (at most 0.4 s), the falling edge stops it; high during the re-arm
+  delay it starts after it; a gate let go in the delay starts nothing.
+- `grid_direct_takes`: Direct flow by grid keys: an empty row listens and starts
+  on the input level, its key stops it, a tap on another row stops the take
+  and arms that one (lane to lane), a row with audio records on the tap.
+  Stereo mode with both jacks (In 1 plays on Out 1, In 2 on Out 2), In 2
+  only (mono take from In 2, centred), dual mono (col 0 = In 1 on Out 1,
+  col 1 = In 2 on Out 2).
+- `odlanekey`: dual mono, the Mono card's lane test key for key (a lane
+  picked on an empty track, switched during a take; in Overdub mode a track
+  armed with the other key moves to that side when the overdub starts, a tap
+  on the unlit key during the overdub moves it back; a pan set after the pick
+  wins). `DUB=<q8>` the saved dub level (0: only the overdubbed tone shows
+  the lane).
+- `defaults_cmd`: the rig's DEFAULTS refused while a take runs or a track
+  is armed, then monitor, speeds, directions, volumes, pans, filters, loops,
+  gates, groups, record mode, dub level, flow, CV and splice overrides and
+  pattern recording back to the documented state; the audio stays.

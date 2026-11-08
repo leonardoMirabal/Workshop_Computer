@@ -127,6 +127,14 @@ extern "C" {
 static volatile uint32_t rec_rearm_left;
 
 #ifdef MLR_PERF_PROFILING
+/* The take the rig's REC_START would record, as core 0 last saw it (each
+ * control tick), for rec_state: bit 0 stereo (else mono), 1 / 2 In 1 / In 2
+ * plugged, 3 stereo input mode, 4 a fresh take is held off (an overdub
+ * session, the record limit latched), 5 a REC_START waits to start. */
+static volatile uint8_t rig_take_info;
+#endif
+
+#ifdef MLR_PERF_PROFILING
 /* Debugger test commands (profiling builds only). Written over OpenOCD while
  * the card runs: (op << 24) | (track << 16) | (arg << 8); core 0 runs it on a
  * control tick, clears it and bumps mlr_perf_cmd_ack. */
@@ -198,8 +206,11 @@ static void rig_reply(uint8_t hdr, const uint32_t *w, uint8_t n)
 #define PROF_SAMPLES 1024u
 #define PROF_PERIOD_US 97u
 /* In SCRATCH_X, beside core 1's stack (the main RAM is full in the perf
- * build since the page ring grew to 128 pages): 2 KB, 1024 samples. */
-static uint16_t __scratch_x("prof_buf") prof_buf[PROF_SAMPLES];
+ * build since the page ring grew to 128 pages): 2 KB, 1024 samples. Not
+ * initialised (memmap_mlr.ld .scratch_x_noinit): an initialised scratch
+ * section carries its image in flash, 2 KB of zeros in the firmware
+ * reserve; a chunk read before the first batch is whatever was there. */
+static uint16_t __attribute__((section(".scratch_x_noinit.prof_buf"))) prof_buf[PROF_SAMPLES];
 static volatile uint32_t prof_n = PROF_SAMPLES, prof_alarm[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
 static volatile bool prof_start_req;
 static volatile uint32_t prof_req_core;  /* EB = core 0, EC = core 1 */
@@ -247,11 +258,13 @@ static void __not_in_flash_func(prof_service)()
 	timer_hw->alarm[prof_alarm[core]] = timer_hw->timerawl + PROF_PERIOD_US;
 }
 
-/* A fresh take of ch channels would start now: the spare allows it, no
- * flush runs and the re-arm delay after the last one is over. */
+/* REC_START would take a fresh take of ch channels now: no flush runs, the
+ * re-arm delay after the last one is over and the spare allows it once the
+ * erase block in flight is done (mlr_take_soon: REC_START then waits for
+ * that, up to ~0.3 s, and starts the take). */
 static bool take_may_start(uint32_t ch)
 {
-	return !mlr_flushing && rec_rearm_left == 0 && mlr_take_ready(ch);
+	return !mlr_flushing && rec_rearm_left == 0 && mlr_take_soon(ch);
 }
 
 extern "C" uint32_t mlr_perf_stereo_bench(uint32_t mode);
@@ -260,48 +273,39 @@ extern "C" uint32_t mlr_flashchar(const uint8_t *msg, uint32_t *w);
 
 /* Rig messages come in on core 1 with XIP on: the dispatcher stays in flash
  * (the work it calls is RAM code). */
-extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message(const uint8_t *msg, uint8_t len)
+extern "C" void __attribute__((section(".flashdata.rig"))) MLR_PERF_SMALL monome_ws_rig_message(const uint8_t *msg, uint8_t len)
 {
 	(void)len;
 	switch (msg[0]) {
 	case 0xE0: {
+		/* The counters in reply order (a table: a word read per entry,
+		 * not a load sequence each; the perf build is near the firmware
+		 * reserve). */
+		static const volatile uint32_t *const __attribute__((section(".flashdata.rig_e0"))) e0_head[] = {
+			&mlr_perf_process_sample_count, &mlr_perf_process_sample_max_us,
+			&mlr_perf_process_sample_overruns, &mlr_perf_process_sample_audio_max_us,
+			&mlr_perf_process_sample_audio_overruns, &mlr_perf_process_sample_ui_max_us,
+			&mlr_perf_process_sample_ui_overruns,
+		};
+		static const volatile uint32_t *const __attribute__((section(".flashdata.rig_e0"))) e0_tail[] = {
+			&mlr_perf_page_ring_max, &mlr_perf_rec_page_drops, &mlr_perf_erase_holds,
+			&mlr_perf_erase_forced, &mlr_perf_flash_erase_max_us, &mlr_perf_flash_program_max_us,
+			&mlr_perf_refill_max_us, &mlr_perf_seek_max_us, &mlr_perf_overdub_passes,
+			&mlr_perf_overdub_commits, &mlr_perf_overdub_junctions, &mlr_perf_overdub_starves,
+			&mlr_perf_overdub_overflows, &mlr_perf_overdub_ring_max, &mlr_perf_grid_event_drops,
+			&mlr_perf_cmd_ack, &mlr_flash_verify_retries, &mlr_flash_verify_failures,
+			/* step 7: overdub passes into the spare, background erase */
+			&mlr_perf_overdub_skips, &mlr_perf_overdub_erase_waits, &mlr_perf_overdub_lands,
+			&mlr_perf_bg_erases, &mlr_perf_bg_fallbacks,
+		};
 		uint32_t w[48];
 		uint8_t n = 0;
 		w[n++] = RIG_LAYOUT_VERSION;
 		w[n++] = MLR_SAMPLE_RATE_HZ;
-		w[n++] = mlr_perf_process_sample_count;
-		w[n++] = mlr_perf_process_sample_max_us;
-		w[n++] = mlr_perf_process_sample_overruns;
-		w[n++] = mlr_perf_process_sample_audio_max_us;
-		w[n++] = mlr_perf_process_sample_audio_overruns;
-		w[n++] = mlr_perf_process_sample_ui_max_us;
-		w[n++] = mlr_perf_process_sample_ui_overruns;
+		for (unsigned i = 0; i < sizeof e0_head / sizeof e0_head[0]; i++) w[n++] = *e0_head[i];
 		for (int t = 0; t < MLR_NUM_TRACKS; t++) w[n++] = mlr_perf_pcm_underruns[t];
 		for (int t = 0; t < MLR_NUM_TRACKS; t++) w[n++] = mlr_perf_pcm_ring_min[t];
-		w[n++] = mlr_perf_page_ring_max;
-		w[n++] = mlr_perf_rec_page_drops;
-		w[n++] = mlr_perf_erase_holds;
-		w[n++] = mlr_perf_erase_forced;
-		w[n++] = mlr_perf_flash_erase_max_us;
-		w[n++] = mlr_perf_flash_program_max_us;
-		w[n++] = mlr_perf_refill_max_us;
-		w[n++] = mlr_perf_seek_max_us;
-		w[n++] = mlr_perf_overdub_passes;
-		w[n++] = mlr_perf_overdub_commits;
-		w[n++] = mlr_perf_overdub_junctions;
-		w[n++] = mlr_perf_overdub_starves;
-		w[n++] = mlr_perf_overdub_overflows;
-		w[n++] = mlr_perf_overdub_ring_max;
-		w[n++] = mlr_perf_grid_event_drops;
-		w[n++] = mlr_perf_cmd_ack;
-		w[n++] = mlr_flash_verify_retries;
-		w[n++] = mlr_flash_verify_failures;
-		/* step 7: overdub passes into the spare, background erase */
-		w[n++] = mlr_perf_overdub_skips;
-		w[n++] = mlr_perf_overdub_erase_waits;
-		w[n++] = mlr_perf_overdub_lands;
-		w[n++] = mlr_perf_bg_erases;
-		w[n++] = mlr_perf_bg_fallbacks;
+		for (unsigned i = 0; i < sizeof e0_tail / sizeof e0_tail[0]; i++) w[n++] = *e0_tail[i];
 #if MLR_ERASE_SUSPEND
 		w[n++] = flash_sus_get_stats()->suspends;
 		w[n++] = flash_sus_get_stats()->xip_off_max_us;
@@ -312,11 +316,20 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 		/* step 8: takes behind the erase. rec_state: bits 0-3 the track
 		 * recording + 1 (0: none), 4 flushing, 5 spare erased, 6 / 7 a
 		 * mono / stereo take may start (the flush done, its re-arm delay
-		 * over: REC_START takes it now), 16-31 takes started behind the
-		 * spare's erase; rec_busy: REC_START commands refused (busy) */
+		 * over: REC_START takes it, starting it once the erase block in
+		 * flight is done), 8 the take REC_START records (bit 9) may start:
+		 * the same test as REC_START's, 9-14 rig_take_info bits 0-5 (9
+		 * that take is stereo, 10 / 11 In 1 / In 2 plugged, 12 stereo
+		 * mode, 13 held off, 14 a REC_START waiting), 15 bits 8-14 are
+		 * there, 16-31 takes started behind the spare's erase; rec_busy:
+		 * REC_START commands refused (busy) */
+		uint32_t ti = rig_take_info;
 		w[n++] = (uint32_t)(mlr_rec_track + 1) | (mlr_flushing ? 0x10u : 0u) |
 		         (mlr_spare_ready() ? 0x20u : 0u) | (take_may_start(1) ? 0x40u : 0u) |
-		         (take_may_start(2) ? 0x80u : 0u) | (mlr_perf_takes_behind << 16);
+		         (take_may_start(2) ? 0x80u : 0u) |
+		         (mlr_rec_track < 0 && mlr_od_state == MLR_OD_IDLE && !(ti & 0x30u) &&
+		          take_may_start((ti & 1u) + 1u) ? 0x100u : 0u) |
+		         ((ti & 0x3Fu) << 9) | 0x8000u | (mlr_perf_takes_behind << 16);
 		w[n++] = mlr_perf_rec_busy;
 		rig_reply(0xE0, w, n);
 	} break;
@@ -370,7 +383,8 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 		rig_reply(0xEA, w, 33);
 	} break;
 	case 0xE9: {  /* core 1: io_task us, loop us, iterations, io max us, io min us, seek underruns [6],
-	               * seek waits [6] (frames), seek wait episodes, longest seek wait (frames), seek yields */
+	               * seek waits [6] (frames), seek wait episodes, longest seek wait (frames, low 16 bits;
+	               * high 16: wraps faded for a late preview, saturating), seek yields */
 		uint32_t w[8 + 2 * MLR_NUM_TRACKS] = { mlr_perf_c1_io_us, mlr_perf_c1_loop_us, mlr_perf_c1_iters,
 		                  mlr_perf_c1_io_max_us, mlr_perf_c1_min_us };
 		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
@@ -378,7 +392,8 @@ extern "C" void __attribute__((section(".flashdata.rig"))) monome_ws_rig_message
 			w[5 + MLR_NUM_TRACKS + t] = mlr_perf_seek_waits[t];  /* faded out, silent, for core 1 */
 		}
 		w[5 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_wait_episodes;
-		w[6 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_wait_max;
+		w[6 + 2 * MLR_NUM_TRACKS] = (mlr_perf_seek_wait_max & 0xFFFFu) |
+			((mlr_perf_wrap_fades < 0xFFFFu ? mlr_perf_wrap_fades : 0xFFFFu) << 16);
 		w[7 + 2 * MLR_NUM_TRACKS] = mlr_perf_seek_yields;  /* a cut left for a refill due (serve_seeks) */
 		rig_reply(0xE9, w, 8 + 2 * MLR_NUM_TRACKS);
 	} break;
@@ -1111,7 +1126,13 @@ public:
 			}
 			trigger_cv2_envelope();
 		}
-		if (PulseIn2RisingEdge()) {
+		/* A rising edge while the take may not start yet (the spare's erase
+		 * block in flight, a flush) waits: the take starts once it may
+		 * while Pulse In 2 stays high. */
+		if (PulseIn2RisingEdge()) pulse2_rec_wait_ = true;
+		if (!PulseIn2()) pulse2_rec_wait_ = false;
+		if (pulse2_rec_wait_) {
+			if (rec_armed_track < 0 || mlr_rec_track >= 0) pulse2_rec_wait_ = false;
 			if (rec_armed_track >= 0 && mlr_rec_track < 0 && !mlr_flushing && take_ready(rec_armed_track) &&
 			    mlr_od_state == MLR_OD_IDLE &&
 			    !rec_limit_latched && rec_start_lockout_samples_ == 0) {
@@ -1119,6 +1140,7 @@ public:
 					resume_after_arm_track_ = rec_armed_track;
 					mlr_stop_track(rec_armed_track);
 				}
+				pulse2_rec_wait_ = false;
 				if (begin_record(rec_armed_track) == REC_STARTED) {
 					rec_speed_accum = 0;
 					rec_pulse_gated_ = true;
@@ -1880,6 +1902,10 @@ private:
 	uint16_t   mon_gl_last_   = 32768u, mon_gr_last_ = 0;  /* ...and its pan gains */
 	bool       mon_stereo_last_ = false; /* ...and whether it monitors In 1 / In 2 as L / R */
 	int8_t     arm_plan_track_ = -1;     /* stereo mode: track whose take arm_plan_ch_ describes */
+	bool       pulse2_rec_wait_ = false; /* a Pulse In 2 rising edge waits for the take to be allowed */
+#ifdef MLR_PERF_PROFILING
+	int8_t     rig_rec_pending_ = -1;    /* the rig's REC_START waiting to start (rig_rec_service) */
+#endif
 	uint8_t    arm_plan_ch_    = 2;      /* ...its channels, decided when it was armed */
 	uint8_t    arm_plan_src_   = MLR_CH_A; /* ...and a mono take's input */
 	bool       mon_thru_      = false; /* monitor routing: In 1 + In 2 on both outputs (Always, nothing armed) */
@@ -2392,7 +2418,7 @@ private:
 		}
 
 		/* Record-mode switch behavior: next switch-down starts recording. */
-		if (gl_record_mode_ && !gl_record_mode_wait_release_ && !gl_recording_active_ && !mlr_flushing && mlr_take_ready(stereo_input() ? 2u : 1u) && rec_start_lockout_samples_ == 0 && gl_switch_down_rise_pending_) {
+		if (gl_record_mode_ && !gl_record_mode_wait_release_ && !gl_recording_active_ && !mlr_flushing && mlr_take_ready(stereo_input() && Connected(Input::Audio1) && Connected(Input::Audio2) ? 2u : 1u) && rec_start_lockout_samples_ == 0 && gl_switch_down_rise_pending_) {
 			gl_switch_down_rise_pending_ = false;
 			if (gl_active_track_ >= 0 && gl_active_track_ < MLR_NUM_TRACKS) {
 				gl_record_track_ = gl_active_track_;
@@ -3275,10 +3301,24 @@ private:
 	/* A fresh take is written to the spare slot, so it waits until core 1
 	 * has erased it (after the last take or copy); an overdub writes the
 	 * track in place. Busy is shown like the wait for a flush: the take
-	 * starts as soon as it may, the armed key flickering meanwhile. */
-	bool take_ready(int track) const
+	 * starts as soon as it may, the armed key flickering meanwhile. The
+	 * spare is asked for the channels the take records (begin_record): in
+	 * stereo mode a take from one plugged input is mono, and a stereo take
+	 * waits for more of the spare's erase (card run 8: a mono REC_START
+	 * held off past 2 s while rec_state said a mono take may start). */
+	bool __attribute__((noinline)) __not_in_flash("take_ready") take_ready(int track)
 	{
-		return overdub_applies(track) || mlr_take_ready(stereo_input() ? 2u : 1u);
+		return overdub_applies(track) || mlr_take_ready(take_channels(track));
+	}
+
+	/* Channels a fresh take on `track` records now: 1 in dual mono; in
+	 * stereo mode the armed plan (plan_stereo_take), else 1 with exactly
+	 * one input plugged, 2 with both or neither. */
+	uint32_t __attribute__((noinline)) __not_in_flash("take_channels") take_channels(int track)
+	{
+		if (!stereo_input()) return 1u;
+		if (arm_plan_track_ == track) return arm_plan_ch_;
+		return Connected(Input::Audio1) != Connected(Input::Audio2) ? 1u : 2u;
 	}
 
 	/* REC page, 16-wide: this row's cols 2-6 set the dub level (Overdub
@@ -3513,12 +3553,16 @@ private:
 			 * one input plugged now (begin_record). */
 			plan_stereo_take(track);
 		} else if (track >= 0 && !mlr_tracks[track].channel_user_chosen) {
-			/* Dual mono: the plugged input. */
+			/* Dual mono: the plugged input. Only an arm key moves a track
+			 * with audio for its overdub; the auto-pick leaves it where it
+			 * plays. */
 			bool a1 = Connected(Input::Audio1);
 			bool a2 = Connected(Input::Audio2);
+			uint8_t lane_pan = mlr_lane_pan_pending;
 			if (a1 && a2 && small_grid_) mlr_set_recorded_channel(track, MLR_CH_AB);
 			else if (a1 && !a2)          mlr_set_recorded_channel(track, MLR_CH_A);
 			else if (!a1 && a2)          mlr_set_recorded_channel(track, MLR_CH_B);
+			mlr_lane_pan_pending = lane_pan;
 		}
 	}
 
@@ -3875,8 +3919,52 @@ private:
 		note_settings_changed();
 	}
 
+	/* The rig's REC_START takes a fresh take on `track` (or an overdub):
+	 * the test rec_state bit 8 reports, for the channels the take records.
+	 * The take may still have to wait for the erase block in flight
+	 * (mlr_take_soon), so REC_START leaves it waiting (rig_rec_pending_)
+	 * and rig_rec_service starts it once take_ready: rec_state sampled
+	 * mlr_take_ready, true only near the end of each 32 / 64 KB block, and
+	 * a REC_START sent after it mostly landed in the next one and was
+	 * refused (card runs 8, 9). */
+	bool rig_take_ok(int track)
+	{
+		return mlr_rec_track < 0 && !mlr_flushing && mlr_od_state == MLR_OD_IDLE && !rec_limit_latched &&
+		       rec_start_lockout_samples_ == 0 && (overdub_applies(track) || mlr_take_soon(take_channels(track)));
+	}
+
+	/* Each control tick: rec_state's view of the next take (rig_take_info)
+	 * and the waiting REC_START, started once it may, dropped (busy) if
+	 * REC_START wouldn't take it any more. */
+	void rig_rec_service()
+	{
+		int t = rig_rec_pending_;
+		rig_take_info = (uint8_t)((take_channels(MLR_NUM_TRACKS) > 1u ? 1u : 0u) |
+		                          (Connected(Input::Audio1) ? 2u : 0u) | (Connected(Input::Audio2) ? 4u : 0u) |
+		                          (stereo_input() ? 8u : 0u) |
+		                          (mlr_od_state != MLR_OD_IDLE || rec_limit_latched ? 0x10u : 0u) |
+		                          (t >= 0 ? 0x20u : 0u));
+		if (t < 0) return;
+		if (!rig_take_ok(t)) {
+			rig_rec_pending_ = -1;
+			mlr_perf_rec_busy++;
+			return;
+		}
+		if (!take_ready(t)) return;
+		rig_rec_pending_ = -1;
+		rec_armed_track = t;
+		if (begin_record(t) == REC_STARTED) {
+			rec_speed_accum = 0;
+			rec_pulse_gated_ = true;
+		} else {
+			rec_armed_track = -1;
+			mlr_perf_rec_busy++;
+		}
+	}
+
 	void service_perf_cmd()
 	{
+		rig_rec_service();
 		uint32_t cmd = mlr_perf_cmd;
 		if (cmd == 0) return;
 		int op = (int)(cmd >> 24), t = (int)((cmd >> 16) & 0xFF), arg = (int)((cmd >> 8) & 0xFF);
@@ -3889,23 +3977,19 @@ private:
 				mlr_cut(t, mlr_tracks[t].loop_active ? mlr_tracks[t].loop_col_start : 0);
 				break;
 			case PERF_CMD_STOP:
+				if (rig_rec_pending_ == t) rig_rec_pending_ = -1;
 				mlr_stop_track(t);
 				break;
 			case PERF_CMD_REC_START:
-				if (mlr_rec_track < 0 && !mlr_flushing && take_ready(t) && mlr_od_state == MLR_OD_IDLE &&
-				    !rec_limit_latched && rec_start_lockout_samples_ == 0) {
-					rec_armed_track = t;
+				/* (a resend for the take running or waiting: nothing to do) */
+				if (mlr_rec_track == t || rig_rec_pending_ == t) break;
+				if (rig_rec_pending_ < 0 && rig_take_ok(t)) {
 					if (mlr_tracks[t].playing && !overdub_applies(t)) {
 						resume_after_arm_track_ = t;
 						mlr_stop_track(t);
 					}
-					if (begin_record(t) == REC_STARTED) {
-						rec_speed_accum = 0;
-						rec_pulse_gated_ = true;
-					} else {
-						rec_armed_track = -1;
-						mlr_perf_rec_busy++;
-					}
+					rig_rec_pending_ = (int8_t)t;
+					rig_rec_service();
 				} else {
 					mlr_perf_rec_busy++;
 				}
@@ -3915,6 +3999,7 @@ private:
 				mlr_dub_q8 = mlr_dub_slot_q8((arg >> 1) & 7);
 				break;
 			case PERF_CMD_REC_STOP:
+				rig_rec_pending_ = -1;
 				if (rec_pulse_gated_ && mlr_rec_track >= 0) {
 					mlr_stop_record();
 					rec_speed_accum = 0;

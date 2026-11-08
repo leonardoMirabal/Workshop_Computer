@@ -89,6 +89,10 @@ option(MLR_PERF_PROFILING "Enable debugger-readable performance counters" OFF)
 option(MLR_ERASE_SUSPEND "Erase the spare slot in the background with erase suspend (flash_sus.c); OFF: plain 4 KB erases" ON)
 if(MLR_PERF_PROFILING)
 	target_sources(${CARD_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/flashchar.c)  # rig message EF
+	# Rig-only flash characterisation (EF): run on request with the audio
+	# idle, never in the sample path; -Os keeps the perf build inside the
+	# firmware reserve (the copy_to_ram image counts its RAM code too).
+	set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/flashchar.c PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 if(MLR_ERASE_SUSPEND OR MLR_PERF_PROFILING)
 	# background erase driver (mlr.c "Background erase"; the perf build's

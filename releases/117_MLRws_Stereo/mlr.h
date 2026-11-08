@@ -448,6 +448,7 @@ typedef struct {
 	int16_t           seek_preview[MLR_SEEK_PREVIEW_SAMPLES * MLR_MAX_CHANNELS];  /* frames L, R (mono: L only) */
 	volatile uint16_t seek_preview_count;
 	bool              wrap_preview_reverse;
+	uint8_t           wrap_preview_accum;   /* speed_accum the preview was rendered from */
 	uint32_t          wrap_preview_start;
 	uint32_t          wrap_preview_end;
 	uint16_t          wrap_preview_speed_frac;
@@ -554,6 +555,9 @@ extern volatile uint8_t mlr_rec_flow;
 #define MLR_INPUT_STEREO       0u
 #define MLR_INPUT_DUAL_MONO    1u
 extern volatile uint8_t mlr_input_mode;
+/* Dual mono, a bit per track: a lane (arm key) picked on the track's audio;
+ * its next overdub moves it to that lane's side. Any pan set clears it. */
+extern uint8_t mlr_lane_pan_pending;
 
 /* Record mode (scene): Replace = a take records the track from scratch;
  * Overdub = a take on a track with audio layers the input over it, in
@@ -603,6 +607,15 @@ extern uint8_t         mlr_track_groups[MLR_NUM_TRACKS];
 
 /* Per-track gated-playback flag — toggled by the UI, persisted with the scene. */
 extern bool            mlr_gate_mode[MLR_NUM_TRACKS];
+
+/* Perf-build rig code run on request, never in the sample path: optimised
+ * for size (the perf build only just fits the firmware reserve). GCC only;
+ * the host builds (tools/sim) ignore it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define MLR_PERF_SMALL __attribute__((optimize("Os")))
+#else
+#define MLR_PERF_SMALL
+#endif
 
 #ifdef MLR_PERF_PROFILING
 typedef struct {
@@ -659,6 +672,7 @@ extern volatile uint32_t mlr_perf_seek_underruns[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_seek_waits[MLR_NUM_TRACKS];  /* frames silent at a cut, waiting for core 1 */
 extern volatile uint32_t mlr_perf_seek_wait_episodes, mlr_perf_seek_wait_max;  /* waits; the longest (frames) */
 extern volatile uint32_t mlr_perf_seek_yields;  /* serve_seeks left a cut for a refill due, or the next call */
+extern volatile uint32_t mlr_perf_wrap_fades;   /* wraps faded out and in: no crossfade ready in time */
 extern volatile uint32_t mlr_perf_reverse_toggle_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_avail[MLR_NUM_TRACKS];
 extern volatile uint32_t mlr_perf_reverse_handoff_count[MLR_NUM_TRACKS];
@@ -792,6 +806,11 @@ bool     mlr_spare_ready(void);
  * the take writes behind the erase without catching it (mlr.c take_admit).
  * False: callers report busy and try again. */
 bool     mlr_take_ready(uint32_t channels);
+/* As mlr_take_ready, leaving out a 32 / 64 KB erase still in flight: the
+ * take may start once that block is done (up to ~0.3 s; mlr_take_ready is
+ * true only near its end). What a request that waits for the take to be
+ * allowed (the rig's REC_START) can be accepted on. */
+bool     mlr_take_soon(uint32_t channels);
 /* Core 1: finish the background erase in flight (before the sample manager
  * writes flash itself). */
 void     mlr_flash_quiesce(void);

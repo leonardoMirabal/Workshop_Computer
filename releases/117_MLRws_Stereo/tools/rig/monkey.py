@@ -137,21 +137,73 @@ class AudioCheck:
     command (events(): its cut, fade, crossfade, speed or volume change is
     meant to be heard) is logged as expected; one with no key or command
     near is a warning, and its second of audio is saved to
-    save_dir/click-<t>.npy (48 kHz float) for a look. Warnings only."""
+    save_dir/click-<t>.npy (48 kHz float) for a look. Warnings only.
+
+    Run 7 warned 101 times (689 clicks with no key near). Looked at one by
+    one (8-15 kHz content against the 30 ms around it, the waveform), they
+    were of four kinds, and three are now told apart from a click:
+    - smooth: no sharp edge, only a level or pitch change of a tone over a
+      few ms (a fade, a crossfade, beating); the notches leave such a change
+      in the residual. Not a click (counted, no warning).
+    - cluster: one run of a longer event broken up by quiet windows (a 4 ms
+      train inside a 15-30 ms change, tones beating against the mixer's soft
+      clip): another run within CLUSTER_S. Counted as part of a change.
+    - pattern: a sharp click while a pattern plays (patterns(t): the grid's
+      pattern keys lit steady, read from the card's LEDs): its replayed
+      cuts and loops are keys nobody pressed. Counted, no warning.
+    - the rest stay warnings: there were sharp single-frame steps at every
+      reverse loop wrap and some fractional-speed wraps (mlr.c, fixed) and
+      at cuts at 2x / 4x / 1/2x (a 1x crossfade preview, fixed). A warning
+      names a period when the click keeps time with the ones before it (a
+      loop wrapping).
+
+    Run 8 warned once, 4 clicks 12-24 ms apart with three tones playing
+    (1 kHz, 666 Hz, 250 Hz: their sum repeats about every 12 ms). Each sat
+    on a crest of that sum, the 8-15 kHz burst centred on it within a
+    sample or two, and such bursts came every 12 ms on the loudest crest
+    of the period (output samples at 0.43-0.52, none below 0.40), moving
+    to another crest as the tones' slow beat made that one the loudest;
+    x[n] - x[n - 12 ms] had nothing at them, and the tones' phase and
+    level were the same either side (no frame skipped or held). The
+    mixer's soft clip (mlr.c, knees at 80/95/98 % of full scale) bends the
+    crests that reach it, a kink each time: broadband, but no glitch.
+    - knee: the 8-15 kHz burst within KNEE_S of a crest of the tones
+      (below 6 kHz), with such bursts on many of the chunk's crests as high
+      and on few of those a little lower (at_knee). Still warned (it can't
+      be told from a glitch that lands on such a crest by chance), but the
+      warning says how many look so. On run 8's chunk 3 of the 4; on run
+      7's 1107 unexplained clicks (wrap clicks since fixed) 32; on steps,
+      held or dropped frames injected into run 8's chunk 1 in 450."""
     MAX_TONES = 4
     TONE_RANGE_DB = 30.0
     CLICK_MAX_MS = 3
     GESTURE_BEFORE_S = 0.03   # a click this long before the key (timing slack)
     GESTURE_AFTER_S = 0.15    # ... or this long after it (USB, the UI tick, a block, a fade)
+    CLUSTER_S = 0.008         # another flagged run this close: one longer event
+    SHARP_MIN = 6.0           # 8-15 kHz peak over the 30 ms around it: below, a smooth change
+    PERIOD_TOL_S = 0.004      # a click keeping time with the two before it within this (chunk times jitter ~3 ms)
+    KNEE_S = 0.0003           # 8-15 kHz burst this close to a crest of the tones: the soft clip's kink
+    KNEE_PEERS = 0.3          # ... and that share of the crests as high have one (the card's samples
+    KNEE_LOWER = 0.1          # ... land anywhere on a crest), of the lower ones at most this share
+    KNEE_PEERS_MIN = 5        # crests needed either side to tell
+    KNEE_BURST = 0.4          # a burst at a crest: this share of the click's
+    KNEE_BELOW = 0.9          # lower crests: below this share of the click's level
 
-    def __init__(self, log, signal="sine", events=None, save_dir=None):
+    def __init__(self, log, signal="sine", events=None, save_dir=None, patterns=None):
         self.log, self.signal = log, signal
         self.events, self.save_dir = events, save_dir
+        self.patterns = patterns  # patterns(t): a pattern was playing at monkey time t
         self.silent_s = 0
         self.warnings = 0
         self.clicks_expected = 0
-        self.clicks_isolated = 0
+        self.clicks_isolated = 0  # unexplained: warned
+        self.clicks_smooth = 0
+        self.clicks_cluster = 0
+        self.clicks_pattern = 0
+        self.clicks_knee = 0      # of the isolated ones: on a loud crest (at_knee)
+        self.clicks_periodic = 0  # of the isolated ones
         self.changes = 0
+        self.recent_isolated = deque(maxlen=64)
 
     def find_clicks(self, x):
         """(clicks, changes): runs of flagged 1 ms windows as (start ms,
@@ -193,6 +245,79 @@ class AudioCheck:
             i = j + 1
         return clicks, changes
 
+    @staticmethod
+    def sharpness(x, ms):
+        """Peak 8-15 kHz level within -1..+4 ms of the flagged window at ms,
+        over the median of the windows 3-15 ms either side: a step, a
+        dropout or a skipped frame is broadband (10-90 when injected into
+        run 7's audio); a fade, a crossfade or a level change of the tones
+        (all below 4 kHz) is not (~1-6). inf when there is too little
+        around to tell."""
+        import numpy as np
+        f = np.fft.rfftfreq(len(x), 1.0 / SR)
+        X = np.fft.rfft(x)
+        X[(f < 8000) | (f > 15000)] = 0
+        h = np.fft.irfft(X, len(x))
+        w = SR // 4000                       # 0.25 ms windows
+        n = len(h) // w
+        e = np.sqrt(np.mean(h[: n * w].reshape(n, w) ** 2, axis=1))
+        c = ms * 4
+        ev = e[max(0, c - 4): c + 20]
+        around = np.concatenate([e[max(0, c - 60): max(0, c - 12)], e[c + 24: c + 72]])
+        if len(ev) == 0 or len(around) < 20:
+            return float("inf")
+        return float(ev.max() / (np.median(around) + 1e-7))
+
+    @classmethod
+    def at_knee(cls, x, ms):
+        """True if the click flagged at ms is the soft clip bending a crest.
+        Its 8-15 kHz peak (within -1..+4 ms) sits within KNEE_S of a crest of
+        the signal below 6 kHz, and over the chunk such bursts follow the
+        output's level at the crests (the largest sample within KNEE_S: the
+        clip acts on the card's samples): among the crests at least as high
+        as this one (KNEE_PEERS_MIN of them, 1 ms or more away) a share of
+        KNEE_PEERS have one at least KNEE_BURST of its size, among the lower
+        ones (KNEE_BELOW of its level down to 0.8 of it) at most KNEE_LOWER.
+        A glitch of the engine has no such company: the crests as high
+        around it carry nothing."""
+        import numpy as np
+        f = np.fft.rfftfreq(len(x), 1.0 / SR)
+        X = np.fft.rfft(x)
+        lo = np.abs(np.fft.irfft(np.where(f < 6000, X, 0), len(x)))
+        hi = np.abs(np.fft.irfft(np.where((f >= 8000) & (f <= 15000), X, 0), len(x)))
+        a, b = max(0, (ms - 1) * SR // 1000), min(len(x), (ms + 4) * SR // 1000)
+        r = int(cls.KNEE_S * SR)
+        if b - a < 8 or len(x) < 4 * r:
+            return False
+        k = a + int(np.argmax(hi[a:b]))
+        crests = np.nonzero((lo[1:-1] >= lo[:-2]) & (lo[1:-1] > lo[2:]) & (lo[1:-1] > 0.3 * float(lo.max())))[0] + 1
+        near = crests[np.abs(crests - k) <= r]
+        if len(near) == 0:
+            return False
+        ax = np.abs(x)
+        peak = lambda i: float(ax[max(0, i - r): i + r + 1].max())
+        burst = lambda i: float(hi[max(0, i - r): i + r + 1].max())
+        c = int(near[np.argmax(lo[near])])
+        level, size = peak(c), burst(c)
+        far = crests[np.abs(crests - c) >= SR // 1000]
+        lv = np.array([peak(int(i)) for i in far])
+        peers = far[lv >= level * 0.98]
+        lower = far[(lv < level * cls.KNEE_BELOW) & (lv >= level * 0.8)]
+        if len(peers) < cls.KNEE_PEERS_MIN or len(lower) < cls.KNEE_PEERS_MIN:
+            return False
+        hit = lambda idx: float(np.mean([burst(int(i)) >= cls.KNEE_BURST * size for i in idx]))
+        return hit(peers) >= cls.KNEE_PEERS and hit(lower) <= cls.KNEE_LOWER
+
+    def periodic(self, at):
+        """Period (s) if the click at `at` keeps time with two of the recent
+        unexplained ones (a loop wrapping with a click), else None."""
+        prev = [p for p in self.recent_isolated if 0.004 < at - p < 4.0]
+        for i in range(len(prev) - 1, -1, -1):   # the shortest period first
+            d = at - prev[i]
+            if any(abs((prev[i] - p2) - d) <= self.PERIOD_TOL_S for p2 in prev[:i]):
+                return d
+        return None
+
     def near_gesture(self, t):
         if not self.events:
             return False
@@ -221,15 +346,39 @@ class AudioCheck:
         clicks, changes = found
         if not clicks and not changes:
             return
-        isolated, expected = [], []
+        isolated, expected, smooth, cluster, pattern, knee, periods = [], [], [], [], [], [], []
+        runs = clicks + changes
         for ms, ln in clicks:
             at = None if t0 is None else t0 + ms / 1000.0
-            (expected if at is not None and self.near_gesture(at) else isolated).append(
-                round(at, 3) if at is not None else ms)
+            tag = round(at, 3) if at is not None else ms
+            if at is not None and self.near_gesture(at):
+                expected.append(tag)
+            elif any(r[0] != ms and (r[0] - (ms + ln)) * 0.001 < self.CLUSTER_S and
+                     (ms - (r[0] + r[1])) * 0.001 < self.CLUSTER_S for r in runs):
+                cluster.append(tag)
+            elif self.sharpness(x, ms) < self.SHARP_MIN:
+                smooth.append(tag)
+            elif at is not None and self.patterns and self.patterns(at):
+                pattern.append(tag)
+            else:
+                isolated.append(tag)
+                if self.at_knee(x, ms):
+                    knee.append(tag)
+                if at is not None:
+                    per = self.periodic(at)
+                    if per:
+                        periods.append(round(per * 1000, 1))
+                    self.recent_isolated.append(at)
         self.clicks_expected += len(expected)
         self.clicks_isolated += len(isolated)
+        self.clicks_smooth += len(smooth)
+        self.clicks_cluster += len(cluster)
+        self.clicks_pattern += len(pattern)
+        self.clicks_knee += len(knee)
+        self.clicks_periodic += len(periods)
         self.changes += len(changes)
         self.log("audio_clicks", t0=None if t0 is None else round(t0, 3), isolated=isolated, expected=expected,
+                 smooth=smooth, cluster=cluster, pattern=pattern, knee=knee, periods_ms=periods,
                  changes=[[ms, ln] for ms, ln in changes])
         if isolated:
             saved = ""
@@ -242,7 +391,9 @@ class AudioCheck:
                 except OSError:
                     pass
             where = "s" if t0 is not None else "ms into the chunk"
-            self.warn(t, f"click: {len(isolated)} with no key or command near (at {where} {isolated[:5]}){saved}")
+            per = f", keeping time ({sorted(set(periods))[:3]} ms: a loop wrap?)" if periods else ""
+            kn = f", {len(knee)} on loud crests (the soft clip?)" if knee else ""
+            self.warn(t, f"click: {len(isolated)} with no key or command near (at {where} {isolated[:5]}){per}{kn}{saved}")
 
     def warn(self, t, msg):
         self.warnings += 1
@@ -250,7 +401,10 @@ class AudioCheck:
         print(f"[{t:8.1f}s] warning: {msg}")
 
     def summary(self):
-        return (f"clicks {self.clicks_isolated} isolated, {self.clicks_expected} at a key or command; "
+        return (f"clicks {self.clicks_isolated} isolated ({self.clicks_periodic} keeping time, "
+                f"{self.clicks_knee} on loud crests), "
+                f"{self.clicks_expected} at a key or command, {self.clicks_pattern} during pattern playback; "
+                f"not clicks: {self.clicks_smooth} smooth changes, {self.clicks_cluster} parts of longer ones; "
                 f"{self.changes} content changes")
 
 
@@ -359,6 +513,9 @@ class Monkey:
         self.n_actions = 0
         self.n_warn = 0
         self.delete_resets = 0
+        self.pat_mask = 0                 # patterns playing (pattern keys lit steady)
+        self.pat_not15 = [0.0] * len(PATTERN_COLS)
+        self.pat_hist = deque([(0.0, 0)], maxlen=400)   # (monkey time, mask) changes
 
     # -- log and primitives (only these touch the card; replay re-sends them)
     def t(self):
@@ -383,6 +540,39 @@ class Monkey:
         self.audio = audio
         audio.t_base = self.t0
         audio.check.events = self.event_times
+        audio.check.patterns = self.pattern_playing
+
+    def watch_patterns(self):
+        """Patterns playing, from the card's pattern key LEDs (rig.Card
+        mirrors the grid): main.cpp draw_row0_nav lights a playing pattern
+        15 steady; recording flashes 15 / 0 every 100 ms, armed 12 / 0,
+        stopped 6, idle 4. Lit 15 for over 0.25 s = playing. Changes are
+        logged ("patterns")."""
+        leds = getattr(self.card, "leds", None)
+        if not leds:
+            return
+        t = self.t()
+        mask = 0
+        for p, x in enumerate(PATTERN_COLS):
+            if leds[0][x] != 15:
+                self.pat_not15[p] = t
+            elif t - self.pat_not15[p] > 0.25:
+                mask |= 1 << p
+        if mask != self.pat_mask:
+            self.pat_mask = mask
+            self.pat_hist.append((t, mask))
+            self.log("patterns", playing=mask)
+
+    def pattern_playing(self, t):
+        """A pattern played at monkey time t (or within 0.3 s before, the
+        time the LEDs take to tell)."""
+        before = 0
+        for ht, m in self.pat_hist:
+            if ht <= t - 0.3:
+                before = m
+            elif ht <= t + 0.3 and m:
+                return True
+        return bool(before)
 
     def key(self, x, y, down):
         assert 0 <= x < COLS and 0 <= y < ROWS
@@ -400,6 +590,7 @@ class Monkey:
         end = self.clock.now() + seconds
         while True:
             now = self.clock.now()
+            self.watch_patterns()
             if now >= self.next_poll:
                 self.poll()
             if self.audio:
@@ -459,7 +650,8 @@ class Monkey:
 
     def check_seek_waits(self, c):
         """Cuts that faded out and waited silent for core 1 (perf builds since
-        s12, 0xE9): logged; the longest must stay under SEEK_WAIT_MAX_MS."""
+        s12, 0xE9): logged; the longest must stay under SEEK_WAIT_MAX_MS. Since
+        s19 also the wraps faded for a late wrap preview (logged, no limit)."""
         core1 = getattr(self.card, "core1", None)
         try:
             c1 = core1() if core1 else None
@@ -468,11 +660,12 @@ class Monkey:
         if not c1 or "seek_wait_max" not in c1:
             return
         ms = 1000.0 * c1["seek_wait_max"] / (c.get("sample_rate") or 32000)
-        waits = (c1["seek_wait_episodes"], sum(c1["seek_waits"]))
+        waits = (c1["seek_wait_episodes"], sum(c1["seek_waits"]), c1.get("wrap_fades", 0))
         if waits != getattr(self, "last_waits", None):
             self.last_waits = waits
             self.log("seek_waits", episodes=waits[0], frames=c1["seek_waits"], max_ms=round(ms, 2),
-                     **({"yields": c1["seek_yields"]} if "seek_yields" in c1 else {}))
+                     **({"yields": c1["seek_yields"]} if "seek_yields" in c1 else {}),
+                     **({"wrap_fades": c1["wrap_fades"]} if "wrap_fades" in c1 else {}))
         if ms > SEEK_WAIT_MAX_MS:
             raise Failure(f"a cut waited {ms:.1f} ms silent for core 1 (limit {SEEK_WAIT_MAX_MS:.0f} ms)")
 

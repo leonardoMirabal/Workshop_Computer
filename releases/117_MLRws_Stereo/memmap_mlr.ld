@@ -236,6 +236,14 @@ SECTIONS
     } > SCRATCH_X AT > FLASH
     __scratch_x_source__ = LOADADDR(.scratch_x);
 
+    /* SCRATCH_X data that needs no initial value (the perf build's profiler
+     * buffer): no load image in flash, not copied at boot. */
+    .scratch_x_noinit (NOLOAD) : {
+        . = ALIGN(4);
+        *(.scratch_x_noinit.*)
+        . = ALIGN(4);
+    } > SCRATCH_X
+
     .scratch_y : {
         __scratch_y_start__ = .;
         *(.scratch_y.*)

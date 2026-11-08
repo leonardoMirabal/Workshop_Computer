@@ -11,6 +11,9 @@ extern uint32_t mlr_sim_rec_page_drops;
 /* serve_seeks left a cut pending: a ring due a refill first, or the
  * call's primes used up (mlr.c SEEKS_PER_CALL). */
 extern uint32_t mlr_sim_seek_yields;
+/* Loop wraps faded out and in: no crossfade ready in time (mlr.c
+ * wrap_fade_check). */
+extern uint32_t mlr_sim_wrap_fades;
 extern uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 extern uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 extern uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
@@ -27,5 +30,8 @@ void mlr_sim_xip_read(uint32_t bytes);
 /* Called before each frame a ring fill copies (track, frame index
  * in this fill), when set: core 0 acting in the middle of a fill. */
 extern void (*mlr_sim_fill_hook)(int t, uint32_t i);
+/* When set and true for track t: core 1 doesn't get to t's wrap preview
+ * this call (late previews, sim wrapslate). */
+extern int (*mlr_sim_preview_hold)(int t);
 void mlr_sim_xip_scan(uint32_t bytes);
 #endif

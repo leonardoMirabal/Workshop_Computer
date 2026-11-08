@@ -35,13 +35,32 @@ COUNTER_NAMES = [
 def rec_state(k):
     """Decode the rec_state counter word: the track recording (-1 none),
     flushing, spare erased, a mono / stereo take may start now, takes
-    started behind the spare's erase. None if the firmware lacks it."""
+    started behind the spare's erase. From s18 on (v2) also the take
+    REC_START records: take_ready (the card's own REC_START test),
+    take_stereo, the plugged inputs, stereo input mode, held off (overdub
+    session, record limit), a REC_START waiting to start. Before v2
+    take_ready is the mono bit, take_stereo None. None if the firmware
+    lacks rec_state."""
     if not k or "rec_state" not in k:
         return None
     w = k["rec_state"]
+    v2 = bool(w & 0x8000)
     return {"rec_track": (w & 0xF) - 1, "flushing": bool(w & 0x10), "spare_ready": bool(w & 0x20),
             "take_ready_mono": bool(w & 0x40), "take_ready_stereo": bool(w & 0x80),
-            "takes_behind": w >> 16}
+            "v2": v2, "take_ready": bool(w & (0x100 if v2 else 0x40)),
+            "take_stereo": bool(w & 0x200) if v2 else None,
+            "in1": bool(w & 0x400) if v2 else None, "in2": bool(w & 0x800) if v2 else None,
+            "stereo_mode": bool(w & 0x1000) if v2 else None, "held": bool(w & 0x2000),
+            "rec_waiting": bool(w & 0x4000), "takes_behind": w >> 16}
+
+
+def take_plan_text(rs):
+    """The take REC_START records and why (v2 rec_state), for the log."""
+    if not rs or not rs["v2"]:
+        return "take plan unknown (rec_state before s18)"
+    jacks = "+".join(n for n, on in (("In 1", rs["in1"]), ("In 2", rs["in2"])) if on) or "none"
+    return (f"{'stereo' if rs['stereo_mode'] else 'dual mono'} mode, plugged: {jacks}: "
+            f"{'stereo' if rs['take_stereo'] else 'mono'} takes")
 
 # perf commands (main.cpp PERF_CMD_*)
 PLAY, STOP, REC_START, REC_STOP, TOUCH = 1, 2, 3, 4, 5
@@ -210,7 +229,10 @@ class Card:
         r = {"io_pct": 100.0 * io / max(loop, 1), "io_max_us": mx,
              "idle_call_us": mn, "iters": n, "seek_underruns": w[5:11]}
         if len(w) >= 19:  # since s12: cuts faded out, silent until core 1 hands them over
-            r.update(seek_waits=w[11:17], seek_wait_episodes=w[17], seek_wait_max=w[18])
+            # since s19 the longest wait's high half counts wraps faded for a late
+            # wrap preview (mlr.c wrap_fade_check; 0 before)
+            r.update(seek_waits=w[11:17], seek_wait_episodes=w[17], seek_wait_max=w[18] & 0xFFFF,
+                     wrap_fades=w[18] >> 16)
         if len(w) >= 20:  # since s14: cuts serve_seeks left pending for a ring due a refill
             r.update(seek_yields=w[19])
         return r

@@ -49,9 +49,10 @@ static uint64_t sim_us_x1000;  /* simulated time, ns */
 
 uint32_t mlr_sim_pcm_underruns[6];
 void (*mlr_sim_fill_hook)(int t, uint32_t i);
+int (*mlr_sim_preview_hold)(int t);
 uint32_t mlr_sim_seek_waits[6], mlr_sim_seek_wait_episodes, mlr_sim_seek_wait_max, mlr_sim_seek_wait_run[6];
 uint32_t mlr_sim_rec_page_drops;
-uint32_t mlr_sim_seek_yields;
+uint32_t mlr_sim_seek_yields, mlr_sim_wrap_fades;
 uint32_t mlr_sim_erase_forced;
 uint32_t mlr_sim_takes_behind;
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
@@ -207,6 +208,9 @@ static int16_t q12(int16_t x) { return (int16_t)((int32_t)(pcm12_from16(x) << 20
 #define TAKE_WAIT_MS 2000u
 #define TAKE_WAIT_STEREO_MS 3000u
 #define TAKE_WAIT_PLAIN_STEREO_MS 9000u
+/* mlr_take_soon to mlr_take_ready: the erase block in flight (64 KB:
+ * ~290 ms on the card, as the sim times it less) */
+#define TAKE_SOON_MS 400u
 static int scenario_takes(const char *scenario, const int16_t *in, long n, uint32_t ch)
 {
 	(void)scenario;
@@ -219,14 +223,16 @@ static int scenario_takes(const char *scenario, const int16_t *in, long n, uint3
 	uint64_t t0 = sim_us_x1000;
 	while (!mlr_spare_ready()) tick();
 	printf("boot: spare ready after %u ms\n", (unsigned)((sim_us_x1000 - t0) / 1000000u));
-	uint32_t wait_max = 0, waits = 0;
+	uint32_t wait_max = 0, waits = 0, soon_max = 0;
 	int bad = 0;
 	for (int round = 0; round < 2; round++) {
 		for (int t = 1; t < 6; t++) {
-			uint64_t w0 = sim_us_x1000;
+			uint64_t w0 = sim_us_x1000, s0 = 0;
 			long k = 0;
 			while (mlr_rec_track != t) {
 				if (sim_us_x1000 - w0 > 60000000000ull) { printf("take on track %d never started\n", t + 1); return 3; }
+				if (!s0 && !mlr_flushing && mlr_take_soon(ch)) s0 = sim_us_x1000;
+				if (s0 && !mlr_take_soon(ch)) { printf("track %d: mlr_take_soon went false again\n", t + 1); bad = 1; }
 				if (!mlr_flushing) mlr_start_record_ch(t, ch);
 				if (mlr_rec_track == t) break;
 				int16_t r;
@@ -236,7 +242,10 @@ static int scenario_takes(const char *scenario, const int16_t *in, long n, uint3
 			uint32_t w = (uint32_t)((sim_us_x1000 - w0) / 1000000u);
 			if (w > wait_max) wait_max = w;
 			waits += w;
-			printf("round %d track %d: started after %u ms\n", round + 1, t + 1, w);
+			uint32_t ws = s0 ? (uint32_t)((sim_us_x1000 - s0) / 1000000u) : 0u;
+			if (ws > soon_max) soon_max = ws;
+			if (ws > TAKE_SOON_MS) bad = 1;
+			printf("round %d track %d: started after %u ms (%u after mlr_take_soon)\n", round + 1, t + 1, w, ws);
 			if (w > (ch == 1u ? TAKE_WAIT_MS : MLR_ERASE_SUSPEND ? TAKE_WAIT_STEREO_MS : TAKE_WAIT_PLAIN_STEREO_MS)) bad = 1;
 			long gap = (long)MLR_SAMPLE_RATE_HZ * TAKE_GAP_MS / 1000;
 			for (k = 0; k < len + gap; k++) {
@@ -273,8 +282,9 @@ static int scenario_takes(const char *scenario, const int16_t *in, long n, uint3
 	uint32_t ur = 0;
 	for (int t = 0; t < 6; t++) ur += mlr_sim_pcm_underruns[t];
 	if (mism || ur || mlr_sim_rec_page_drops) bad = 1;
-	printf("takes of %ld %s frames: start wait max %u ms, total %u ms (%u behind the erase); %ld mismatches, "
-	       "underruns %u, page drops %u", len, ch > 1u ? "stereo" : "mono", wait_max, waits, mlr_sim_takes_behind,
+	printf("takes of %ld %s frames: start wait max %u ms (after mlr_take_soon %u), total %u ms (%u behind the erase); "
+	       "%ld mismatches, underruns %u, page drops %u", len, ch > 1u ? "stereo" : "mono", wait_max, soon_max, waits,
+	       mlr_sim_takes_behind,
 	       mism, ur, mlr_sim_rec_page_drops);
 #if MLR_ERASE_SUSPEND
 	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
@@ -739,6 +749,55 @@ static int scenario_replay(void)
 	return bad ? 3 : 0;
 }
 
+
+/* wraps: track 1 loops a short stretch (columns a..b), then the whole take,
+ * then plays it with a cut every 2500 frames, at each speed, both
+ * directions, filter open; out.raw gets the output, checked for clicks by
+ * tools/sim/wraps.py. One condition per WRAPS_FRAMES, listed on stderr
+ * ("cond <first frame> <speed> <reverse> <a> <b>", a = -1: the cuts).
+ * wrapslate: the same with core 1 late to the wrap previews: its loop
+ * outside mlr_io_task takes SIM_LOOP_US (5 ms here unless set, the flash
+ * latency model on) and it gets to a preview only in the first ms of every
+ * WRAPS_LATE_MS (preview_hold). A slower loop all round would underrun the
+ * 4x rings first. The preview of a short loop then often isn't ready when
+ * the wrap comes, which fades out and in (mlr.c wrap_fade_check) instead
+ * of crossfading. Prints the wraps faded so on stdout. */
+#define WRAPS_LATE_MS 25u
+static int wraps_preview_hold(int t)
+{
+	(void)t;
+	return (time_us_32() / 1000u) % WRAPS_LATE_MS != 0;
+}
+
+#define WRAPS_FRAMES (MLR_SAMPLE_RATE_HZ * 6u / 10u)
+static int scenario_wraps(FILE *fo)
+{
+	static const uint16_t speeds[] = { 256, 512, 1024, 384, 128, 64, 300, 200 };
+	/* { -1, -1 }: no loop, a cut every 2500 frames */
+	static const int loops[][2] = { { 8, 9 }, { 3, 3 }, { 0, 15 }, { -1, -1 } };
+	mlr_set_lpf_pos(0, (uint32_t)MLR_LPF_OPEN << 20);
+	long at = 0;
+	for (size_t l = 0; l < sizeof loops / sizeof loops[0]; l++)
+		for (int rev = 0; rev < 2; rev++)
+			for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+				mlr_set_speed_frac_nondeclick(0, speeds[s]);
+				mlr_set_reverse(0, rev != 0);
+				if (loops[l][0] < 0 || (loops[l][0] == 0 && loops[l][1] == 15)) mlr_clear_loop(0);
+				else mlr_set_loop(0, loops[l][0], loops[l][1]);
+				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, loops[l][0], loops[l][1]);
+				for (uint32_t i = 0; i < WRAPS_FRAMES; i++, at++) {
+					if (loops[l][0] < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					int16_t r, lft = mlr_play_mix_dual(&r);
+					int16_t lr[2] = { lft, r };
+					fwrite(lr, 2, 2, fo);
+					tick();
+				}
+			}
+	fclose(fo);
+	printf("wrap fades %u, underruns %u\n", mlr_sim_wrap_fades, mlr_sim_pcm_underruns[0]);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 4) { fprintf(stderr, "usage: sim <scenario> <in.raw> <out.raw>\n"); return 1; }
@@ -769,16 +828,17 @@ int main(int argc, char **argv)
 	bool rcl = !strcmp(scenario, "recalls") || !strcmp(scenario, "stereorecalls");
 	bool rush = !strcmp(scenario, "seekrush") || !strcmp(scenario, "stereoseekrush");
 	bool race = !strcmp(scenario, "seekrace");
+	bool wlate = !strcmp(scenario, "wrapslate");
 	bool replay = !strcmp(scenario, "replayrush") || !strcmp(scenario, "stereoreplayrush");
 	bool odrush = !strcmp(scenario, "odrush") || !strcmp(scenario, "stereoodrush");
 	if (!strcmp(scenario, "stereolat") || strstr(scenario, "lat") || worst || od4x || strstr(scenario, "short") ||
-	    odlong || odnow || cutf || takes || rcl || rush || race || replay || odrush) {
+	    odlong || odnow || cutf || takes || rcl || rush || race || replay || odrush || wlate) {
 		lat = 1;
 		prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) :
 		                     worst ? (st ? 1200u : 2500u) : 0u);
 		erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 0u);
 		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) :
-		                      odrush ? OD_RUSH_LOOP_US : 50u);
+		                      odrush ? OD_RUSH_LOOP_US : wlate ? 5000u : 50u);
 		if (getenv("SIM_READ_NS")) read_ns = (uint64_t)atol(getenv("SIM_READ_NS"));
 	}
 
@@ -830,6 +890,8 @@ int main(int argc, char **argv)
 	 * track 1 (its channel), a settings save, a take on track 6 (its old
 	 * slot erased while the rest play on). No underrun allowed. */
 	if (race) return scenario_race();
+	if (wlate) mlr_sim_preview_hold = wraps_preview_hold;
+	if (!strcmp(scenario, "wraps") || wlate) return scenario_wraps(fo);
 	if (cutf || rcl || rush || replay || odrush) {
 		for (int t = 1; t < 6; t++) {
 			while (!mlr_spare_ready() || mlr_flushing) tick();

@@ -59,6 +59,21 @@ tracks.
   (`RECORD_REARM_DELAY_SAMPLES`), like the armed key's flicker; before
   that, the resends covered the delay. Firmware without `rec_state` gets
   the old fixed wait and no take checks.
+- Since s18 (`rec_state` bit 15 set) bit 8 says the take REC_START records
+  may start, by the card's own REC_START test, and bits 9-14 say what
+  that take is: stereo or mono, In 1 / In 2 plugged (jack detect), stereo
+  input mode, held off (overdub session, record limit), a REC_START
+  waiting. REC_START then takes the take even while a 32 / 64 KB block of
+  the spare's erase is still in flight (`mlr_take_soon`), and starts it
+  when the block is done (up to ~0.3 s): before, the take bits were true
+  only near the end of each block, so a REC_START sent after them mostly
+  landed in the next block and was refused (card runs 8, 9: up to 10
+  refusals a take; with two polls in a row required, run 9's `take_wait`
+  missed those short windows and waited 1-2.4 s). `take_wait` polls bit 8
+  and logs the take plan; the flash stage checks `rec_busy` is 0; stereo
+  takes are held to `take_wait_stereo_max_s` (3 s) as they wait for more
+  of the erase. Pulse In 2 on the card does the same: a rising edge while
+  the take may not start yet starts it once it may, while the gate is high.
 - PAN 6 is centre, LPF slot 4 is open, PLAY argument 3 is 1x.
 - Overruns are not a failure in 2.0 (block rendering makes long calls). Real
   output dropouts show in `cycles()` `defer_underruns` and

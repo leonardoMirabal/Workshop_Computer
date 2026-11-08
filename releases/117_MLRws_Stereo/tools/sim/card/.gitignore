@@ -1,0 +1,6 @@
+card
+card2
+obj/
+obj2/
+*.dSYM/
+!Makefile

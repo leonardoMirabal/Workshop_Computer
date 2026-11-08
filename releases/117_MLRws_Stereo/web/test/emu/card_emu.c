@@ -47,7 +47,8 @@ uint64_t time_us_64(void) { return emu_ns / 1000u; }
 /* tools/sim's counters (sim_counters.h); nothing reads them here */
 uint32_t mlr_sim_pcm_underruns[6];
 uint32_t mlr_sim_seek_waits[6], mlr_sim_seek_wait_episodes, mlr_sim_seek_wait_max, mlr_sim_seek_wait_run[6];
-uint32_t mlr_sim_seek_yields;
+uint32_t mlr_sim_seek_yields, mlr_sim_wrap_fades;
+int (*mlr_sim_preview_hold)(int t);
 uint32_t mlr_sim_rec_page_drops, mlr_sim_erase_forced, mlr_sim_takes_behind;
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;

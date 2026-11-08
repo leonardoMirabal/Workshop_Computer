@@ -99,6 +99,8 @@ LIMITS = {
     "flash.headers_changed": ("==", 12, "takes (6 tracks x 2) whose header changed"),
     "flash.answered": ("==", 12, "takes after which the card answered counters"),
     "flash.takes_started": ("==", 12, "takes the card started on REC_START once it said a take may start"),
+    "*.take_wait_stereo_max_s": ("<=", 3.0, "longest wait for a stereo take to be allowed to start (rec_state), s"),
+    "flash.rec_busy": ("<=", 0, "REC_STARTs refused as busy after the card said the take may start (s18 on)"),
     "flash.take_wait_max_s": ("<=", 2.0, "after a 6.2 s mono take: REC_STOP until the next take may start "
                                           "(landed, re-arm delay over, spare erased far enough to write behind it), s"),
 
@@ -122,7 +124,9 @@ LIMITS = {
     "monkey.failure": ("==", None, "monkey run ended without a failure"),
 }
 
-DRY_FAILS = ["connect", "monitor", "tracks", "quality", "flash", "overdub", "cpu", "monkey"]
+# take: one REC_START refused for 3 s while rec_state says a mono take may
+# start (card run 8: the firmware asked the spare for a stereo take's erase)
+DRY_FAILS = ["connect", "monitor", "tracks", "quality", "flash", "overdub", "cpu", "monkey", "take"]
 
 
 # ------------------------------------------------------------------ analysis
@@ -353,6 +357,8 @@ class FakeCard:
         self.k = {n: 0 for n in rig.COUNTER_NAMES}
         self.k.update(layout=1, sample_rate=24000 if "connect" in self.fails else rate)
         self.ready_at = 0.0            # a new take may start from then (the spare's erase)
+        self.refuse_until = 0.0        # injected (take): REC_START refused until then, rec_state ready
+        self.stops = 0
         self.od_mode, self.dub = False, 1.0
         self.od = None                 # overdub session: track, REC_START sample
 
@@ -434,7 +440,7 @@ class FakeCard:
         elif op == STOP:
             self._stop(track)
         elif op == REC_START:
-            if self.rec or self.clock.now() < self.ready_at:
+            if self.rec or self.clock.now() < max(self.ready_at, self.refuse_until):
                 self.k["rec_busy"] += 1        # busy: ignored, like the card
             else:
                 self._stop(track)
@@ -445,6 +451,9 @@ class FakeCard:
             # 48 KB/s of mono; injected: a slow erase
             secs = (self._i() - i0) / FS
             self.ready_at = self.clock.now() + (secs * 0.6 if "flash" in self.fails else secs * 0.2)
+            self.stops += secs > 6.0                         # the flash stage's 6.2 s takes
+            if "take" in self.fails and self.stops == 7 and secs > 6.0:   # its round 2 t1
+                self.refuse_until = self.ready_at + 3.0
             lead = FS // 20
             x = sosfilt(self.IN_SOS, self.bus.get(i0 - lead, self._i() - i0 + lead))[lead:]
             take = 0.7 * x + 10 ** (-82 / 20) * self.rng.standard_normal(len(x))
@@ -478,7 +487,11 @@ class FakeCard:
         self.k["samples"] = int(self.clock.now() * self.k["sample_rate"])
         rt = self.od[0] if self.od else next(iter(self.rec), -1)
         ready = not self.rec and not self.od and self.clock.now() >= self.ready_at
-        self.k["rec_state"] = (rt + 1) | (0x20 | 0x40 | 0x80 if ready else 0)
+        stereo = ready and self.clock.now() >= self.refuse_until
+        # v2: In 2 plugged in stereo mode, mono takes; bit 8 (REC_START's
+        # test) as the mono bit, so --dry-fail take refuses while it says ready
+        self.k["rec_state"] = ((rt + 1) | (0x20 | 0x40 | 0x100 if ready else 0) | (0x80 if stereo else 0) |
+                               0x800 | 0x1000 | 0x8000)
         self.k["overruns"] += 37             # 2.0: grows, not a failure
         if self.monkey_fail_at is not None and self.clock.now() > self.monkey_fail_at:
             self.k["rec_page_drops"] += 1
@@ -493,7 +506,8 @@ class FakeCard:
 
     def core1(self):
         return {"io_pct": 12.0, "io_max_us": 900, "idle_call_us": 3, "iters": 1000, "seek_underruns": [0] * 6,
-                "seek_waits": [0] * 6, "seek_wait_episodes": 0, "seek_wait_max": 0, "seek_yields": 0}
+                "seek_waits": [0] * 6, "seek_wait_episodes": 0, "seek_wait_max": 0, "seek_yields": 0,
+                "wrap_fades": 0}
 
     def verify_last(self):
         return dict(off=0, diff=0, blank=0, extra=0, sum_before=0, sum_after=0)
@@ -629,39 +643,73 @@ class Session:
     def take_wait(self):
         """Wait until the card says a mono take may start (rec_state: no
         take running, landed, spare erased far enough; from s9 on also the
-        0.5 s re-arm delay after the flush). Seconds waited
-        (TAKE_WAIT_GIVE_UP + 1 if it never did); None if the firmware
-        doesn't report it (then wait TAKE_GAP instead)."""
+        0.5 s re-arm delay after the flush). Two polls in a row must say so:
+        between core 1 ending a flush and core 0's next control tick
+        noticing it (and starting the re-arm delay) one poll can read
+        ready. Seconds waited (TAKE_WAIT_GIVE_UP + 1 if it never did); None
+        if the firmware doesn't report it (then wait TAKE_GAP instead)."""
         t0 = self.clock.now()
+        seen = 0
         while True:
             rs = rig.rec_state(self.counters())
             if rs is None:
                 self.card.idle(TAKE_GAP)
                 return None
             waited = self.clock.now() - t0
-            if rs["take_ready_mono"] and not rs["flushing"] and rs["rec_track"] < 0:
+            seen = seen + 1 if rs["take_ready"] and not rs["flushing"] and rs["rec_track"] < 0 else 0
+            if seen >= 2:
+                self.note_plan(rs)
                 return waited
             if waited > TAKE_WAIT_GIVE_UP:
                 return TAKE_WAIT_GIVE_UP + 1
             self.card.idle(0.02)
+
+    @staticmethod
+    def rs_text(rs):
+        """A rec_state snapshot, for the log."""
+        return (f"rec_track {rs['rec_track'] + 1 if rs['rec_track'] >= 0 else '-'} "
+                f"flushing {int(rs['flushing'])} spare_ready {int(rs['spare_ready'])} "
+                f"take_ready mono {int(rs['take_ready_mono'])} stereo {int(rs['take_ready_stereo'])} "
+                f"takes_behind {rs['takes_behind']}"
+                + (f" take_ready {int(rs['take_ready'])} waiting {int(rs['rec_waiting'])} "
+                   f"held {int(rs['held'])}; {rig.take_plan_text(rs)}" if rs["v2"] else ""))
 
     def rec_start(self, track):
         """REC_START, confirmed through rec_state (the card ignores it while
         busy): resent for up to 2 s. main.cpp also holds record starts off
         for 0.5 s after a take's flush (RECORD_REARM_DELAY_SAMPLES), which
         rec_state shows from s9 on (take_wait covers it), not before. True
-        started, False not, None the firmware doesn't say."""
+        started, False not (logged: the card's rec_state then and the
+        REC_STARTs it refused as busy), None the firmware doesn't say."""
         t0 = self.clock.now()
+        k0 = self.counters()
+        sends, rs, k = 0, None, None
         while self.clock.now() - t0 < 2.0:
             self.cmd(REC_START, track)
+            sends += 1
             for _ in range(5):
-                rs = rig.rec_state(self.counters())
+                k = self.counters()
+                rs = rig.rec_state(k)
                 if rs is None:
                     return None
                 if rs["rec_track"] == track:
                     return True
                 self.card.idle(0.02)
+        busy = (k["rec_busy"] - k0["rec_busy"]) if k and k0 and "rec_busy" in k0 else None
+        self.log(f"  take on t{track + 1} not started: {sends} REC_START in 2 s, {busy} refused busy; "
+                 + (self.rs_text(rs) if rs else "no rec_state"))
         return False
+
+    def note_plan(self, rs):
+        """The take the card will record (v2 rec_state): logged when it
+        changes, stereo takes counted for take_checks."""
+        if not rs["v2"]:
+            return
+        plan = rig.take_plan_text(rs)
+        if plan != self.st.get("take_plan"):
+            self.log(f"  {plan}")
+            self.st["take_plan"] = plan
+        self.st["takes_stereo"] = self.st.get("takes_stereo", 0) + rs["take_stereo"]
 
     def note_take(self, wait, started):
         """Collect a take's wait and start for take_checks."""
@@ -680,7 +728,13 @@ class Session:
             return
         self.measure(take_waits_s=tw)
         self.check("takes_started", self.st.get("takes_started", 0))
-        self.check("take_wait_max_s", round(max(tw), 3), f"mean {sum(tw) / len(tw):.2f} s over {len(tw)}")
+        # a stereo take waits for more of the spare's erase (~60 % of the
+        # old take, mlr.c take_admit) than a mono one
+        stereo = self.st.get("takes_stereo", 0)
+        if "take_plan" in self.st:
+            self.measure(take_plan=self.st["take_plan"], takes_stereo=stereo)
+        self.check("take_wait_stereo_max_s" if stereo else "take_wait_max_s", round(max(tw), 3),
+                   f"mean {sum(tw) / len(tw):.2f} s over {len(tw)}" + (f", {stereo} stereo" if stereo else ""))
 
     def wait_flush(self, limit=60.0):
         """Wait while the card flushes (rec_state), up to limit seconds;
@@ -899,6 +953,7 @@ class Session:
         changed = answered = 0
         rows = []
         before = self.headers()
+        kp = k0
         with self.audio.tone_stream():
             for rnd in range(2):
                 for t in range(6):
@@ -925,11 +980,17 @@ class Session:
                                    erase_max_us=k["flash_erase_max_us"])
                         if k["flash_verify_retries"] > k0["flash_verify_retries"]:
                             row["verify_last"] = self.card.verify_last()
+                        if "rec_busy" in k:
+                            # REC_STARTs refused as busy since the last take
+                            # (0 when rec_state's take bit matches the card)
+                            row["rec_busy"] = k["rec_busy"] - kp["rec_busy"]
+                        kp = k
                     rows.append(row)
                     self.log(f"  round {rnd + 1} t{t + 1}: " + ("NO REPLY" if not k else
                              f"retries {row['flash_verify_retries']} failures {row['flash_verify_failures']} "
                              f"drops {row['rec_page_drops']} ring_max {row['page_ring_max']} "
                              f"prog_max {row['prog_max_us']} us erase_max {row['erase_max_us']} us"
+                             + (f" busy {row['rec_busy']}" if row.get("rec_busy") else "")
                              + ("" if wait is None else f" next take after {wait:.2f} s")
                              + ("" if started is not False else " NOT STARTED")
                              + f"{'' if ch else ' header UNCHANGED'}"))
@@ -946,6 +1007,10 @@ class Session:
         rs = rig.rec_state(k1)
         if rs:
             self.measure(takes_behind=rs["takes_behind"], rec_busy=k1["rec_busy"] - k0["rec_busy"])
+            if rs["v2"]:
+                # REC_START takes what rec_state bit 8 says (it waits for
+                # the erase block in flight): none refused
+                self.check("rec_busy", k1["rec_busy"] - k0["rec_busy"])
         self.take_checks()
 
     def s_overdub(self):
@@ -1118,6 +1183,9 @@ class Session:
         self.measure(seed=seed, actions=m.n_actions, seconds=round(m.t(), 1),
                      warnings=m.n_warn + check.warnings, log=os.path.join(mdir, "actions.jsonl"),
                      clicks_isolated=check.clicks_isolated, clicks_at_keys=check.clicks_expected,
+                     clicks_keeping_time=check.clicks_periodic, clicks_in_patterns=check.clicks_pattern,
+                     smooth_changes=check.clicks_smooth, cluster_parts=check.clicks_cluster,
+                     clicks_on_loud_crests=check.clicks_knee,
                      content_changes=check.changes)
         self.log(f"  audio: {check.summary()}")
         self.check("failure", failure)
@@ -1240,7 +1308,7 @@ def main(argv=None):
     ap.add_argument("--no-cycle", action="store_true", help="connect without waiting for a power cycle")
     ap.add_argument("--save-audio", action="store_true", help="save every capture as .npy")
     ap.add_argument("--dry-run", action="store_true", help="fake card and audio, virtual time")
-    ap.add_argument("--dry-fail", action="append", choices=DRY_FAILS, help="dry run: break this stage")
+    ap.add_argument("--dry-fail", action="append", choices=DRY_FAILS, help="dry run: break this stage (take: a REC_START refused while rec_state says ready)")
     ap.add_argument("--runs-dir", default=os.path.join(HERE, "runs"))
     a = ap.parse_args(argv)
 
