@@ -961,9 +961,7 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 			tr->seek_target_live = false;
 			__dmb();
 		}
-		tr->seek_xfade_active = false;
 		tr->xfade_seam_fade = 0;
-		tr->seek_preview_count = 0;
 		tr->pcm.r = tr->seek_handoff_r;
 		tr->playhead = tr->seek_handoff_playhead;
 		tr->speed_accum = tr->seek_handoff_speed_accum;
@@ -973,6 +971,13 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 		}
 		tr->last_pcm[0] = tr->seek_preview[count - 1u];
 		tr->interp_prev[0] = tr->last_pcm[0];
+		tr->seek_preview_count = 0;
+		/* Last: a seek asked for during the crossfade waits for its end
+		 * (serve_seeks), then core 1 reads the ring indices and writes
+		 * the handoff fields and the preview. Cleared first, it could read
+		 * the old place's pcm.r, or have them overwritten after it. */
+		__dmb();
+		tr->seek_xfade_active = false;
 		transition_update_track_state(tr);
 	}
 
@@ -5601,7 +5606,7 @@ static bool copy_begin_next_track(void)
  * running in between. Back to back (~56 ms) they outlasted the erase guard
  * and a 4x ring. Until page 0 is in the target reads as no track; nothing
  * reads its keyframes meanwhile (it is not playing). */
-static void copy_hdr_build_and_erase(void)
+static void __attribute__((noinline)) MLR_COLD_FUNC copy_hdr_build_and_erase(void)  /* core 1, in flash: once a copy */
 {
 	memset(hdr_staging, 0xFF, MLR_SECTOR_SIZE);
 	mlr_track_header_t *hdr = (mlr_track_header_t *)hdr_staging;
@@ -5621,14 +5626,14 @@ static void copy_hdr_build_and_erase(void)
 }
 
 /* Program the copy target's next header page; true once it is complete. */
-static bool copy_hdr_program_page(void)
+static bool __attribute__((noinline)) MLR_COLD_FUNC copy_hdr_program_page(void)  /* core 1, in flash */
 {
 	uint32_t page = (uint32_t)--copy_hdr_pages * MLR_PAGE_SIZE;
 	PERF_FLASH_PROGRAM(track_hdr_flash_off(copy_dst_track) + page, &hdr_staging[page], MLR_PAGE_SIZE);
 	return copy_hdr_pages == 0;
 }
 
-static void copy_finish_track(void)
+static void __attribute__((noinline)) MLR_COLD_FUNC copy_finish_track(void)  /* core 1, in flash: once a copy */
 {
 	mlr_track_t *src = &mlr_tracks[copy_src_track];
 	mlr_track_t *dst = &mlr_tracks[copy_dst_track];
