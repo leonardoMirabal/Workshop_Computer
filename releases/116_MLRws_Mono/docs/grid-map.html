@@ -125,7 +125,7 @@ tr:last-child td{border-bottom:0}
         <tr><th>Setting</th><th>How</th><th>Values</th></tr>
         <tr><td>Input monitor</td><td>Row 0, col 15 (16-wide). 8×8: hold DELETE + REC page key</td><td>Lit = on: In 1 + In 2 summed on both outputs, armed or not. Dim = off. Default on. The REC key confirms: 3 quick flashes = on, 1 long = off.</td></tr>
         <tr><td>Record flow</td><td>Row 0, col 2</td><td>Lit = Direct (tap records). Dim = Switch (arm + switch). Default Direct.</td></tr>
-        <tr><td>Record mode</td><td>Row 0, col 3 (16-wide)</td><td>Dim = Replace. Lit = Overdub (layer onto the track's audio). Default Replace.</td></tr>
+        <tr><td>Record mode</td><td>Row 0, col 3 (16-wide)</td><td>Dim = Replace (the other side's arm key on a track with audio overdubs it). Lit = Overdub (layer onto the track's audio). Default Replace.</td></tr>
         <tr><td>Track input and lane</td><td>REC arm keys</td><td>Every grid take records In 1 + In 2 summed (mono). The arm key picks the lane: col 0 = Out 1, col 1 = Out 2, both keys = both outputs.</td></tr>
       </table></div><p class="note">The settings are saved and survive power cycles. Patterns and recalls never change them. Scenes saved with Armed or Always monitor load as on; older scenes load in Direct flow once.</p></div>
 
@@ -224,7 +224,7 @@ tr:last-child td{border-bottom:0}
           "The REC key confirms each press: 3 quick flashes = on, 1 long = off."],
       v:["on (default)","off"]},
     mode:{t:"Record mode",g:"flow",n:1,d:"Replace or Overdub for the next take. Saved with your settings. 16-wide only.",
-      li:["Dim = Replace: a take records over the track's audio.",
+      li:["Dim = Replace: a take records over the track's audio. On a track with audio, the arm key of the side it doesn't play on overdubs it instead and moves it there, as in Overdub mode.",
           "Lit = Overdub: a take on a track with audio layers the input onto it while it plays, in whole-track passes from the start.",
           "Overdub needs 1× forward, no loop, and a track of at least 2 s. If not, the arm key flickers and nothing records.",
           "The REC mixer keys of the armed row set how loud the old audio is kept. A stop finishes the pass silently, then writes the track once."],
@@ -252,7 +252,7 @@ tr:last-child td{border-bottom:0}
           "DELETE + key: clear the track's audio."],
       v:["armed: slow flash","listening: double blink","recording: fast blink"]},
     armB:{t:"Arm · lane 2",g:"arm",d:"Col 1 (16-wide). Arms the track on lane 2: it records In 1 + In 2 summed <span class='badge'>new</span> and plays (and monitors) on Out 2 only.",
-      li:["Same as col 0, for Out 2.","Hold one arm key and press the other: both outputs (A+B, pan ignored).","Hard-panned track, Switch flow: a press on the other side's key hops the pan across.","Hold both arm keys with nothing armed (switch Middle): pan mode."]},
+      li:["Same as col 0, for Out 2.","Hold one arm key and press the other: both outputs (A+B, pan ignored).","Replace mode, track with audio on the other side: this key overdubs it and moves it here (as in Overdub mode); its own side's key replaces.","Hard-panned track, Switch flow: a press on the other side's key hops the pan across.","Hold both arm keys with nothing armed (switch Middle): pan mode."]},
     arm8:{t:"Arm",g:"arm",d:"Col 0 on 8×8. Records In 1 + In 2 summed <span class='badge'>new</span>.",
       li:["Direct flow (default): tap records or listens, as on 16-wide <span class='badge'>new</span>. Switch flow: tap to arm, switch to record.","DELETE + key: clear the track's audio."]},
     mix:{t:"Mixer · Filter · Progress",g:"mix",d:"Cols 2–6 have three roles on 16-wide grids.",

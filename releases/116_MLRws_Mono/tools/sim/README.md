@@ -88,6 +88,15 @@ card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
   tone shows the lane (a test that measures the old audio's band then reads
   silence on both outputs whatever the pan). `PHASE=<s>` arms at another
   point in the loop.
+- `odreplacekey`: Replace mode, Direct flow, on a track with audio that plays
+  on Out 2: the other lane's arm key (col 0) overdubs it and moves it to
+  Out 1 with the old audio kept; then the lane's own key replaces it; then,
+  reversed, the other key is refused (four flickers, no take, the audio as
+  it was).
+
+A take's header write ends inside one `mlr_io_task()` call; the flush flag
+is held up until the modelled flash is done, so core 0 sees it as on a card
+(a Direct arm is dropped after its take only while the flag is up).
 
 ## Monkey (`monkey`)
 
