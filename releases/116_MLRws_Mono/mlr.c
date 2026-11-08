@@ -790,6 +790,9 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		tr->stop_pending = false;
 		tr->playing = true;
 		tr->seek_handoff_pending = false;
+		/* a stop's fade that ended waiting for this start stays silent
+		 * otherwise (the fade-out step only clears it while counting) */
+		if (tr->fade_out_active && tr->fade_out_count == 0) tr->fade_out_active = false;
 		tr->fade_in_count = MLR_FADE_SAMPLES;
 		transition_update_track_state(tr);
 	} else if (tr->seek_handoff_pending && !tr->seek_xfade_active) {
