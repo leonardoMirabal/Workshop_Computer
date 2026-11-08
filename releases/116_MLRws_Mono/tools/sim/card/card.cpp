@@ -17,6 +17,12 @@
  *              Out 1 when the overdub starts, 5. a tap on col 1 during the
  *              overdub moves it back to Out 2: the overdubbed tone and,
  *              unless the dub level is 0 %, the old audio.
+ *   odreplacekey  Replace mode, Direct flow: 1. the other lane's arm key on
+ *              a track with audio (on Out 2, armed with col 0) overdubs it
+ *              and moves it to Out 1, the old audio kept at the dub level;
+ *              2. the lane's own key (col 0) replaces it; 3. the other key
+ *              on a track that can't take an overdub (reversed) is refused
+ *              (the key flickers, no take, the audio as it was).
  *
  * Environment: DUB=<0..256> the saved dub level (q8; default the firmware's
  * 90 %). At 0 % the overdub pass replaces the old audio, so the old audio's
@@ -53,10 +59,23 @@ static void step()
 		card->sim.audio[0] = 0;
 	}
 	card->SimStep();
-	/* core 1: a few io passes per sample, none while a flash op runs */
+	/* core 1: a few io passes per sample, none while a flash op runs. A
+	 * write that ends inside one pass (a take's header) leaves the flush
+	 * flag up until the flash is done, as core 0 sees it on a card (core 1
+	 * blocked in the erase and program). */
 	const uint64_t dt = 1000000000ull / MLR_SAMPLE_RATE_HZ;
+	static bool flush_held;
+	bool flushing0 = mlr_flushing;
 	for (int i = 0; i < 4 && sim_flash_busy_ns == 0; i++) mlr_io_task();
+	if (flushing0 && !mlr_flushing && sim_flash_busy_ns > 0) {
+		mlr_flushing = true;
+		flush_held = true;
+	}
 	sim_flash_busy_ns = sim_flash_busy_ns > dt ? sim_flash_busy_ns - dt : 0;
+	if (flush_held && sim_flash_busy_ns == 0) {
+		mlr_flushing = false;
+		flush_held = false;
+	}
 	MLRCard::service_grid_redraw_core1();
 	outL.push_back(card->sim_out[0]);
 	outR.push_back(card->sim_out[1]);
@@ -97,9 +116,9 @@ static double band_db(const std::vector<int16_t> &v, double f, double s = 1.0)
 static void state(const char *tag)
 {
 	const mlr_track_t *t = &mlr_tracks[0];
-	printf("  %-18s track 1: pan %d (at %.2f) lane %u; overdub state %d track %d passes %u; armed %d\n",
+	printf("  %-18s track 1: pan %d (at %.2f) lane %u; overdub state %d track %d passes %u; armed %d rec %d playing %d len %lu\n",
 	       tag, t->pan, t->pan_pos / (double)(1 << 20), t->recorded_channel, (int)mlr_od_state,
-	       (int)mlr_od_track, mlr_sim_overdub_passes, card->rec_armed_track);
+	       (int)mlr_od_track, mlr_sim_overdub_passes, card->rec_armed_track, (int)mlr_rec_track, (int)t->playing, (unsigned long)t->length_samples);
 }
 
 static int bad;
@@ -169,6 +188,74 @@ static void odlanekey()
 	state("end");
 }
 
+/* Reset page params, monitor off, Direct flow on, Replace mode. */
+static void reset_direct_replace()
+{
+	idle(1.5);
+	key(DEL_X, DEL_Y, true); idle(5.6); key(DEL_X, DEL_Y, false); idle(1.0);
+	if (led(15, 0) >= 8) { tap(15, 0); idle(0.5); }
+	if (led(2, 0) < 8)   { tap(2, 0); idle(0.5); }
+	if (led(3, 0) >= 8)  { tap(3, 0); idle(0.5); }
+}
+
+static void odreplacekey()
+{
+	const double F1 = 1000.0, F2 = 700.0, FOD = 1500.0;
+	reset_direct_replace();
+	hold_delete_tap(0, 1);
+
+	/* a take on track 1, col 1: plays on Out 2 */
+	tap(1, 1); idle(0.4); tone_f = F1; tone_amp = 0.3; idle(3.2);
+	tap(1, 1); tone_amp = 0; idle(3.5);
+	check("0 take on col 1 -> Out 2", loud(band_db(outR, F1)) && quiet(band_db(outL, F1)), band_db(outR, F1));
+
+	/* 1. the other key (col 0): an overdub, the track moves to Out 1 */
+	uint32_t passes0 = mlr_sim_overdub_passes, commits0 = mlr_sim_overdub_commits;
+	tap(0, 1); tone_f = FOD; tone_amp = 0.1; idle(5.0);
+	state("step 1");
+	idle(1.0);
+	bool od = mlr_od_track == 0 && mlr_od_state != MLR_OD_IDLE;
+	check("1 col 0 in Replace mode -> overdub", od, (double)(mlr_sim_overdub_passes - passes0));
+	check("1 ... the old audio kept, on Out 1", loud(band_db(outL, F1)) && quiet(band_db(outR, F1)), band_db(outL, F1));
+	tap(0, 1); tone_amp = 0; idle(4.5);
+	state("step 1 stop");
+	check("1 ... committed once", mlr_sim_overdub_commits == commits0 + 1 && mlr_od_state == MLR_OD_IDLE,
+	      (double)(mlr_sim_overdub_commits - commits0));
+	idle(1.0);
+	check("1 ... afterwards old audio on Out 1", loud(band_db(outL, F1)) && quiet(band_db(outR, F1)), band_db(outL, F1));
+	check("1 ... and the overdub on Out 1", loud(band_db(outL, FOD)) && quiet(band_db(outR, FOD)) &&
+	      mlr_sim_overdub_passes > passes0, band_db(outL, FOD));
+
+	/* 2. the lane's own key (col 0) still replaces */
+	commits0 = mlr_sim_overdub_commits;
+	tap(0, 1); idle(0.4); tone_f = F2; tone_amp = 0.3; idle(3.2);
+	tap(0, 1); tone_amp = 0; idle(3.5);
+	state("step 2");
+	check("2 col 0 (own lane) -> replaced, old audio gone", quiet(band_db(outL, F1)) && quiet(band_db(outR, F1)) &&
+	      mlr_sim_overdub_commits == commits0, band_db(outL, F1));
+	check("2 ... new take on Out 1", loud(band_db(outL, F2)) && quiet(band_db(outR, F2)), band_db(outL, F2));
+
+	/* 3. reversed: the other key (col 1) is refused, never a take */
+	mlr_set_reverse(0, true);
+	idle(1.0);
+	commits0 = mlr_sim_overdub_commits;
+	key(1, 1, true); idle(0.03); key(1, 1, false);
+	bool flicker = false;
+	int takes = 0;
+	for (int i = 0; i < (int)(0.5 * MLR_SAMPLE_RATE_HZ); i++) {
+		step();
+		if (card->refuse_flash_track_ == 0 && card->refuse_flash_samples_remaining_ > 0) flicker = true;
+		if (mlr_rec_track >= 0) takes++;
+	}
+	tone_f = FOD; tone_amp = 0.3; idle(3.0); tone_amp = 0; idle(1.0);
+	state("step 3");
+	check("3 reversed, col 1 -> refused (flicker), no take", flicker && takes == 0 && mlr_rec_track < 0 &&
+	      card->rec_armed_track < 0, (double)takes);
+	check("3 ... audio as it was, on Out 1", loud(band_db(outL, F2)) && quiet(band_db(outR, F2)) &&
+	      quiet(band_db(outL, FOD)) && quiet(band_db(outR, FOD)), band_db(outL, F2));
+	mlr_set_reverse(0, false);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -180,6 +267,7 @@ int main(int argc, char **argv)
 	card->sim.knobs[ComputerCard::X] = 4095;
 	if (getenv("DUB")) mlr_dub_q8 = (uint16_t)atoi(getenv("DUB"));  /* as if saved */
 	if (!strcmp(argv[1], "odlanekey")) odlanekey();
+	else if (!strcmp(argv[1], "odreplacekey")) odreplacekey();
 	else { fprintf(stderr, "unknown scenario %s\n", argv[1]); return 1; }
 	printf("%s\n", bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;

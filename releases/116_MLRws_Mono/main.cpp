@@ -34,6 +34,9 @@
  *   (1x forward, no loop/rotation, >= 2 s); the old audio is kept at the
  *   dub level, which the REC mixer keys of the armed row set. A stop
  *   finishes the pass silently, then the track is written once.
+ *   Replace mode (16-wide): the arm key of the lane a track with audio
+ *   doesn't play on (col 0 = Out 1, col 1 = Out 2) overdubs it the same
+ *   way, moving it to that lane; its own lane's key replaces it.
  *
  * Knob Main      = master output volume
  * Audio In 1/2   = record source: grid takes record In 1 + In 2 summed
@@ -160,7 +163,7 @@ static void rig_reply(uint8_t hdr, const uint32_t *w, uint8_t n)
  * timer interrupt on core 0 records the interrupted PC every ~97 us, as
  * (pc - RAM base) / 4 in 16 bits (0xFFFF = outside RAM). The host maps the
  * samples to functions with the ELF symbol table (tools/rig/prof.py). */
-#define PROF_SAMPLES 2048u
+#define PROF_SAMPLES 1024u  /* 2048 left the 1.3.3 perf build 356 B short of RAM */
 #define PROF_PERIOD_US 97u
 static uint16_t prof_buf[PROF_SAMPLES];
 static volatile uint32_t prof_n = PROF_SAMPLES, prof_alarm[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
@@ -994,6 +997,11 @@ public:
 			monitor_flash_samples_remaining_--;
 		if (refuse_flash_samples_remaining_ > 0)
 			refuse_flash_samples_remaining_--;
+		/* The other-lane overdub lasts while its track is armed, recording or
+		 * overdubbing. */
+		if (lane_od_track_ >= 0 && rec_armed_track != lane_od_track_ &&
+		    mlr_rec_track != lane_od_track_ && mlr_od_track != lane_od_track_)
+			lane_od_track_ = -1;
 		PERF_UI_SECTION_END(1);
 
 		PERF_UI_SECTION_START(2);
@@ -1641,6 +1649,7 @@ private:
 	bool       delete_reset_fired_ = false;       /* require DELETE release before another reset */
 	uint32_t   monitor_flash_samples_remaining_ = 0;  /* REC key monitor on/off confirmation */
 	int        refuse_flash_track_ = -1;              /* overdub refused: flicker this arm key */
+	int        lane_od_track_ = -1;                   /* Replace mode: armed with the other lane's key (overdubs) */
 	uint32_t   refuse_flash_samples_remaining_ = 0;
 	uint16_t   mon_fade_frac_ = 0;   /* monitor fade-in envelope, 0..256 */
 	uint16_t   mon_vol_last_  = 256; /* last-known armed/rec track volume_frac */
@@ -2966,13 +2975,16 @@ private:
 				/* Hold one arm key, press the other: record In 1 + In 2. An
 				 * armed or recording row stays so (a punch-in started by the
 				 * first key switches to the sum); otherwise arm it below. */
+				pick_lane_od(track, column, true);
 				set_track_recorded_channel(track, MLR_CH_AB, !direct_take);
 				if (rec_armed_track == track || mlr_rec_track == track) return;
 			} else if (rec_armed_track == track && ch != MLR_CH_AB &&
 			           ch != (uint8_t)column) {
+				pick_lane_od(track, column, false);
 				set_track_recorded_channel(track, (uint8_t)column, true);
 				return;
 			} else if (rec_armed_track != track) {
+				pick_lane_od(track, column, false);
 				set_track_recorded_channel(track, (uint8_t)column, !direct_take);
 			}
 			/* Armed A+B (both keys lit): a tap on either key disarms below. */
@@ -3005,11 +3017,40 @@ private:
 	}
 
 	/* Overdub mode (16-wide only; 8x8 has no key for it and always
-	 * replaces): a take on a track with audio layers onto it. */
+	 * replaces): a take on a track with audio layers onto it. In Replace
+	 * mode too when the track was armed with the arm key of the lane it
+	 * doesn't play on (lane_od_track_): it overdubs, as in Overdub mode. */
 	bool overdub_applies(int track) const
 	{
-		return mlr_rec_overdub == MLR_REC_OVERDUB && !small_grid_ &&
+		return (mlr_rec_overdub == MLR_REC_OVERDUB || track == lane_od_track_) && !small_grid_ &&
 		       track >= 0 && mlr_tracks[track].has_content;
+	}
+
+	/* The lane (0 = Out 1, 1 = Out 2) a track with audio plays on: its pan's
+	 * side (the lane's when pan is off); -1 for A+B or a centred pan. */
+	int play_lane(int track) const
+	{
+		const mlr_track_t *tr = &mlr_tracks[track];
+		if (!tr->has_content || tr->recorded_channel == MLR_CH_AB) return -1;
+		if (!mlr_pan_enabled) return tr->recorded_channel;
+		return tr->pan < 0 ? 0 : tr->pan > 0 ? 1 : -1;
+	}
+
+	/* Replace mode, 16-wide: an arm key pressed on a track with audio (not
+	 * while its take runs). The other lane's key arms an overdub that moves
+	 * the track to that lane, as in Overdub mode; the lane's own key, or
+	 * both keys (A+B), a replacing take. */
+	void pick_lane_od(int track, int column, bool ab)
+	{
+		if (mlr_rec_overdub == MLR_REC_OVERDUB || mlr_rec_track == track) return;
+		int lane = play_lane(track);
+		bool od = !ab && lane >= 0 && column != lane;
+		if (od) {
+			lane_od_track_ = track;
+			mlr_tracks[track].lane_pan_pending = true;  /* the overdub start moves it */
+		} else if (lane_od_track_ == track) {
+			lane_od_track_ = -1;
+		}
 	}
 
 	/* REC page, 16-wide: this row's cols 2-6 set the dub level (Overdub

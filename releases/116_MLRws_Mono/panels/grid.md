@@ -67,7 +67,7 @@ The third key in the top row (col 2, on 16-wide and 8x8 grids) chooses how recor
 
 ### Record mode
 
-The fourth key in the top row (col 3, **16-wide grids only**) chooses what a recording does to a track that already has audio. **Dim = Replace**: the new recording replaces it (as in earlier versions). **Lit = Overdub**: the input is layered onto the track while it plays. See [Overdub](#overdub). One press toggles it, on either page. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. On 8x8 grids col 3 is Pattern 1, so there's no key for it and recording always replaces.
+The fourth key in the top row (col 3, **16-wide grids only**) chooses what a recording does to a track that already has audio. **Dim = Replace**: the new recording replaces it (as in earlier versions), except when you arm the track with the arm key of the other output (the side it doesn't play on): that recording is an overdub that moves the track to that side, as in Overdub mode. **Lit = Overdub**: the input is layered onto the track while it plays. See [Overdub](#overdub). One press toggles it, on either page. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. On 8x8 grids col 3 is Pattern 1, so there's no key for it and recording always replaces.
 
 ### Pattern looper
 
@@ -299,6 +299,8 @@ With the record flow key lit and the switch at **Middle**, the arm keys on the R
 
 With the [record mode](#record-mode) key lit (16-wide grids), any recording on a track that already has audio becomes an overdub: the track keeps playing and the input is layered onto it. Empty tracks record normally, including the Direct-flow level trigger.
 
+In Replace mode (the key dim), a track with audio armed with the arm key of the side it doesn't play on (col 0 = Audio Out 1, col 1 = Audio Out 2; for a track panned off centre, the side its pan leans to) also overdubs, exactly as below: the whole track moves to that side when the overdub starts, the dub level applies, and if the overdub can't start the key flickers four times and nothing is recorded (the audio is never replaced instead). The key of the side it plays on, both keys (A+B), and any key on an A+B or centred track still replace it. In Switch flow, with the switch in the middle, the other side's key on a hard-panned track still hops the pan instead of arming it.
+
 - **Start**: arm and move the switch (Switch flow), tap the arm key (Direct flow), use quick recording, or Pulse In 2. Arming doesn't stop the track. If the track is playing, the overdub starts at its next loop point (sample 0); the arm key flickers fast while it waits. If it's stopped, it starts playing from the beginning and the overdub starts at once. The arm key then blinks as for a recording.
 - **Passes**: each pass goes once through the whole track. While you keep recording, passes follow one another, each on top of the previous one.
 - **Stop**: as for a recording (the switch back to Middle, a tap in Direct flow, Pulse In 2 low, releasing a quick-record key, or disarming). The input is muted at once, and the rest of the pass is rewritten unchanged up to the loop point. Meanwhile the arm key swells slowly. At the loop point the card writes the track to flash. Playback carries on throughout.
@@ -310,4 +312,4 @@ With the [record mode](#record-mode) key lit (16-wide grids), any recording on a
 - **Sound**: each pass decodes and re-encodes the whole track, which adds a little noise (about −35 to −40 dB per pass). With a dub level below 100 % older layers fade, so the noise stays bounded; at 100 % it builds up slowly over many passes.
 - **Flash wear**: every pass rewrites the whole track in flash (one erase per 4 KB per pass). A 4 s loop overdubbed nonstop reaches the flash's rated 100,000 erases in about 110 hours; shorter loops wear faster. That's fine for overdubbing by hand, but don't leave it recording for days.
 - **Power loss**: the track's seek table is written once, at the end. If power is lost during an overdub, the audio is there, but cuts into it may sound wrong until the track is recorded or overdubbed again (playing it from the start is fine).
-- **Gridless** mode and 8x8 grids always replace.
+- **Gridless** mode and 8x8 grids always replace, whichever key.

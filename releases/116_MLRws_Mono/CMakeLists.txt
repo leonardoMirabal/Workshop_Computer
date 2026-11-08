@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.13)
 
 # Name of the firmware/UF2 produced.
 set(CARD_NAME "MLRws" CACHE STRING "ComputerCard firmware name (also the UF2 filename stem)")
-set(MLR_FIRMWARE_VERSION "1.3.2" CACHE STRING "MLRws firmware version reported to the sample-manager web app")
+set(MLR_FIRMWARE_VERSION "1.3.3" CACHE STRING "MLRws firmware version reported to the sample-manager web app")
 
 # USB serial stdio — OFF for this card (USB port is used for host mode).
 set(CARD_STDIO_USB OFF CACHE BOOL "Enable USB stdio")
@@ -135,7 +135,7 @@ endif()
 # Collect generated UF2 files in one place (in addition to the dev-env MAKEFILES helper).
 set(COMPUTERCARD_UF2_DIR "${CMAKE_CURRENT_LIST_DIR}/UF2" CACHE PATH "Directory to copy generated .uf2 files into")
 if(CARD_NAME STREQUAL "MLRws")
-	# Release name, e.g. MLRws-Mono-2MB-1.3.2.uf2
+	# Release name, e.g. MLRws-Mono-2MB-1.3.3.uf2
 	set(MLR_VERSIONED_UF2_NAME "MLRws-Mono-2MB-${MLR_FIRMWARE_VERSION}.uf2")
 else()
 	set(MLR_VERSIONED_UF2_NAME "${CARD_NAME}.${MLR_FIRMWARE_VERSION}.uf2")

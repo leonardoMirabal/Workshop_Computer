@@ -33,6 +33,29 @@ that ends early keeps the old codes and keyframes after that point.
   track overdubbed on lane 1 plays on Out 1 only), `odpankeep` (a pan set
   after the pick wins) and `odsame` (an overdub on the track's own lane
   keeps its pan).
+- `wraps`: a 1 kHz tone looped (two columns, the whole take) and cut every
+  2500 frames at eight speeds, both directions, filter open; `wraps.py
+  [sim] [-v]` records the tone, runs it and fails on a click (the tone's
+  second-difference residual over 0.06 of its amplitude; the designed
+  crossfades leave under 0.05). `wrapslate`: the same with core 1 late to
+  the wrap previews (one only in the first ms of every 200), so most wraps
+  have no crossfade ready and fade out to the seam and back in instead;
+  `wraps.py sim wrapslate` also needs at least one such faded wrap.
+- Seek scenarios, with core 1 timed (each frame a ring fill decodes takes
+  `SIM_FILL_NS`, 1000 unless set; its loop outside `mlr_io_task`
+  `SIM_LOOP_US`): `seekrace` (track 1 at 4x, a second cut 64 frames into
+  the first one's prime: no underrun, the second lands), `seekrush`
+  (tracks 2-6 recorded too, 4x/2x/3/2 both ways, changes on track 2 every
+  15-60 ms, a take on track 6), `replayrush` (bursts of recalls one event a
+  millisecond on six tracks, core 0 running on during core 1's fills: no
+  underrun, no `mlr_io_task` call over 40 ms). `SIM_SEED` picks the seed.
+- `odrush` (not in `test.py`): an overdub on track 1, six passes, while
+  tracks 2-6 play (three at 4x) and get a cut, loop or direction change
+  every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`
+  700). The in-place pass never overflows its page ring here; at 700-1000 ns
+  a decoded frame a 4x ring can run dry just after the commit, when the
+  header write (an erase and a 4 KB program, ~56 ms) follows the last
+  sector erase: the erase guard (50 ms) covers the erase, not both.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
@@ -65,6 +88,15 @@ card). `make -C card`, then `card/card <scenario>` (exit 3 on a failure);
   tone shows the lane (a test that measures the old audio's band then reads
   silence on both outputs whatever the pan). `PHASE=<s>` arms at another
   point in the loop.
+- `odreplacekey`: Replace mode, Direct flow, on a track with audio that plays
+  on Out 2: the other lane's arm key (col 0) overdubs it and moves it to
+  Out 1 with the old audio kept; then the lane's own key replaces it; then,
+  reversed, the other key is refused (four flickers, no take, the audio as
+  it was).
+
+A take's header write ends inside one `mlr_io_task()` call; the flush flag
+is held up until the modelled flash is done, so core 0 sees it as on a card
+(a Direct arm is dropped after its take only while the flag is up).
 
 ## Monkey (`monkey`)
 

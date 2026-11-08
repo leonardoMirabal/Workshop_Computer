@@ -10,7 +10,8 @@ import subprocess, sys, os, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__))
 RATE = int(os.environ.get("RATE", "24000"))
 SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall",
-        "lane", "lanemid", "odlane", "odlanearm", "odlaneab", "odpankeep", "odsame"]
+        "lane", "lanemid", "odlane", "odlanearm", "odlaneab", "odpankeep", "odsame",
+        "seekrace", "seekrush", "replayrush"]
 OPEN_MAX_DB = -40.0   # 6-bit ADPCM of a -14 dBFS signal: ~-44 dB
 
 subprocess.run(["make", "-s", "-C", here, f"RATE={RATE}", "sim"], check=True)
@@ -51,14 +52,25 @@ for s in SCEN:
         print(f"           {r.stderr.strip()}")
     bad += not ok
 
+# loop wraps and cuts at every speed, both directions: no click (wraps.py)
+for w in ("wraps", "wrapslate"):
+    r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, "sim"), w],
+                       capture_output=True, text=True, env={**os.environ, "RATE": str(RATE)})
+    print(f"{w:10s} {'ok' if r.returncode == 0 else 'FAIL'}")
+    for ln in r.stdout.strip().splitlines():
+        print(f"           {ln}")
+    bad += r.returncode != 0
+
 # The host card (card/): main.cpp's grid keys and record state machine around
 # the engine, the card's lane test key for key, with the default dub level
-# and with 0 % (the old audio gone: only the overdub shows the lane).
+# and with 0 % (the old audio gone: only the overdub shows the lane), and the
+# other lane's arm key in Replace mode (an overdub, never a replace).
 if RATE == 24000:
     subprocess.run(["make", "-s", "-C", os.path.join(here, "card"), "card"], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for name, env in (("odlanekey", {}), ("odlanekey dub 0", {"DUB": "0"})):
-        r = subprocess.run([os.path.join(here, "card", "card"), "odlanekey"], capture_output=True, text=True,
+    for name, scen, env in (("odlanekey", "odlanekey", {}), ("odlanekey dub 0", "odlanekey", {"DUB": "0"}),
+                            ("odreplacekey", "odreplacekey", {})):
+        r = subprocess.run([os.path.join(here, "card", "card"), scen], capture_output=True, text=True,
                            env={**os.environ, **env})
         ok = r.returncode == 0
         print(f"{name:10s} {'ok' if ok else 'FAIL'}")

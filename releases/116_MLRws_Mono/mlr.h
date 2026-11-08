@@ -303,6 +303,7 @@ typedef struct {
 	volatile bool     wrap_preview_ready;
 	volatile bool  fill_seek_pending;  /* set by cut, core 1 refills */
 	volatile bool     seek_handoff_pending;
+	volatile bool     seek_serving;     /* core 1 in handle_seek (fill_seek_pending already clear) */
 	uint16_t       volume_frac;         /* fixed 8.8: current (slewed)    */
 	uint16_t       volume_target;       /* fixed 8.8: target from slot    */
 	uint16_t       speed_frac;          /* fixed 8.8: effective playback */
@@ -359,6 +360,7 @@ typedef struct {
 	int16_t           seek_preview[MLR_SEEK_PREVIEW_SAMPLES * MLR_NUM_CHANNELS];
 	volatile uint16_t seek_preview_count;
 	bool              wrap_preview_reverse;
+	uint8_t           wrap_preview_accum;   /* speed_accum the preview was rendered from */
 	uint32_t          wrap_preview_start;
 	uint32_t          wrap_preview_end;
 	uint16_t          wrap_preview_speed_frac;
