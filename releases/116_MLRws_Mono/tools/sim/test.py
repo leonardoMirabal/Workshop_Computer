@@ -11,7 +11,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 RATE = int(os.environ.get("RATE", "24000"))
 SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall",
         "lane", "lanemid", "odlane", "odlanearm", "odlaneab", "odpankeep", "odsame",
-        "seekrace", "seekrush", "replayrush", "odhdr"]
+        "seekrace", "seekrush", "replayrush", "odhdr", "revxfade"]
 OPEN_MAX_DB = -40.0   # 6-bit ADPCM of a -14 dBFS signal: ~-44 dB
 
 subprocess.run(["make", "-s", "-C", here, f"RATE={RATE}", "sim"], check=True)

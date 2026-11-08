@@ -55,6 +55,10 @@ that ends early keeps the old codes and keyframes after that point.
   15-60 ms, a take on track 6), `replayrush` (bursts of recalls one event a
   millisecond on six tracks, core 0 running on during core 1's fills: no
   underrun, no `mlr_io_task` call over 40 ms). `SIM_SEED` picks the seed.
+- `revxfade`: a direction change asked for during a cut's crossfade, or
+  right after a cut core 1 hasn't served yet, lands at the cut's place,
+  not where the old place was (1x, 2x, 1/2x, 1.5x, each way; 1.3.3: all 16
+  landed back at the old place).
 - `odrush` (not in `test.py`): an overdub on track 1, six passes, while
   tracks 2-6 play (three at 4x) and get a cut, loop or direction change
   every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`

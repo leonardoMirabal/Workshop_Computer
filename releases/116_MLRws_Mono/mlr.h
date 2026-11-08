@@ -349,6 +349,8 @@ typedef struct {
 	volatile bool     seek_reverse_pending;
 	volatile bool     seek_reverse_target;
 	volatile bool     seek_start_pending;
+	volatile bool     seek_target_live;    /* core 0: a direction change asked for during a crossfade;
+	                                        * seek_target_sample is set where it hands over */
 
 	/* seek handoff (set by core 1, consumed by core 0) */
 	volatile uint32_t seek_handoff_r;

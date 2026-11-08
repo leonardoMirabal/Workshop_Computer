@@ -560,6 +560,54 @@ static int16_t od_in(long p)
  * 1000 a decoded frame), so the old place crosses its seam inside some of
  * the cuts' crossfades (counted on stdout: seam crossfades). */
 #define WRAPS_LATE_MS 200u
+/* revxfade: a direction change asked for during a cut's crossfade lands
+ * where playback is once the crossfade has handed over (the cut's place),
+ * not where the old place was when it was asked for. Track 1, no loop, at
+ * 1x, 2x, 1/2x and 1.5x, each way: cut to column 12 (or 4 in reverse), the
+ * direction flipped halfway through the crossfade, then 0.1 s: the
+ * playhead must be within 0.15 s (at the speed) of the cut's place. Then
+ * the same with the direction flipped right after the cut, before core 1
+ * has served it: the cut keeps its place. */
+static int scenario_revxfade(void)
+{
+	static const uint16_t speeds[] = { 256, 512, 128, 384 };
+	mlr_track_t *tr = &mlr_tracks[0];
+	uint32_t len = tr->length_samples;
+	int bad = 0;
+	for (int at_once = 0; at_once < 2; at_once++)
+	for (int rev = 0; rev < 2; rev++)
+		for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+			mlr_set_speed_frac_nondeclick(0, speeds[s]);
+			mlr_set_reverse(0, rev != 0);
+			int from = rev ? 13 : 2, to = rev ? 4 : 12;
+			mlr_cut(0, from);
+			for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 5; i++) play_tick();
+			uint32_t old_ph = tr->playhead;
+			mlr_cut(0, to);
+			uint32_t cut_at = (uint32_t)to * len / MLR_GRID_COLS + (rev ? len / MLR_GRID_COLS - 1u : 0u);
+			int waited = 0;
+			while (!at_once && !(tr->seek_xfade_active && tr->seek_xfade_pos >= MLR_SEEK_PREVIEW_SAMPLES / 2) &&
+			       waited < 4000) {
+				play_tick(); waited++;
+			}
+			bool in_xfade = at_once ? tr->fill_seek_pending : tr->seek_xfade_active;
+			uint32_t asked_ph = tr->playhead;
+			mlr_set_reverse(0, rev == 0);
+			for (int i = 0; i < (int)MLR_SAMPLE_RATE_HZ / 10; i++) play_tick();
+			uint32_t ph = tr->playhead;
+			uint32_t lim = (uint32_t)((uint64_t)MLR_SAMPLE_RATE_HZ * 15u / 100u * speeds[s] >> 8);
+			uint32_t dist = ph > cut_at ? ph - cut_at : cut_at - ph;
+			bool ok = in_xfade && dist <= lim && tr->reverse == (rev == 0) && !tr->fill_seek_pending;
+			printf("%s %.3fx %s: cut from %u to %u, flipped at %u (%s), now %u %s, %u from the cut's place (limit %u)\n",
+			       ok ? "ok  " : "FAIL", speeds[s] / 256.0, rev ? "rev" : "fwd", old_ph, cut_at, asked_ph,
+			       at_once ? (in_xfade ? "cut pending" : "cut served") : in_xfade ? "in the crossfade" : "no crossfade",
+			       ph, tr->reverse ? "rev" : "fwd", dist, lim);
+			bad |= !ok;
+		}
+	printf("underruns %u\n%s\n", mlr_sim_pcm_underruns[0], bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 static int wraps_preview_hold(int t)
 {
 	(void)t;
@@ -692,6 +740,7 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "odhdr")) return scenario_odhdr(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
 	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo, false);
+	if (!strcmp(scenario, "revxfade")) return scenario_revxfade();
 	if (!strcmp(scenario, "seamcuts")) {
 		fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
 		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 1500u);

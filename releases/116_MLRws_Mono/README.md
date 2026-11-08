@@ -50,6 +50,9 @@ share this engine. Tracks and settings from 1.3.x carry over.
 - A cut on a short loop just before its loop point no longer clicks when
   the loop point comes up during the cut's crossfade: the old place fades
   out to it instead of jumping past it.
+- A direction change pressed during a cut's crossfade, or right after a
+  cut, now reverses from the cut's place; it used to jump back to where
+  the track was before the cut.
 - A cut pressed while the card is still setting up the one before it is no
   longer lost or played for a few milliseconds and then dropped out; when
   several tracks are cut at once (a pattern replaying recalls), the one

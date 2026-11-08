@@ -724,6 +724,10 @@ static inline void reset_track_audio_state(mlr_track_t *tr)
 	tr->fade_out_active = false;
 	tr->seek_preview_count = 0;
 	tr->seek_xfade_pos = 0;
+	if (tr->seek_target_live) {
+		tr->seek_target_sample = tr->playhead;
+		tr->seek_target_live = false;
+	}
 	tr->seek_xfade_active = false;
 	tr->seek_handoff_reverse_pending = false;
 	tr->wrap_preview_ready = false;
@@ -745,6 +749,7 @@ static void __attribute__((noinline)) __not_in_flash_func(drop_pending_seek)(mlr
 	tr->seek_handoff_pending = false;
 	tr->seek_handoff_start_pending = false;
 	tr->seek_handoff_reverse_pending = false;
+	tr->seek_target_live = false;
 	tr->seek_xfade_active = false;
 	tr->seek_preview_count = 0;
 	transition_update_track_state(tr);
@@ -837,6 +842,7 @@ static inline void trigger_track_fade_and_seek(mlr_track_t *tr, uint32_t target,
 		tr->seek_preview_count = 0;
 		tr->seek_handoff_reverse_pending = false;
 	}
+	tr->seek_target_live = false;  /* the cut's place */
 	tr->seek_handoff_pending = false;
 	tr->wrap_preview_ready = false;
 	if (start_pending) {
@@ -918,6 +924,11 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 	uint16_t pos = tr->seek_xfade_pos;
 	uint16_t count = tr->seek_preview_count;
 	if (count == 0 || pos >= count) {
+		if (tr->seek_target_live) {
+			tr->seek_target_sample = tr->playhead;
+			tr->seek_target_live = false;
+			__dmb();
+		}
 		tr->seek_xfade_active = false;
 		transition_update_track_state(tr);
 		return old_sample;
@@ -943,6 +954,12 @@ static inline int32_t apply_seek_preview_xfade(mlr_track_t *tr, int32_t old_samp
 	pos++;
 	tr->seek_xfade_pos = pos;
 	if (pos >= count) {
+		if (tr->seek_target_live) {
+			/* a direction change asked for meanwhile: from here */
+			tr->seek_target_sample = tr->seek_handoff_playhead;
+			tr->seek_target_live = false;
+			__dmb();
+		}
 		tr->seek_xfade_active = false;
 		tr->xfade_seam_fade = 0;
 		tr->seek_preview_count = 0;
@@ -2940,6 +2957,7 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 		tr->seek_reverse_pending = false;
 		tr->seek_handoff_reverse_pending = false;
 		tr->seek_handoff_pending = false;
+		tr->seek_target_live = false;
 		tr->seek_xfade_active = false;
 		tr->fill_seek_pending = false;
 		tr->wrap_preview_ready = false;
@@ -2947,10 +2965,24 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 		return;
 	}
 
-	/* re-seek core 1 fill to current playhead in new direction */
+	/* Re-seek core 1 fill in the new direction, from where playback will
+	 * be: a cut (loop) still pending keeps its place; one handed over but
+	 * not taken yet is dropped for this seek, at its place; during a
+	 * crossfade the place is set where it hands over (core 1 waits for its
+	 * end): the old place's playhead, as before, jumped back there. */
 	tr->seek_reverse_target = reverse;
 	tr->seek_reverse_pending = true;
-	tr->seek_target_sample = tr->playhead;
+	if (!tr->fill_seek_pending && !tr->seek_serving) {
+		if (tr->seek_xfade_active) {
+			tr->seek_target_live = true;
+		} else if (tr->seek_handoff_pending && !tr->seek_handoff_start_pending) {
+			tr->seek_handoff_pending = false;
+			tr->seek_handoff_reverse_pending = false;
+			tr->seek_target_sample = tr->seek_handoff_playhead;
+		} else {
+			tr->seek_target_sample = tr->playhead;
+		}
+	}
 	__dmb();
 	tr->fill_seek_pending = true;
 	transition_update_track_state(tr);
