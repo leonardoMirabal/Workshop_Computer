@@ -5439,7 +5439,7 @@ static void flush_rec_page(void)
  * a 4x ring. The page with the magic goes last, so a header cut short (power
  * lost) reads as no track, never as one with half its keyframes erased. */
 
-static void hdr_build_and_erase(int t, bool start_playback)
+static void __attribute__((noinline)) MLR_COLD_FUNC hdr_build_and_erase(int t, bool start_playback)  /* core 1, in flash: once a header */
 {
 	mlr_track_t *tr = &mlr_tracks[t];
 
@@ -5478,7 +5478,7 @@ static void hdr_build_and_erase(int t, bool start_playback)
 
 /* Program the next header page (the last one first, page 0 last); true
  * once the header is complete. */
-static bool hdr_program_page(int t, bool start_playback)
+static bool __attribute__((noinline)) MLR_COLD_FUNC hdr_program_page(int t, bool start_playback)  /* core 1, in flash: 16 calls a header */
 {
 	mlr_track_t *tr = &mlr_tracks[t];
 	uint32_t page = (uint32_t)--hdr_prog_pages * MLR_PAGE_SIZE;
