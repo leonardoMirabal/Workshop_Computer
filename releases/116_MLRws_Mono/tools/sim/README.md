@@ -33,6 +33,11 @@ that ends early keeps the old codes and keyframes after that point.
   track overdubbed on lane 1 plays on Out 1 only), `odpankeep` (a pan set
   after the pick wins) and `odsame` (an overdub on the track's own lane
   keeps its pan).
+- `wraps`: a 1 kHz tone looped (two columns, the whole take) and cut every
+  2500 frames at eight speeds, both directions, filter open; `wraps.py
+  [sim] [-v]` records the tone, runs it and fails on a click (the tone's
+  second-difference residual over 0.06 of its amplitude; the designed
+  crossfades leave under 0.05).
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints

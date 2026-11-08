@@ -75,6 +75,50 @@ static int16_t od_in(long p)
 	return tri[(p * 16 * 330 / (long)MLR_SAMPLE_RATE_HZ) & 15];
 }
 
+/* wraps: track 1 loops a short stretch (columns a..b), then the whole take,
+ * then plays it with a cut every 2500 frames, at each speed, both
+ * directions, filter open; out.raw gets the output, checked for clicks by
+ * tools/sim/wraps.py. One condition per WRAPS_FRAMES, listed on stderr
+ * ("cond <first frame> <speed> <reverse> <a> <b>", a = -1: the cuts). */
+#define WRAPS_FRAMES (MLR_SAMPLE_RATE_HZ * 6u / 10u)
+static int scenario_wraps(FILE *fo)
+{
+	static const uint16_t speeds[] = { 256, 512, 1024, 384, 128, 64, 300, 200 };
+	/* { -1, -1 }: no loop, a cut every 2500 frames */
+	/* { 3, 3 }: a one-column loop is refused here (two columns at least),
+	 * so 8-9 plays on and the speed and direction change without a seek
+	 * (the playhead keeps its phase against the step) */
+	static const int loops[][2] = { { 8, 9 }, { 3, 3 }, { 0, 15 }, { -1, -1 } };
+	mlr_set_lpf_pos(0, (uint32_t)MLR_LPF_OPEN << 20);
+	bool dbg = getenv("WRAPS_DBG") != NULL;  /* jumps and crossfades on stderr */
+	long at = 0;
+	for (size_t l = 0; l < sizeof loops / sizeof loops[0]; l++)
+		for (int rev = 0; rev < 2; rev++)
+			for (size_t s = 0; s < sizeof speeds / sizeof speeds[0]; s++) {
+				mlr_set_speed_frac_nondeclick(0, speeds[s]);
+				mlr_set_reverse(0, rev != 0);
+				if (loops[l][0] < 0 || (loops[l][0] == 0 && loops[l][1] == 15)) mlr_clear_loop(0);
+				else mlr_set_loop(0, loops[l][0], loops[l][1]);
+				fprintf(stderr, "cond %ld %u %d %d %d\n", at, speeds[s], rev, loops[l][0], loops[l][1]);
+				for (uint32_t i = 0; i < WRAPS_FRAMES; i++, at++) {
+					if (loops[l][0] < 0 && i % 2500u == 1250u) mlr_cut(0, (int)((i / 2500u) * 7u % 16u));
+					uint32_t ph0 = mlr_tracks[0].playhead;
+					bool xf0 = mlr_tracks[0].seek_xfade_active;
+					int16_t r, lft = mlr_play_mix_dual(&r);
+					if (dbg && (xf0 != mlr_tracks[0].seek_xfade_active ||
+					    (int32_t)(mlr_tracks[0].playhead - ph0) > 8 || (int32_t)(mlr_tracks[0].playhead - ph0) < -8))
+						fprintf(stderr, "dbg %u ph %u->%u xf %d->%d ready %d avail %u\n", i, ph0, mlr_tracks[0].playhead,
+						        xf0, mlr_tracks[0].seek_xfade_active, mlr_tracks[0].wrap_preview_ready,
+						        mlr_tracks[0].pcm.w - mlr_tracks[0].pcm.r);
+					int16_t lr[2] = { lft, r };
+					fwrite(lr, 2, 2, fo);
+					tick();
+				}
+			}
+	fclose(fo);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 4) { fprintf(stderr, "usage: sim <scenario> <in.raw> <out.raw>\n"); return 1; }
@@ -122,6 +166,8 @@ int main(int argc, char **argv)
 	mlr_stop_record();
 	while (mlr_flushing) tick();
 	settle(2000);
+
+	if (!strcmp(scenario, "wraps")) return scenario_wraps(fo);
 
 	/* expected track audio: the input's ADPCM codes and keyframes */
 	static amodel_t expect;

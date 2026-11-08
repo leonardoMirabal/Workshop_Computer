@@ -359,6 +359,7 @@ typedef struct {
 	int16_t           seek_preview[MLR_SEEK_PREVIEW_SAMPLES * MLR_NUM_CHANNELS];
 	volatile uint16_t seek_preview_count;
 	bool              wrap_preview_reverse;
+	uint8_t           wrap_preview_accum;   /* speed_accum the preview was rendered from */
 	uint32_t          wrap_preview_start;
 	uint32_t          wrap_preview_end;
 	uint16_t          wrap_preview_speed_frac;

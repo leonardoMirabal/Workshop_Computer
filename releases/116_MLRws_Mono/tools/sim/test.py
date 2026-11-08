@@ -51,6 +51,15 @@ for s in SCEN:
         print(f"           {r.stderr.strip()}")
     bad += not ok
 
+# loop wraps and cuts at every speed, both directions: no click (wraps.py)
+for w in ("wraps",):
+    r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, "sim"), w],
+                       capture_output=True, text=True, env={**os.environ, "RATE": str(RATE)})
+    print(f"{w:10s} {'ok' if r.returncode == 0 else 'FAIL'}")
+    for ln in r.stdout.strip().splitlines():
+        print(f"           {ln}")
+    bad += r.returncode != 0
+
 # The host card (card/): main.cpp's grid keys and record state machine around
 # the engine, the card's lane test key for key, with the default dub level
 # and with 0 % (the old audio gone: only the overdub shows the lane).

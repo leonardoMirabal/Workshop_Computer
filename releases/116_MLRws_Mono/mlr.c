@@ -778,11 +778,17 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 
 static inline void trigger_track_fade_and_seek(mlr_track_t *tr, uint32_t target, bool start_pending)
 {
-	tr->seek_xfade_active = false;
-	tr->seek_xfade_pos = 0;
-	tr->seek_preview_count = 0;
+	/* A crossfade under way (a wrap's, or the cut before this one) runs to
+	 * its end: dropped halfway, the output stepped from the mix back to the
+	 * old place alone. Core 1 serves this seek once it has ended (mlr_io_task),
+	 * at most MLR_SEEK_PREVIEW_SAMPLES frames later. */
+	if (!tr->seek_xfade_active || start_pending) {
+		tr->seek_xfade_active = false;
+		tr->seek_xfade_pos = 0;
+		tr->seek_preview_count = 0;
+		tr->seek_handoff_reverse_pending = false;
+	}
 	tr->seek_handoff_pending = false;
-	tr->seek_handoff_reverse_pending = false;
 	tr->wrap_preview_ready = false;
 	if (start_pending) {
 		tr->fade_out_active = false;
@@ -803,7 +809,10 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 	if (!tr->wrap_preview_ready || tr->seek_xfade_active || tr->seek_handoff_pending ||
 	    tr->fill_seek_pending || tr->stop_pending || tr->fade_out_active)
 		return;
-	uint32_t source_span = wrap_preview_source_span(tr->speed_frac, tr->speed_accum);
+	/* The preview's frames and phase follow the accumulator core 1 rendered
+	 * it from (a block boundary's, not this frame's): the handoff carries on
+	 * from where the preview ends. */
+	uint32_t source_span = wrap_preview_source_span(tr->speed_frac, tr->wrap_preview_accum);
 	if (wrap_end <= wrap_start || wrap_end - wrap_start <= source_span) return;
 	if (tr->wrap_preview_reverse != tr->reverse ||
 	    tr->wrap_preview_start != wrap_start ||
@@ -814,8 +823,12 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 		return;
 	}
 
+	/* Frames the old place has left before the wrap. Forward the playhead
+	 * is the next frame to play; reverse it is the frame just played (the
+	 * ring's next frame is playhead - 1), so wrap_start is playhead -
+	 * wrap_start frames on. */
 	uint32_t distance = tr->reverse
-		? (tr->playhead >= wrap_start ? tr->playhead - wrap_start + 1u : 0u)
+		? (tr->playhead > wrap_start ? tr->playhead - wrap_start : 0u)
 		: (tr->playhead < wrap_end ? wrap_end - tr->playhead : 0u);
 	if (!wrap_preview_should_start(distance, tr->speed_frac, tr->speed_accum)) return;
 	if (tr->seek_preview_count < MLR_SEEK_PREVIEW_SAMPLES) return;
@@ -835,10 +848,10 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 	 * distance samples ahead in the ring (distance can be source_span - 1 at
 	 * 2x/4x, see wrap_preview_should_start). */
 	tr->seek_handoff_r = tr->pcm.r + distance + source_span;
-	tr->seek_handoff_speed_accum = (uint16_t)((tr->speed_accum +
+	tr->seek_handoff_speed_accum = (uint16_t)((tr->wrap_preview_accum +
 		((uint32_t)MLR_SEEK_PREVIEW_SAMPLES * tr->speed_frac)) & 0xFFu);
 	if (tr->reverse) {
-		tr->seek_handoff_playhead = (wrap_end - 1u) - source_span;
+		tr->seek_handoff_playhead = wrap_end - source_span;  /* the preview's last frame */
 	} else {
 		tr->seek_handoff_playhead = wrap_start + source_span;
 	}
@@ -2276,8 +2289,16 @@ static inline bool mix_track_steady_integer_dual(int t, mlr_track_t *tr,
 	tr->last_pcm[0] = tr->pcm.buf[final_pos * MLR_NUM_CHANNELS];
 	tr->pcm.r = pcm_r + steps;
 	if (will_wrap) {
-		if (tr->reverse) tr->playhead = wrap_end > 0 ? wrap_end - 1 : 0;
-		else             tr->playhead = wrap_start;
+		/* Inside the window: where `steps` single steps land, past the
+		 * seam (the ring holds the frames after it; snapping to the seam
+		 * would put the playhead behind the ring when the length isn't a
+		 * multiple of the step). */
+		uint32_t ph = tr->playhead;
+		bool inside = ph >= wrap_start && ph < wrap_end && wrap_end - wrap_start > steps;
+		if (tr->reverse)
+			tr->playhead = inside ? wrap_end - steps + (ph - wrap_start) : (wrap_end > 0 ? wrap_end - 1 : 0);
+		else
+			tr->playhead = inside ? wrap_start + (ph + steps - wrap_end) : wrap_start;
 		note_track_wrap(t);
 	} else {
 		if (tr->reverse) tr->playhead -= steps;
@@ -4747,11 +4768,12 @@ static void prepare_wrap_preview(int t)
 	if (t == mlr_od_track) return;  /* overdub: no wrap crossfade */
 	if (tr->fill_seek_pending || tr->seek_handoff_pending || tr->seek_xfade_active) return;
 	uint32_t steps = integer_speed_steps(tr->speed_frac);
+	uint8_t accum = (uint8_t)tr->speed_accum;  /* core 0 moves it: read once */
 
 	uint32_t wrap_end   = tr->loop_active ? tr->loop_end_sample   : tr->length_samples;
 	uint32_t wrap_start = tr->loop_active ? tr->loop_start_sample : 0;
 	uint32_t source_span = steps ? MLR_SEEK_PREVIEW_SAMPLES * steps :
-		wrap_preview_source_span(tr->speed_frac, tr->speed_accum);
+		wrap_preview_source_span(tr->speed_frac, accum);
 	if (wrap_end <= wrap_start || wrap_end - wrap_start <= source_span) return;
 
 	/* The preview is for the next wrap playback reaches, rendered with the
@@ -4780,7 +4802,7 @@ static void prepare_wrap_preview(int t)
 	memcpy(saved_decode, tr->fill_decode, sizeof(saved_decode));
 
 	uint16_t preview_count;
-	if (steps && tr->speed_accum == 0) {
+	if (steps && accum == 0) {
 		if (tr->reverse) {
 			tr->fill_sample_pos = wrap_end;
 			preview_count = fill_wrap_preview_reverse(t, steps);
@@ -4791,10 +4813,10 @@ static void prepare_wrap_preview(int t)
 	} else {
 		if (tr->reverse) {
 			tr->fill_sample_pos = wrap_end;
-			preview_count = render_wrap_preview_reverse(t, tr->speed_accum);
+			preview_count = render_wrap_preview_reverse(t, accum);
 		} else {
 			seek_fill_to(tr, t, wrap_start);
-			preview_count = render_wrap_preview_forward(t, tr->speed_accum);
+			preview_count = render_wrap_preview_forward(t, accum);
 		}
 	}
 
@@ -4804,6 +4826,7 @@ static void prepare_wrap_preview(int t)
 	memcpy(tr->fill_decode, saved_decode, sizeof(saved_decode));
 
 	tr->seek_preview_count = preview_count;
+	tr->wrap_preview_accum = accum;
 	tr->wrap_preview_ring_idx = next_ring_idx;
 	tr->wrap_preview_rot = next_rot;
 	tr->wrap_preview_reverse = tr->reverse;
@@ -4856,6 +4879,7 @@ static void handle_seek(int t)
 	uint32_t new_start;
 	uint32_t handoff_playhead;
 	uint32_t handoff_avail = 0;
+	uint16_t handoff_accum = 0;
 	if (start_pending) {
 		uint32_t reserve = MLR_SEEK_PRIME_SAMPLES;
 		uint32_t free_samples = pcm_ring_free(&tr->pcm);
@@ -4884,19 +4908,40 @@ static void handle_seek(int t)
 			tr->pcm.w = r + MLR_SEEK_KEEP_SAMPLES;
 			__dmb();
 		}
-		uint16_t preview_count = target_reverse
-			? fill_seek_preview_reverse(t)
-			: fill_seek_preview_forward(t);
+		/* The crossfade's new audio at the track's speed, as playback will
+		 * go on from it (a 1x preview at 2x / 4x / 1/2x ... was a burst at
+		 * the wrong pitch, then a jump to the right one at the handoff).
+		 * An overdub track keeps the 1x one (its pass so far reads apart). */
+		uint32_t ws, we;
+		fill_region(tr, &ws, &we);
+		uint32_t steps = integer_speed_steps(tr->speed_frac);
+		uint16_t preview_count;
+		if (steps == 1u || t == mlr_od_track || t == od_flush_track)
+			preview_count = target_reverse ? fill_seek_preview_reverse(t) : fill_seek_preview_forward(t);
+		else if (steps)
+			preview_count = target_reverse ? fill_wrap_preview_reverse(t, steps)
+			                               : fill_wrap_preview_forward(t, steps);
+		else {
+			/* fractional: the reader looks a frame or two ahead for the
+			 * interpolation; put it right after the frames the preview used */
+			preview_count = target_reverse ? render_wrap_preview_reverse(t, 0)
+			                               : render_wrap_preview_forward(t, 0);
+			uint32_t span = wrap_preview_source_span(tr->speed_frac, 0);
+			uint32_t len = we - ws, off = (target_reverse ? we - target : target - ws) + span;
+			off %= len;
+			/* reverse at the window's end (off 0): the same place as its
+			 * start, where the reader wraps; we itself is not a playhead */
+			if (target_reverse) tr->fill_sample_pos = off ? we - off : ws;
+			else                seek_fill_to(tr, t, ws + off);
+			handoff_accum = (uint16_t)(((uint32_t)MLR_SEEK_PREVIEW_SAMPLES * tr->speed_frac) & 0xFFu);
+		}
+		if (target_reverse) tr->fill_dec_synced = false;  /* reverse chunks moved the reader */
 		tr->seek_preview_count = preview_count;
 		tr->seek_xfade_pos = 0;
 		handoff_playhead = tr->fill_sample_pos;
-		if (!target_reverse) {
-			/* the preview wraps lazily: it can end right at the wrap point,
-			 * which is not a playhead (playhead == length) */
-			uint32_t ws, we;
-			fill_region(tr, &ws, &we);
-			if (handoff_playhead >= we) handoff_playhead = ws;
-		}
+		/* the preview wraps lazily: it can end right at the wrap point,
+		 * which is not a playhead (playhead == length) */
+		if (!target_reverse && handoff_playhead >= we) handoff_playhead = ws;
 		new_start = tr->pcm.w;
 		tr->fill_seek_pending = false;
 		fill_pcm_ring_limited_dir(t, MLR_SEEK_PRIME_SAMPLES, target_reverse);
@@ -4915,7 +4960,7 @@ static void handle_seek(int t)
 	
 	tr->seek_handoff_r = new_start;
 	tr->seek_handoff_playhead = handoff_playhead;
-	tr->seek_handoff_speed_accum = 0;
+	tr->seek_handoff_speed_accum = handoff_accum;
 	tr->seek_handoff_start_pending = start_pending;
 	__dmb();
 	tr->seek_handoff_pending = true;
@@ -5375,7 +5420,9 @@ void mlr_io_task(void)
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		/* A cut that ended an overdub waits for its header: until then the
 		 * keyframes in flash don't describe the new audio. */
-		if (mlr_tracks[t].fill_seek_pending && t != od_flush_track) {
+		/* A crossfade still under way reads the preview and hands over
+		 * with the handoff fields: the seek waits for its end. */
+		if (mlr_tracks[t].fill_seek_pending && t != od_flush_track && !mlr_tracks[t].seek_xfade_active) {
 			handle_seek(t);
 		}
 	}
