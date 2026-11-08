@@ -435,6 +435,12 @@ void mlr_perf_note_process_sample_us(uint32_t elapsed_us, bool ui_tick)
 #endif
 
 #ifdef MLR_SIM
+/* Simulator hooks (tools/sim). Weak, so a host build whose stubs don't
+ * know them (the web app's card emulator) still links; the test programs
+ * define their own. */
+__attribute__((weak)) uint32_t mlr_sim_wrap_fades;
+__attribute__((weak)) int (*mlr_sim_preview_hold)(int t);
+__attribute__((weak)) void (*mlr_sim_fill_hook)(int t, uint32_t i);
 #define SIM_FILL_HOOK(t, i) do { if (mlr_sim_fill_hook) mlr_sim_fill_hook((t), (i)); } while (0)
 #else
 #define SIM_FILL_HOOK(t, i) ((void)0)

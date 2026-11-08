@@ -74,7 +74,7 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 
 ### 1.3.0
 
-These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), where the 1.3.1 and 1.3.2 fixes are listed), which 2.0 builds on. In 2.0 the 1.3.0 grid input (both inputs summed, the arm keys pick the output) is replaced by the stereo and dual mono input modes.
+These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), where the 1.3.1 to 1.3.3 fixes are listed), which 2.0 builds on. In 2.0 the 1.3.0 grid input (both inputs summed, the arm keys pick the output) is replaced by the stereo and dual mono input modes.
 
 **Breaking change: 1.3.0 couldn't read tracks recorded with earlier firmware.** After the update every track loaded empty; settings carried over. The [bundled sample manager](#sample-manager-web-app) supports 1.3.x cards.
 

@@ -163,7 +163,7 @@ static void rig_reply(uint8_t hdr, const uint32_t *w, uint8_t n)
  * timer interrupt on core 0 records the interrupted PC every ~97 us, as
  * (pc - RAM base) / 4 in 16 bits (0xFFFF = outside RAM). The host maps the
  * samples to functions with the ELF symbol table (tools/rig/prof.py). */
-#define PROF_SAMPLES 2048u
+#define PROF_SAMPLES 1024u  /* 2048 left the 1.3.3 perf build 356 B short of RAM */
 #define PROF_PERIOD_US 97u
 static uint16_t prof_buf[PROF_SAMPLES];
 static volatile uint32_t prof_n = PROF_SAMPLES, prof_alarm[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };

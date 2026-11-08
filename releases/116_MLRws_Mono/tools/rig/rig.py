@@ -191,7 +191,7 @@ class Card:
                 "idle_call_us": mn, "iters": n, "seek_underruns": w[5:]}
 
     def profile(self, wait=0.4, core=0):
-        """One profiler batch: 2048 PC samples (RAM offset / 4, 0xFFFF = flash)."""
+        """One profiler batch: PROF_SAMPLES (1024) PC samples (RAM offset / 4, 0xFFFF = flash)."""
         hdr = 0xEC if core else 0xEB
         self.request([hdr], hdr)
         self.idle(wait)

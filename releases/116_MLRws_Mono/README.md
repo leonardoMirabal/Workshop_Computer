@@ -1,6 +1,6 @@
 # MLRws Mono
 
-**MLRws Mono 1.3.2, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
+**MLRws Mono 1.3.3, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
 
 MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and changes how the card records and stores audio: tracks are stored as 6-bit ADPCM (instead of 4-bit) at 24 kHz, with less hiss and up to 17.5 s per track; both audio inputs are DC-blocked; grid recordings take Audio In 1 and Audio In 2 summed; there is a direct record flow, overdub on 16-wide grids, an input monitor switch and new filter slots; and 1.3.1 and 1.3.2 fix a long list of recording, overdub and flash bugs (see below). Tracks recorded with 1.2.1 don't load (settings carry over). For true stereo tracks on a 16 MB program card, see [MLRws Stereo](../117_MLRws_Stereo).
 
@@ -22,7 +22,7 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 
 ## Changelog
 
-### MLRws Mono 1.3.2 compared with MLRws 1.2.1
+### MLRws Mono 1.3.3 compared with MLRws 1.2.1
 
 - **Track format:** 6-bit ADPCM at 24 kHz (1.2.1: 4-bit ADPCM at 24 kHz), with less hiss. Up to 17.5 s per track at 1x, 70.1 s at 0.25x. Tracks recorded with 1.2.1 load empty; settings carry over.
 - **Inputs:** both audio inputs are DC-blocked. Every grid recording takes Audio In 1 and Audio In 2 summed. On 16-wide grids the arm key you use picks the output (col 0 = Audio Out 1, col 1 = Audio Out 2, both = A+B on both outputs), and since 1.3.2 it always sets where the track plays. In gridless mode, with both inputs plugged, a take records them summed (A+B) instead of Audio In 1 only.
@@ -32,6 +32,33 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 - **Filter:** slots at 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open; every track starts at 8 kHz.
 - **Flash:** recorded pages are checked as they are written; many recording, overdub, copy and clear fixes (1.3.1).
 - **Sample manager:** use the web editor bundled with [MLRws Stereo](../117_MLRws_Stereo); the hosted MLRws web app only writes 1.2.1 tracks.
+
+### 1.3.3
+
+Playback fixes found on the MLRws Stereo card and in its simulator, which
+share this engine. Tracks and settings from 1.3.x carry over.
+
+- No click where a loop wraps in reverse, at 2x / 4x after a speed change,
+  or at a fractional speed (each wrap used to skip or repeat a frame, or
+  hand over a fraction of a frame off).
+- A cut at 2x, 4x or a fractional speed crossfades into the new place at the
+  track's speed (it used to blend in a short burst at 1x, then jump).
+- A wrap that comes before the card has its crossfade ready fades out to the
+  loop point and back in, instead of jumping at full level.
+- A cut that lands during another crossfade (a loop wrap's, or a cut just
+  before it) lets that one finish instead of dropping it halfway.
+- A cut pressed while the card is still setting up the one before it is no
+  longer lost or played for a few milliseconds and then dropped out; when
+  several tracks are cut at once (a pattern replaying recalls), the one
+  about to run out of audio goes first, and the other tracks' audio is kept
+  topped up meanwhile.
+- Replace mode (16-wide grids): arming a track that has audio with the arm
+  key of the other output (the side it doesn't play on) now overdubs it, as
+  in Overdub mode: the whole track moves to that side when the overdub
+  starts and keeps the old audio at the dub level. If the overdub can't
+  start (under 2 s, reversed, looped, not 1x) the key flickers four times
+  and nothing is recorded. The key of the side it plays on still replaces
+  it, and an empty track records as before.
 
 ### 1.3.2
 

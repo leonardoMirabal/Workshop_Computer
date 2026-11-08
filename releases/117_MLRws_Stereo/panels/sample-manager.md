@@ -82,7 +82,7 @@ For each of the six tracks the app shows:
 
 The **Card** line under the status names the connected card, e.g.
 `MLRws Stereo 2.0.0 · 16 MB card · 12-bit PCM 32 kHz, mono or stereo · up to
-49.1 s per track (24.5 s stereo)` or `MLRws Mono 1.3.2 · card size not
+49.1 s per track (24.5 s stereo)` or `MLRws Mono 1.3.3 · card size not
 reported (this firmware uses 2 MB of any card) · 6-bit ADPCM 24 kHz, mono`.
 The app only uploads tracks in that card's own format and length: a track
 that doesn't fit is refused before anything is sent. A track whose header is
