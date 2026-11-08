@@ -35,12 +35,19 @@ uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_era
 
 uint32_t time_us_32(void) { return (uint32_t)(sim_us_x1000 / 1000u); }
 
+/* Flash latency (odrush; 0 elsewhere): core 1 blocked for each sector erase
+ * and page program (SIM_ERASE_US, SIM_PROG_US: the card chip's 45 ms and
+ * 0.7 ms unless set, as the monkey's model). */
+static uint64_t erase_ns, prog_ns;
+static uint64_t c1_busy_ns, loop_ns, fill_ns;
+
 void flash_range_erase(uint32_t off, size_t count)
 {
 	if (off % FLASH_SECTOR_SIZE || count % FLASH_SECTOR_SIZE || off + count > SIM_FLASH_BYTES) {
 		fprintf(stderr, "bad erase %u %zu\n", off, count); exit(2);
 	}
 	memset(&sim_flash[off], 0xFF, count);
+	c1_busy_ns += erase_ns * (count / FLASH_SECTOR_SIZE);
 }
 
 void flash_range_program(uint32_t off, const uint8_t *data, size_t count)
@@ -49,6 +56,7 @@ void flash_range_program(uint32_t off, const uint8_t *data, size_t count)
 		fprintf(stderr, "bad program %u %zu\n", off, count); exit(2);
 	}
 	for (size_t i = 0; i < count; i++) sim_flash[off + i] &= data[i];  /* program clears bits only */
+	c1_busy_ns += prog_ns * (count / FLASH_PAGE_SIZE);
 }
 
 extern volatile bool mlr_flushing;
@@ -63,7 +71,6 @@ static int io_per_sample = 4;
  * each frame a ring fill decodes takes fill_ns (the hook), and core 1's
  * loop outside mlr_io_task (USB, grid) loop_ns per call; core 0 runs on
  * meanwhile. */
-static uint64_t c1_busy_ns, loop_ns, fill_ns;
 static void (*fill_also)(int t, uint32_t i);
 static void timed_fill_hook(int t, uint32_t i)
 {
@@ -310,6 +317,74 @@ static int scenario_replay(const int16_t *in, long n)
 	return bad ? 3 : 0;
 }
 
+/* odrush: an overdub on track 1 while the other tracks play and get cut
+ * (the Stereo card's sixth monkey run overflowed its page ring so). Tracks
+ * 2-6 play at 4x, 1/2 (looped), 4x reversed, 1/4 and 4x; track 1 takes an
+ * overdub, OD_RUSH_PASSES passes, then the record stop. Meanwhile, every
+ * 100-400 ms (SIM_GAP_MS, SIM_GAP_RANGE_MS) on one of tracks 2-6: a cut, a
+ * loop, the loop cleared or a direction change. Flash latency on (45 ms a
+ * sector erase, 0.7 ms a page), core 1 takes SIM_FILL_NS a decoded frame
+ * (1000) and SIM_LOOP_US outside mlr_io_task (150). No page drop,
+ * overdub overflow, starve or underrun; the overdub commits once. */
+#define OD_RUSH_PASSES 6u
+static int16_t od_in(long p);
+static int scenario_odrush(const int16_t *in, long n)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 11u;
+	record_others(in, n);
+	erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 45000u);
+	prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) : 700u);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 150u);
+	mlr_sim_fill_hook = timed_fill_hook;
+	static const uint16_t spd[6] = { 256, 1024, 128, 1024, 64, 1024 };
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 3);
+		if (t) mlr_cut(t, (int)rcl_rand(16));
+	}
+	mlr_set_loop(2, 2, 15);
+	mlr_cut(0, 0);
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	while (!mlr_overdub_start(0)) play_tick();
+	long len = (long)mlr_tracks[0].length_samples;
+	long total = len * (long)(OD_RUSH_PASSES + 3u), next = 0;
+	int bad = 0, ops = 0, stopped = 0;
+	long gmin = getenv("SIM_GAP_MS") ? atol(getenv("SIM_GAP_MS")) : 100;
+	long grange = getenv("SIM_GAP_RANGE_MS") ? atol(getenv("SIM_GAP_RANGE_MS")) : 300;
+	for (long k = 0; k < total && !bad; k++) {
+		if (k == next) {
+			int t = 1 + (int)rcl_rand(5);
+			uint32_t r = rcl_rand(100);
+			if (r < 60) mlr_cut(t, (int)rcl_rand(16));
+			else if (r < 75) mlr_set_loop(t, (int)rcl_rand(16), (int)rcl_rand(16));
+			else if (r < 90) mlr_clear_loop(t);
+			else mlr_set_reverse(t, !mlr_get_reverse(t));
+			ops++;
+			next = k + (long)MLR_SAMPLE_RATE_HZ * (gmin + (long)rcl_rand((uint32_t)grange)) / 1000;
+		}
+		if (!stopped && mlr_sim_overdub_passes >= OD_RUSH_PASSES) {
+			mlr_stop_record();  /* the finishing pass, then the commit */
+			stopped = 1;
+		}
+		mlr_od_input = od_in(mlr_tracks[0].playhead);
+		play_tick();
+		bad |= new_underruns(last, "odrush", k);
+	}
+	while (mlr_flushing) tick();
+	mlr_sim_fill_hook = NULL;
+	if (!stopped || mlr_sim_rec_page_drops || mlr_sim_overdub_overflows || mlr_sim_overdub_starves ||
+	    mlr_sim_overdub_junctions || mlr_sim_overdub_commits != 1) bad = 1;
+	printf("%d changes on tracks 2-6, overdub passes %u commits %u junctions %u overflows %u starves %u "
+	       "erase holds %u, page drops %u\n%s\n",
+	       ops, mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions,
+	       mlr_sim_overdub_overflows, mlr_sim_overdub_starves, mlr_sim_overdub_erase_holds,
+	       mlr_sim_rec_page_drops, bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* seekrace: a cut that comes in while core 1 hands the one before it over
  * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
  * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
@@ -488,6 +563,7 @@ int main(int argc, char **argv)
 	if (!strcmp(scenario, "seekrace")) return scenario_race();
 	if (!strcmp(scenario, "seekrush")) return scenario_rush(in, n);
 	if (!strcmp(scenario, "replayrush")) return scenario_replay(in, n);
+	if (!strcmp(scenario, "odrush")) return scenario_odrush(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
 	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
 

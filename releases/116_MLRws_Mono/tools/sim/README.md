@@ -49,6 +49,13 @@ that ends early keeps the old codes and keyframes after that point.
   15-60 ms, a take on track 6), `replayrush` (bursts of recalls one event a
   millisecond on six tracks, core 0 running on during core 1's fills: no
   underrun, no `mlr_io_task` call over 40 ms). `SIM_SEED` picks the seed.
+- `odrush` (not in `test.py`): an overdub on track 1, six passes, while
+  tracks 2-6 play (three at 4x) and get a cut, loop or direction change
+  every 100-400 ms, with flash latency (`SIM_ERASE_US` 45000, `SIM_PROG_US`
+  700). The in-place pass never overflows its page ring here; at 700-1000 ns
+  a decoded frame a 4x ring can run dry just after the commit, when the
+  header write (an erase and a 4 KB program, ~56 ms) follows the last
+  sector erase: the erase guard (50 ms) covers the erase, not both.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
