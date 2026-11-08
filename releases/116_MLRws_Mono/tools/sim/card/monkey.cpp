@@ -500,6 +500,11 @@ static void running_checks(void)
 		for (; t < 6 && !mlr_sim_pcm_underruns[t]; t++) {}
 		fail("underrun", "playback underruns +%u (first track %d)", ur - ur_prev, t);
 	}
+	/* an overdub's ring overflow counts as a page drop too: name it first */
+	if (mlr_sim_overdub_overflows)
+		fail("od-overflow", "overdub overflows +%u (page ring %u used; the overdub ended there)",
+		     mlr_sim_overdub_overflows, (unsigned)(uint8_t)(mlr_page_ring.w - mlr_page_ring.r));
+	if (mlr_sim_rec_page_drops) fail("rec-drop", "record page drops +%u", mlr_sim_rec_page_drops);
 	if (mlr_flash_verify_failures != fails_prev) fail("verify", "flash verify failures %u", mlr_flash_verify_failures);
 	if (mlr_flushing) t_not_flushing = -1;
 	else if (t_not_flushing < 0) t_not_flushing = now_s();
@@ -512,7 +517,9 @@ static void stuck_checks(void)
 			fail("pattern-len", "pattern %d plays with loop length 0 (%u events)", p, mlr_patterns[p].count);
 	if (mlr_flushing && t_flush0 >= 0 && now_s() - t_flush0 > sh->max_flush_s) sh->max_flush_s = now_s() - t_flush0;
 	timer(mlr_flushing, t_flush0, 60.0, "stuck-flush", "flushing");
-	timer(mlr_scene_saving, t_save0, 60.0, "stuck-save", "scene saving");
+	/* (a save waits while a take or an overdub session runs) */
+	timer(mlr_scene_saving && mlr_rec_track < 0 && mlr_od_state == MLR_OD_IDLE, t_save0, 60.0, "stuck-save",
+	      "scene saving");
 	timer(mlr_copying, t_copy0, 60.0, "stuck-copy", "copying");
 	double odlim = 10.0;
 	if (mlr_od_track >= 0) {
@@ -541,7 +548,7 @@ static void stuck_checks(void)
 
 /* A refused overdub (the arm key flickers) leaves the track as it was
  * before it was armed: its lane, the lane pan flag, its pan. */
-struct LaneSnap { uint8_t ch; bool pend; int8_t pan; bool valid; };
+struct LaneSnap { uint8_t ch; bool pend; int8_t pan; bool valid, pan_free; };
 static LaneSnap lane_snap[6];
 static uint32_t refuse_prev;
 static void refusal_check(void)
@@ -553,7 +560,7 @@ static void refusal_check(void)
 			sh->refusals++;
 			const mlr_track_t *tr = &mlr_tracks[t];
 			if (tr->recorded_channel != lane_snap[t].ch || tr->lane_pan_pending != lane_snap[t].pend ||
-			    tr->pan != lane_snap[t].pan)
+			    (tr->pan != lane_snap[t].pan && !lane_snap[t].pan_free))
 				fail("refused-od", "track %d: overdub refused, lane %u pending %d pan %d; before the arm %u %d %d", t,
 				     tr->recorded_channel, tr->lane_pan_pending, tr->pan, lane_snap[t].ch, lane_snap[t].pend,
 				     lane_snap[t].pan);
@@ -563,7 +570,7 @@ static void refusal_check(void)
 	for (int t = 0; t < 6; t++) {
 		if (card->rec_armed_track == t || mlr_rec_track == t) continue;
 		const mlr_track_t *tr = &mlr_tracks[t];
-		lane_snap[t] = { tr->recorded_channel, tr->lane_pan_pending, tr->pan, true };
+		lane_snap[t] = { tr->recorded_channel, tr->lane_pan_pending, tr->pan, true, false };
 	}
 }
 
@@ -654,7 +661,12 @@ static void exec(const Op &o)
 	switch (o.c) {
 	case 'g': sh->gestures++; break;
 	case 'w': idle(o.a[0]); break;
-	case 'k': sim_grid_key((int)o.a[0], (int)o.a[1], (int)o.a[2]); idle(0.0015); break;
+	case 'k':
+		/* a REC page key past the arm keys while armed may set the pan
+		 * (pan mode): the refusal leaves that be */
+		if (o.a[2] && o.a[0] >= 2 && o.a[1] >= 1 && o.a[1] <= 6 && card && card->play_page == 0)
+			lane_snap[(int)o.a[1] - 1].pan_free = true;
+		sim_grid_key((int)o.a[0], (int)o.a[1], (int)o.a[2]); idle(0.0015); break;
 	case 'n': sh->knobs[(int)o.a[0] % 3] = (int32_t)o.a[1]; idle(0.001); break;
 	case 's': sh->sw = (int)o.a[0]; idle(0.001); break;
 	case 'j': sh->connected[(int)o.a[0] % 6] = o.a[1] != 0; idle(0.001); break;
@@ -901,9 +913,10 @@ static void g_overdub()
 	dub_keys(r);
 	double len = mlr_tracks[r - 1].length_samples / (double)MLR_SAMPLE_RATE_HZ;
 	W(uf(0.2, len > 0 ? 2.2 * len : 3.0));
-	if (chance(0.3)) { tap(arm ^ 1, r); W(uf(0.1, 1.0)); }   /* the unlit key: back to the other lane */
+	int lit = arm;
+	if (chance(0.3)) { lit = arm ^ 1; tap(lit, r); W(uf(0.1, 1.0)); }   /* the unlit key: the other lane */
 	dub_keys(r);
-	tap(arm, r);
+	tap(lit, r);
 }
 static void g_od_other_key()
 {
@@ -978,7 +991,22 @@ static void g_power()
 	if (chance(0.5)) emit(mk('P', 0, rn(100000)));
 	else emit(mk('P', rr(1, 400), rn(100000)));
 }
-static void g_reboot() { G("reboot"); release_all(); emit(mk('R')); }
+/* Before a clean power cycle: the switch to the middle, a take or an
+ * overdub stopped and an arm let go with the track's lit arm key */
+static void stop_all()
+{
+	if (sh->sw != 1) emit(mk('s', 1));
+	for (int i = 0; i < 4; i++) {
+		int t = mlr_rec_track >= 0 ? mlr_rec_track : mlr_od_track >= 0 ? mlr_od_track : card->rec_armed_track;
+		if (t < 0) break;
+		goto_page(0);
+		int col = mlr_tracks[t].recorded_channel == MLR_CH_B ? COL_ARM2 : COL_ARM;
+		if (i >= 2) col ^= 1;
+		tap(col, t + 1);
+		W(0.5);
+	}
+}
+static void g_reboot() { G("reboot"); release_all(); stop_all(); emit(mk('R')); }
 
 typedef void (*gfn)(void);
 struct GW { int w; gfn f; };
@@ -1038,7 +1066,15 @@ static void run_boot(void)
 		guard_check();
 		check_idle();
 	}
-	if (kind == 0) guard_check();
+	if (kind == 0) {
+		guard_check();
+		/* what the first boot found is what a power cut may bring back */
+		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+			long n = flash_count(t);
+			sh->cand_n[t] = 0; sh->cand_any[t] = 0;
+			cand_add(t, n >= 0 ? (uint32_t)n : 0);
+		}
+	}
 	ur_prev = 0;
 	fails_prev = mlr_flash_verify_failures;
 	gpage = 0;
@@ -1053,7 +1089,7 @@ static void run_boot(void)
 	} else {
 		while (sh->mt < sh->dur) gen_step();
 		release_all();
-		emit(mk('s', 1));
+		stop_all();  /* a Direct take runs on until a key stops it */
 		W(2.0);
 	}
 	double t0 = now_s();
