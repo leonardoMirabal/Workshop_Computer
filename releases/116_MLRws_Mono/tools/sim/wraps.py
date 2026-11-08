@@ -2,7 +2,7 @@
 """Clicks at loop wraps and cuts (sim scenario `wraps`).
 
 Usage: wraps.py [sim binary] [scenario] [-v]   (default ./sim wraps; exit 1
-on a click; scenarios wraps, wrapslate, seamcuts)
+on a click; scenarios wraps, wrapslate, wrapsfade, seamcuts)
 
 Records a 1 kHz tone (a whole number of cycles over the take) on track 1
 and lets sim.c's `wraps` scenario loop it at every speed, both directions
@@ -32,10 +32,10 @@ if r.returncode:
     sys.exit(f"{scen}: sim exit {r.returncode}: {r.stderr.strip()[-300:]}")
 conds = [list(map(int, ln.split()[1:])) for ln in r.stderr.splitlines() if ln.startswith("cond")]
 y = np.fromfile(fo, "<i2").reshape(-1, 2)[:, 0].astype(float)
-frames = int(RATE * 0.6)
 bad = 0
-for at, speed, rev, a, b in conds:
-    seg = y[at + 2000: at + frames]      # past the speed / direction change itself
+for i, (at, speed, rev, a, b) in enumerate(conds):
+    end = conds[i + 1][0] if i + 1 < len(conds) else len(y)
+    seg = y[at + 2000: end]              # past the speed / direction change itself
     w = 2 * np.pi * 1000 * speed / 256 / RATE
     amp = np.sqrt(2 * np.mean(seg ** 2)) + 1e-9
     res = np.abs(seg[2:] + seg[:-2] - 2 * np.cos(w) * seg[1:-1]) / amp
@@ -53,7 +53,7 @@ print(f"{scen}: {len(conds)} conditions, {bad} with a click (limit {LIMIT}), {fa
 if scen == "seamcuts" and seamx < 1:
     print("seamcuts: no seam inside a cut's crossfade, nothing tested")
     bad += 1
-if scen == "wrapslate" and fades < 1:
-    print("wrapslate: no late wrap preview, nothing tested")
+if scen in ("wrapslate", "wrapsfade") and fades < 1:
+    print(f"{scen}: no faded wrap, nothing tested")
     bad += 1
 sys.exit(1 if bad else 0)
