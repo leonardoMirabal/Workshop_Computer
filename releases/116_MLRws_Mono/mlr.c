@@ -790,6 +790,9 @@ static inline void check_seek_handoff(mlr_track_t *tr)
 		tr->stop_pending = false;
 		tr->playing = true;
 		tr->seek_handoff_pending = false;
+		/* a stop's fade that ended waiting for this start stays silent
+		 * otherwise (the fade-out step only clears it while counting) */
+		if (tr->fade_out_active && tr->fade_out_count == 0) tr->fade_out_active = false;
 		tr->fade_in_count = MLR_FADE_SAMPLES;
 		transition_update_track_state(tr);
 	} else if (tr->seek_handoff_pending && !tr->seek_xfade_active) {
@@ -1399,6 +1402,22 @@ void mlr_choke_group_set_loop(int t, int a, int b)
 /* Init — load track metadata from flash, pre-fill rings              */
 /* ------------------------------------------------------------------ */
 
+/* A track header to load: the magic, the counts in range and every keyframe's
+ * step index a valid one. A sector erase cut short by a power loss can leave
+ * the magic (and the counts) as they were and some keyframe bytes erased:
+ * 0xFF, step index -1, which the decoder indexes its step table with. Such
+ * a header reads as no track, as one whose write was cut short does. */
+static bool MLR_COLD_FUNC hdr_usable(const mlr_track_header_t *hdr)
+{
+	if (hdr->magic != MLR_MAGIC || hdr->sample_count == 0 || hdr->sample_count > MLR_MAX_SAMPLES ||
+	    hdr->num_keyframes > MLR_MAX_KEYFRAMES)
+		return false;
+	for (uint32_t k = 0; k < hdr->num_keyframes; k++)
+		for (int ch = 0; ch < MLR_NUM_CHANNELS; ch++)
+			if ((uint8_t)hdr->keyframes[k].ch[ch].step_index > 88u) return false;
+	return true;
+}
+
 void MLR_COLD_FUNC mlr_init(void)
 {
 	memset(mlr_tracks, 0, sizeof(mlr_tracks));
@@ -1442,10 +1461,7 @@ void MLR_COLD_FUNC mlr_init(void)
 		tr->cv1_pitch_enabled = true;
 		tr->channel_user_chosen = false;
 
-		if (hdr->magic == MLR_MAGIC &&
-		    hdr->sample_count > 0 &&
-		    hdr->sample_count <= MLR_MAX_SAMPLES &&
-		    hdr->num_keyframes <= MLR_MAX_KEYFRAMES) {
+		if (hdr_usable(hdr)) {
 
 			tr->has_content    = true;
 			tr->length_samples = hdr->sample_count;
@@ -1543,10 +1559,7 @@ void MLR_COLD_FUNC mlr_rescan_track(int track)
 	tr->channel_user_chosen = false;
 	tr->fill_seek_pending = false;
 
-	if (hdr->magic == MLR_MAGIC &&
-	    hdr->sample_count > 0 &&
-	    hdr->sample_count <= MLR_MAX_SAMPLES &&
-	    hdr->num_keyframes <= MLR_MAX_KEYFRAMES) {
+	if (hdr_usable(hdr)) {
 
 		tr->has_content    = true;
 		tr->length_samples = hdr->sample_count;
@@ -4588,7 +4601,7 @@ static void fill_pcm_ring_forward(int t, uint32_t max_fill)
 
 	for (uint32_t i = 0; i < to_fill; i++) {
 		SIM_FILL_HOOK(t, i);
-		if (tr->fill_seek_pending) break;
+		if (tr->fill_seek_pending && t != od_flush_track) break;  /* (held: the old place plays on) */
 
 		if (tr->fill_sample_pos >= wrap_end) {
 			/* wrap: back to the loop/track start, with this cycle's rotation */
@@ -4639,7 +4652,7 @@ static void fill_pcm_ring_reverse(int t, uint32_t max_fill)
 	uint32_t wrap_start = tr->loop_active ? tr->loop_start_sample : 0;
 
 	while (to_fill > 0) {
-		if (tr->fill_seek_pending) break;
+		if (tr->fill_seek_pending && t != od_flush_track) break;  /* (held: the old place plays on) */
 
 		/* wrap: if fill_sample_pos is at or below wrap_start, jump to end
 		 * with this cycle's rotation */
@@ -5236,7 +5249,9 @@ static bool rings_low(uint32_t ms)
 {
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
-		if (!tr->has_content || !tr->playing || tr->stop_pending) continue;
+		/* a start handed over but not yet taken (not playing yet, or
+		 * still stopping) plays from its prime as soon as core 0 takes it */
+		if (!tr->has_content || (!tr->seek_handoff_pending && (!tr->playing || tr->stop_pending))) continue;
 		/* Mid-cut the read index still points at the old audio until the
 		 * handoff/crossfade jumps it to seek_handoff_r; count from there. */
 		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
@@ -5811,6 +5826,12 @@ void mlr_io_task(void)
 		for (int i = 0; i < MLR_NUM_TRACKS; i++) {
 			int t = (fill_rr + i) % MLR_NUM_TRACKS;
 			mlr_track_t *tr = &mlr_tracks[t];
+			/* A track with a cut pending can win here though its fill
+			 * stops at the cut: a pick that costs nothing, and the cut is
+			 * served first thing next call (skipping it, the refill of
+			 * another ring delayed that: sim replayrush underran). One
+			 * held for an overdub's header (serve_seeks skips
+			 * od_flush_track) is refilled from the old place. */
 			if (!tr->has_content || !tr->playing ||
 			    tr->seek_handoff_pending || tr->seek_xfade_active) continue;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;

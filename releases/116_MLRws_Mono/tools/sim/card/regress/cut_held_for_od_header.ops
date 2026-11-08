@@ -1,0 +1,59 @@
+# A cut near the loop end of a track whose overdub session it ended: the
+# cut waits for the session's header (serve_seeks skips od_flush_track), and
+# the refill, picking the ring with the least audio, took that track every
+# call though its fill stops at a pending cut: no other ring was refilled,
+# the header's erase waited for the low rings, and the track ran dry. Card
+# monkey seed 1145 (shrunk; 1019 the same).
+#   monkey -r regress/cut_held_for_od_header.ops
+S 1145 300.000
+k 7 3 1
+k 7 3 0
+k 14 2 1
+k 0 3 1
+k 0 3 0
+w 2.5737
+k 0 2 1
+w 0.0549
+w 0.2393
+w 4.7702
+w 0.0996
+w 0.0688
+w 0.0976
+w 0.0779
+w 0.2527
+w 0.0662
+w 1.3891
+w 0.2637
+w 0.1242
+w 0.0618
+w 0.0877
+w 0.0693
+w 0.0359
+w 0.0299
+k 0 1 1
+w 0.0526
+w 0.3694
+w 0.2118
+w 0.0651
+w 0.0279
+w 0.2505
+w 0.0234
+k 7 3 1
+w 0.0677
+k 7 3 0
+w 0.0793
+k 1 3 1
+w 0.0639
+w 2.6518
+k 1 3 1
+w 0.0568
+w 0.2126
+w 0.0654
+w 0.0769
+k 1 0 1
+w 0.0207
+w 0.0233
+w 0.2094
+w 0.0512
+w 0.2347
+k 0 3 1
