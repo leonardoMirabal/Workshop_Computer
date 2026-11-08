@@ -5816,12 +5816,13 @@ void mlr_io_task(void)
 		for (int i = 0; i < MLR_NUM_TRACKS; i++) {
 			int t = (fill_rr + i) % MLR_NUM_TRACKS;
 			mlr_track_t *tr = &mlr_tracks[t];
-			/* a cut still pending can't take a refill (the fill stops at
-			 * it): with its draining ring it would win every call and
-			 * starve the others. One held for an overdub's header
-			 * (serve_seeks skips od_flush_track) plays on from the old
-			 * place meanwhile, refilled. */
-			if (!tr->has_content || !tr->playing || (tr->fill_seek_pending && t != od_flush_track) ||
+			/* A track with a cut pending can win here though its fill
+			 * stops at the cut: a pick that costs nothing, and the cut is
+			 * served first thing next call (skipping it, the refill of
+			 * another ring delayed that: sim replayrush underran). One
+			 * held for an overdub's header (serve_seeks skips
+			 * od_flush_track) is refilled from the old place. */
+			if (!tr->has_content || !tr->playing ||
 			    tr->seek_handoff_pending || tr->seek_xfade_active) continue;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;
 			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;
