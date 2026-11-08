@@ -29,6 +29,7 @@ uint32_t mlr_sim_pcm_underruns[6];
 uint32_t mlr_sim_rec_page_drops;
 uint32_t mlr_sim_wrap_fades;
 int (*mlr_sim_preview_hold)(int t);
+void (*mlr_sim_fill_hook)(int t, uint32_t i);
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 
@@ -58,10 +59,312 @@ void mlr_event_playback_hook(const mlr_event_t *e) { (void)e; }
 
 static int io_per_sample = 4;
 
+/* Core 1 timing (the seek scenarios; 0 = instant, as everywhere else):
+ * each frame a ring fill decodes takes fill_ns (the hook), and core 1's
+ * loop outside mlr_io_task (USB, grid) loop_ns per call; core 0 runs on
+ * meanwhile. */
+static uint64_t c1_busy_ns, loop_ns, fill_ns;
+static void (*fill_also)(int t, uint32_t i);
+static void timed_fill_hook(int t, uint32_t i)
+{
+	c1_busy_ns += fill_ns;
+	if (fill_also) fill_also(t, i);
+}
+
 static void tick(void)
 {
+	uint64_t dt = 1000000000ull / MLR_SAMPLE_RATE_HZ;
+	sim_us_x1000 += dt;
+	if (c1_busy_ns) { c1_busy_ns = c1_busy_ns > dt ? c1_busy_ns - dt : 0; return; }
+	for (int i = 0; i < io_per_sample && !c1_busy_ns; i++) {
+		mlr_io_task();
+		c1_busy_ns += loop_ns;
+	}
+}
+
+static void play_tick(void)
+{
+	int16_t r;
+	(void)mlr_play_mix_dual(&r);
+	tick();
+}
+
+/* Underruns since the last call: print them (scenario, step) and say so. */
+static int new_underruns(uint32_t *last, const char *what, long step)
+{
+	int bad = 0;
+	for (int t = 0; t < 6; t++) {
+		if (mlr_sim_pcm_underruns[t] == last[t]) continue;
+		const mlr_track_t *tr = &mlr_tracks[t];
+		printf("%s +%ld: track %d underruns +%u (ph %u len %u spd %u rev %d loop %d ring %u..%u "
+		       "seek %d hand %d xf %d stop %d)\n", what, step, t + 1,
+		       mlr_sim_pcm_underruns[t] - last[t], tr->playhead, tr->length_samples, tr->speed_frac,
+		       tr->reverse, tr->loop_active, tr->pcm.r, tr->pcm.w, tr->fill_seek_pending,
+		       tr->seek_handoff_pending, tr->seek_xfade_active, tr->stop_pending);
+		last[t] = mlr_sim_pcm_underruns[t];
+		bad = 1;
+	}
+	return bad;
+}
+
+static void settle(int samples);
+static uint32_t rcl_rng = 1;
+static uint32_t rcl_rand(uint32_t n)
+{
+	rcl_rng = rcl_rng * 1664525u + 1013904223u;
+	return (rcl_rng >> 8) % n;
+}
+
+/* Takes on tracks 2-6 (the input each, track 1 already holds it). */
+static void record_others(const int16_t *in, long n)
+{
+	for (int t = 1; t < 6; t++) {
+		while (mlr_flushing) tick();
+		mlr_start_record(t);
+		for (long i = 0; i < n; i++) { mlr_record_sample16(in[i]); tick(); }
+		mlr_stop_record();
+		while (mlr_flushing) tick();
+	}
+	settle(2000);
+}
+
+/* seekrush: tracks 1-6 hold takes and play at 4x, 4x reversed, 3/2, 2x
+ * reversed, 4x and 3/2; then for 8 s, every 15-60 ms on track 2: a cut, a
+ * loop, the loop cleared, a direction change or a speed change (2x, 4x);
+ * every 250 ms a cut on another track; at 1 s a 2 s take on track 6.
+ * Core 1 takes SIM_FILL_NS a decoded frame (1000 unless set) and its loop
+ * outside mlr_io_task SIM_LOOP_US (500 us unless set). No underrun. */
+static int scenario_rush(const int16_t *in, long n)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 7u;
+	record_others(in, n);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 500u);
+	mlr_sim_fill_hook = timed_fill_hook;
+	static const uint16_t spd[6] = { 1024, 1024, 384, 512, 1024, 384 };
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 1 || t == 3);
+		mlr_cut(t, (int)rcl_rand(16));
+	}
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	long total = (long)MLR_SAMPLE_RATE_HZ * 8, next = 0, next_other = MLR_SAMPLE_RATE_HZ / 4;
+	long rec_at = MLR_SAMPLE_RATE_HZ, rec_end = -1, rk = 0;
+	int bad = 0, ops = 0, takes = 0;
+	for (long k = 0; k < total && !bad; k++) {
+		if (k == next) {
+			uint32_t r = rcl_rand(100);
+			if (r < 60) mlr_cut(1, (int)rcl_rand(16));
+			else if (r < 75) mlr_set_loop(1, (int)rcl_rand(16), (int)rcl_rand(16));
+			else if (r < 85) mlr_clear_loop(1);
+			else if (r < 95) mlr_set_reverse(1, !mlr_get_reverse(1));
+			else mlr_set_speed_frac(1, rcl_rand(2) ? 1024 : 512);
+			ops++;
+			next = k + (long)MLR_SAMPLE_RATE_HZ * (15 + (long)rcl_rand(46)) / 1000;
+		}
+		if (k == next_other) {
+			int t = (int)rcl_rand(5);
+			if (t >= 1) t++;
+			if (t != mlr_rec_track) mlr_cut(t, (int)rcl_rand(16));
+			next_other += MLR_SAMPLE_RATE_HZ / 4;
+		}
+		if (k == rec_at) {
+			if (mlr_rec_track < 0 && !mlr_flushing) {
+				mlr_start_record(5);
+				rec_end = k + (long)MLR_SAMPLE_RATE_HZ * 2;
+				takes++;
+			} else {
+				rec_at++;
+			}
+		}
+		if (mlr_rec_track == 5) {
+			if (k >= rec_end) mlr_stop_record();
+			else mlr_record_sample16(in[rk++ % n]);
+		}
+		play_tick();
+		bad |= new_underruns(last, "rush", k);
+	}
+	mlr_sim_fill_hook = NULL;
+	if (!takes || mlr_sim_rec_page_drops) bad = 1;
+	printf("%d changes on track 2, %d takes, page drops %u\n%s\n", ops, takes, mlr_sim_rec_page_drops,
+	       bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
+/* replayrush: a pattern replaying recalls: bursts of speed, direction,
+ * balance, filter, volume, loop and cut events on every track, one a
+ * millisecond (the pattern tick), so a cut comes in every few ms while
+ * core 1 is still priming the one before it. Core 0 runs on while core 1
+ * decodes a ring fill or a cut's prime (conc_hook: frame by frame), as on
+ * the card. Six takes play at 4x, 4x reversed, 3/2, 2x reversed, 4x (a
+ * loop of columns 1-2) and 1x; then for 8 s, every 40-200 ms a burst of
+ * three recalls in a row (each track's speed among 1x-4x, direction,
+ * balance, filter, volume, loop, cut; track 5 keeps its tiny loop), and
+ * every 15-60 ms a cut on track 3. Core 1 takes SIM_FILL_NS a decoded frame
+ * (1000 unless set) and its loop outside mlr_io_task SIM_LOOP_US (2 ms
+ * unless set). No underrun, and no mlr_io_task call longer than
+ * IO_CALL_MAX_MS. */
+#define IO_CALL_MAX_MS 40u
+static uint64_t conc_ns;  /* core 1's time in this mlr_io_task call core 0 hasn't run yet */
+static void (*conc_c0)(void);
+static void conc_hook(int t, uint32_t i)
+{
+	(void)t; (void)i;
+	conc_ns += fill_ns;
+	uint64_t dt = 1000000000ull / MLR_SAMPLE_RATE_HZ;
+	while (conc_ns >= dt) {
+		conc_ns -= dt;
+		conc_c0();
+	}
+}
+
+static uint64_t conc_io_max_ns, conc_io_ns;
+/* Core 1 after one output sample: busy, or one mlr_io_task call (core 0
+ * running on inside it). */
+static void conc_c1(void)
+{
+	uint64_t dt = 1000000000ull / MLR_SAMPLE_RATE_HZ;
+	if (c1_busy_ns) { c1_busy_ns = c1_busy_ns > dt ? c1_busy_ns - dt : 0; return; }
+	uint64_t t0 = sim_us_x1000;
+	conc_ns = 0;
+	mlr_io_task();
+	uint64_t call = sim_us_x1000 - t0 + conc_ns;
+	if (call > conc_io_max_ns) conc_io_max_ns = call;
+	conc_io_ns += call;
+	c1_busy_ns += conc_ns + loop_ns;
+	conc_ns = 0;
+}
+
+static long rp_k, rp_next_burst, rp_next_cut, rp_bursts, rp_cuts;
+static int rp_step = -1, rp_bad, rp_on;
+static uint32_t rp_last[6];
+static void rp_c0(void)
+{
 	sim_us_x1000 += 1000000000ull / MLR_SAMPLE_RATE_HZ;
-	for (int i = 0; i < io_per_sample; i++) mlr_io_task();
+	if (rp_on && rp_k % (MLR_SAMPLE_RATE_HZ / 1000) == 0) {
+		if (rp_step < 0 && rp_k >= rp_next_burst) { rp_step = 0; rp_bursts++; }
+		if (rp_step >= 0) {
+			int t = rp_step / 7 % 6;
+			switch (rp_step % 7) {
+			case 0: mlr_set_speed(t, (int)rcl_rand(4)); break;  /* 1x, 3/2, 2x, 4x */
+			case 1: mlr_set_reverse(t, rcl_rand(2)); break;
+			case 2: mlr_set_pan(t, (int)rcl_rand(15) - 7); break;
+			case 3: mlr_set_lpf(t, (int)rcl_rand(8)); break;
+			case 4: mlr_set_volume(t, 1 + (int)rcl_rand(2)); break;
+			case 5:
+				if (t == 4) mlr_set_loop(t, 1, 2);
+				else if (rcl_rand(2)) mlr_set_loop(t, (int)rcl_rand(16), (int)rcl_rand(16));
+				else mlr_clear_loop(t);
+				break;
+			default: mlr_cut(t, (int)rcl_rand(16)); break;
+			}
+			if (++rp_step == 7 * 6 * 3) {
+				rp_step = -1;
+				rp_next_burst = rp_k + (long)MLR_SAMPLE_RATE_HZ * (40 + (long)rcl_rand(161)) / 1000;
+			}
+		}
+	}
+	if (rp_on && rp_k >= rp_next_cut) {
+		mlr_cut(2, (int)rcl_rand(16));
+		rp_cuts++;
+		rp_next_cut = rp_k + (long)MLR_SAMPLE_RATE_HZ * (15 + (long)rcl_rand(46)) / 1000;
+	}
+	int16_t r;
+	(void)mlr_play_mix_dual(&r);
+	if (rp_on) rp_bad |= new_underruns(rp_last, "replay", rp_k);
+	rp_k++;
+}
+
+static int scenario_replay(const int16_t *in, long n)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 5u;
+	record_others(in, n);
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 2000u);
+	static const uint16_t spd[6] = { 1024, 1024, 384, 512, 1024, 256 };
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 1 || t == 3);
+		mlr_cut(t, (int)rcl_rand(16));
+	}
+	mlr_set_loop(4, 1, 2);
+	conc_c0 = rp_c0;
+	mlr_sim_fill_hook = conc_hook;
+	for (long k = 0; k < (long)MLR_SAMPLE_RATE_HZ / 4; k++) { rp_c0(); conc_c1(); }
+	memcpy(rp_last, mlr_sim_pcm_underruns, sizeof rp_last);
+	conc_io_max_ns = conc_io_ns = 0;
+	long t_start = rp_k;
+	rp_on = 1;
+	rp_next_burst = rp_k;
+	rp_next_cut = rp_k + MLR_SAMPLE_RATE_HZ / 100;
+	long end = rp_k + (long)MLR_SAMPLE_RATE_HZ * 8;
+	while (rp_k < end && !rp_bad) { rp_c0(); conc_c1(); }
+	mlr_sim_fill_hook = NULL;
+	int bad = rp_bad;
+	if (conc_io_max_ns > IO_CALL_MAX_MS * 1000000ull) bad = 1;
+	printf("%ld bursts, %ld cuts on track 3, core 1 in mlr_io_task %.0f%%, longest call %.1f ms\n%s\n",
+	       rp_bursts, rp_cuts, 100.0 * conc_io_ns / ((rp_k - t_start) * (1e9 / MLR_SAMPLE_RATE_HZ)),
+	       conc_io_max_ns / 1e6, bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
+/* seekrace: a cut that comes in while core 1 hands the one before it over
+ * (on the card core 0 runs on meanwhile). Track 1 plays at 4x; a cut, then,
+ * 64 frames into that cut's prime fill (mlr_sim_fill_hook), another one.
+ * The first must not be handed over: its prime was cut short, so it would
+ * play the few frames it got and run dry until core 1 serves the second.
+ * The second must land. Ten times, core 1 taking SIM_FILL_NS a decoded
+ * frame (1000 unless set) and its loop outside mlr_io_task SIM_LOOP_US
+ * (2 ms unless set). */
+static int race_armed, race_col, race_fired;
+static void race_hook(int t, uint32_t i)
+{
+	if (t != 0 || !race_armed || i != 64) return;
+	race_armed = 0;
+	race_fired++;
+	mlr_cut(0, race_col);
+}
+
+static int scenario_race(void)
+{
+	fill_ns = getenv("SIM_FILL_NS") ? (uint64_t)atol(getenv("SIM_FILL_NS")) : 1000u;
+	loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) : 2000u);
+	mlr_sim_fill_hook = timed_fill_hook;
+	mlr_set_speed_frac(0, 1024);
+	mlr_cut(0, 0);
+	for (int k = 0; k < MLR_SAMPLE_RATE_HZ / 4; k++) play_tick();
+	fill_also = race_hook;
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	int bad = 0, off = 0;
+	uint32_t len = mlr_tracks[0].length_samples;
+	for (int round = 0; round < 10; round++) {
+		race_col = (round * 7 + 3) % 16;
+		race_armed = 1;
+		mlr_cut(0, (round * 5 + 11) % 16);
+		long k;
+		for (k = 0; k < (long)MLR_SAMPLE_RATE_HZ / 10; k++) {
+			play_tick();
+			bad |= new_underruns(last, "race", k);
+		}
+		/* about 100 ms at 4x after the second cut's place */
+		uint32_t want = ((uint32_t)race_col * len / 16u + 4u * (uint32_t)k) % len;
+		uint32_t ph = mlr_tracks[0].playhead;
+		uint32_t d = ph > want ? ph - want : want - ph;
+		if (d > len / 2) d = len - d;
+		if (d > (uint32_t)MLR_SAMPLE_RATE_HZ / 10u) {  /* the second cut lost, or the first one landed after it */
+			printf("round %d: playhead %u, the second cut's place %u\n", round, ph, want);
+			off++;
+			bad = 1;
+		}
+	}
+	fill_also = NULL;
+	mlr_sim_fill_hook = NULL;
+	if (race_fired != 10) bad = 1;
+	printf("%d races, %d landed elsewhere\n%s\n", race_fired, off, bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
 }
 
 static void settle(int samples)
@@ -182,6 +485,9 @@ int main(int argc, char **argv)
 	while (mlr_flushing) tick();
 	settle(2000);
 
+	if (!strcmp(scenario, "seekrace")) return scenario_race();
+	if (!strcmp(scenario, "seekrush")) return scenario_rush(in, n);
+	if (!strcmp(scenario, "replayrush")) return scenario_replay(in, n);
 	if (!strcmp(scenario, "wrapslate")) mlr_sim_preview_hold = wraps_preview_hold;
 	if (!strcmp(scenario, "wraps") || !strcmp(scenario, "wrapslate")) return scenario_wraps(fo);
 

@@ -41,6 +41,14 @@ that ends early keeps the old codes and keyframes after that point.
   the wrap previews (one only in the first ms of every 200), so most wraps
   have no crossfade ready and fade out to the seam and back in instead;
   `wraps.py sim wrapslate` also needs at least one such faded wrap.
+- Seek scenarios, with core 1 timed (each frame a ring fill decodes takes
+  `SIM_FILL_NS`, 1000 unless set; its loop outside `mlr_io_task`
+  `SIM_LOOP_US`): `seekrace` (track 1 at 4x, a second cut 64 frames into
+  the first one's prime: no underrun, the second lands), `seekrush`
+  (tracks 2-6 recorded too, 4x/2x/3/2 both ways, changes on track 2 every
+  15-60 ms, a take on track 6), `replayrush` (bursts of recalls one event a
+  millisecond on six tracks, core 0 running on during core 1's fills: no
+  underrun, no `mlr_io_task` call over 40 ms). `SIM_SEED` picks the seed.
 - `python3 test.py` runs every scenario and also checks that, with the
   filter open, playback matches the input to within the ADPCM error.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
