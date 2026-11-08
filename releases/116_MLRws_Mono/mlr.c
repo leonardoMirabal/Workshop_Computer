@@ -4591,7 +4591,7 @@ static void fill_pcm_ring_forward(int t, uint32_t max_fill)
 
 	for (uint32_t i = 0; i < to_fill; i++) {
 		SIM_FILL_HOOK(t, i);
-		if (tr->fill_seek_pending) break;
+		if (tr->fill_seek_pending && t != od_flush_track) break;  /* (held: the old place plays on) */
 
 		if (tr->fill_sample_pos >= wrap_end) {
 			/* wrap: back to the loop/track start, with this cycle's rotation */
@@ -4642,7 +4642,7 @@ static void fill_pcm_ring_reverse(int t, uint32_t max_fill)
 	uint32_t wrap_start = tr->loop_active ? tr->loop_start_sample : 0;
 
 	while (to_fill > 0) {
-		if (tr->fill_seek_pending) break;
+		if (tr->fill_seek_pending && t != od_flush_track) break;  /* (held: the old place plays on) */
 
 		/* wrap: if fill_sample_pos is at or below wrap_start, jump to end
 		 * with this cycle's rotation */
@@ -5239,7 +5239,9 @@ static bool rings_low(uint32_t ms)
 {
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
-		if (!tr->has_content || !tr->playing || tr->stop_pending) continue;
+		/* a start handed over but not yet taken (not playing yet, or
+		 * still stopping) plays from its prime as soon as core 0 takes it */
+		if (!tr->has_content || (!tr->seek_handoff_pending && (!tr->playing || tr->stop_pending))) continue;
 		/* Mid-cut the read index still points at the old audio until the
 		 * handoff/crossfade jumps it to seek_handoff_r; count from there. */
 		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
@@ -5814,7 +5816,12 @@ void mlr_io_task(void)
 		for (int i = 0; i < MLR_NUM_TRACKS; i++) {
 			int t = (fill_rr + i) % MLR_NUM_TRACKS;
 			mlr_track_t *tr = &mlr_tracks[t];
-			if (!tr->has_content || !tr->playing ||
+			/* a cut still pending can't take a refill (the fill stops at
+			 * it): with its draining ring it would win every call and
+			 * starve the others. One held for an overdub's header
+			 * (serve_seeks skips od_flush_track) plays on from the old
+			 * place meanwhile, refilled. */
+			if (!tr->has_content || !tr->playing || (tr->fill_seek_pending && t != od_flush_track) ||
 			    tr->seek_handoff_pending || tr->seek_xfade_active) continue;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;
 			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;

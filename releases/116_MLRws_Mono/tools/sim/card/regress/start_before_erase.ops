@@ -1,0 +1,18 @@
+# A track at 4x started (its prime handed over, not taken yet: not playing)
+# just before a header erase: the erase guard skipped it, the 30 ms erase
+# outlasted its 20 ms prime and it ran dry. Card monkey seed 1110 (shrunk;
+# 1020, 1063, 1126, 1163 the same: a start or a cut at 4x, then an erase).
+#   monkey -r regress/start_before_erase.ops
+S 1110 300.000
+k 0 4 1
+w 0.0793
+k 0 1 1
+w 12.7081
+k 0 1 1
+k 14 4 1
+w 0.0424
+k 2 0 1
+k 0 4 1
+k 0 4 0
+k 3 0 0
+k 1 1 1
