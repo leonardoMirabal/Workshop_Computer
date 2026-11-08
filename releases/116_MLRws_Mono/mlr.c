@@ -5236,15 +5236,20 @@ static void handle_seek(int t)
  * A sector erase blocks core 1 for up to ~43 ms (measured), so no playback ring is
  * refilled meanwhile. A track that was just cut has an almost empty ring and
  * would run dry. Before any erase, require every playing track to hold enough
- * for ERASE_GUARD_MS at its speed; otherwise skip the erase this pass and keep
- * refilling. Capped so recording and header writes are never held for long. */
-#define ERASE_GUARD_MS      50u  /* > the 40-43 ms erase; at 4x and 32 kHz: 6400 of 8192 frames */
+ * for ERASE_GUARD_MS at 4x, the top speed; otherwise skip the erase this pass
+ * and keep refilling. Not at its current speed: a speed key, the Main knob or
+ * Audio In 2 takes any track to 4x at once, mid-erase too (card monkey seed
+ * 4182: a 1x ring of 2000 frames, ~85 ms, met the 1x guard; a speed key 3 ms
+ * into the erase left it 20 ms at 4x, and it ran dry). The refill keeps the
+ * rings near full (mlr_io_task step 3), so this rarely holds an erase.
+ * Capped so recording and header writes are never held for long. */
+#define ERASE_GUARD_MS      50u  /* > the 40-43 ms erase; at 4x and 24 kHz: 4800 of 8192 frames */
 #define ERASE_HOLD_MAX_US   100000u
 
 static bool     erase_holding = false;
 static uint32_t erase_hold_since_us;
 
-/* True if a playing track's ring holds less than ms at its speed. */
+/* True if a playing track's ring holds less than ms at 4x. */
 static bool rings_low(uint32_t ms)
 {
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
@@ -5256,8 +5261,7 @@ static bool rings_low(uint32_t ms)
 		 * handoff/crossfade jumps it to seek_handoff_r; count from there. */
 		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
 		uint32_t avail = tr->pcm.w - r;
-		uint32_t need = (ms * (MLR_SAMPLE_RATE_HZ / 1000u) * tr->speed_frac) >> 8;
-		if (avail < need) return true;
+		if (avail < ms * (MLR_SAMPLE_RATE_HZ / 1000u) * 4u) return true;
 	}
 	return false;
 }
@@ -5782,6 +5786,7 @@ static void serve_seeks(void)
 }
 
 static int fill_rr = 0;  /* round-robin index for ring refill */
+#define FILL_MIN_FREE (MLR_RING_SAMPLES / 16u)  /* 512 frames: 5 ms at 4x */
 static int wrap_preview_rr = 0;
 
 void mlr_io_task(void)
@@ -5819,7 +5824,13 @@ void mlr_io_task(void)
 	 *    responsive), choosing the one that would run dry soonest: least
 	 *    buffered time at its playback speed. A freshly cut track (only its
 	 *    seek prime buffered) gets filled first instead of waiting its turn
-	 *    behind the others. Ties go round-robin. */
+	 *    behind the others. Ties go round-robin. A ring that is full but
+	 *    for less than FILL_MIN_FREE frames is skipped (not one with a cut
+	 *    pending, as above): a full 4x ring
+	 *    always had the least time, so its few-frame refills won every pick
+	 *    and a slower ring was refilled only once it was down to that time
+	 *    (85 ms: 2000 frames at 1x, 20 ms once a speed key takes it to 4x,
+	 *    too little to ride out an erase, see ERASE_GUARD_MS). */
 	{
 		int best = -1;
 		uint32_t best_avail = 0, best_speed = 1;
@@ -5835,6 +5846,7 @@ void mlr_io_task(void)
 			if (!tr->has_content || !tr->playing ||
 			    tr->seek_handoff_pending || tr->seek_xfade_active) continue;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;
+			if (avail > MLR_RING_SAMPLES - FILL_MIN_FREE && !tr->fill_seek_pending) continue;
 			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;
 			/* avail / speed < best_avail / best_speed, without dividing */
 			if (best < 0 || (uint64_t)avail * best_speed < (uint64_t)best_avail * speed) {

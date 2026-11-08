@@ -1,0 +1,137 @@
+# A track at 1x held ~2000 frames (85 ms: the refill topped it up only once
+# it was down to the time of a full 4x ring) and met the 1x erase guard; a
+# speed key 3 ms into the overdub header's 30 ms erase took it to 4x (20 ms
+# left) and it ran dry. Card monkey seed 4182 (shrunk). The guard now counts
+# every playing track at 4x and the refill keeps the rings near full.
+#   monkey -r regress/speed_key_mid_erase.ops
+S 4182 300.000
+k 3 0 1
+k 14 1 1
+k 14 1 0
+k 3 0 1
+k 0 5 1
+w 0.2908
+w 0.0627
+k 0 1 1
+w 0.0959
+k 0 1 0
+w 0.0933
+k 0 5 0
+w 0.1946
+k 11 2 1
+w 0.1744
+k 4 2 0
+k 2 4 1
+w 0.0249
+k 2 4 0
+w 0.1328
+k 0 0 1
+w 0.0375
+k 0 0 0
+k 10 5 1
+w 0.0771
+k 10 5 0
+w 0.0708
+k 1 6 1
+w 0.0643
+w 0.3145
+k 1 0 1
+w 0.0437
+w 0.0653
+w 0.2319
+w 0.0426
+w 0.2213
+w 0.0451
+w 0.1215
+w 0.1464
+k 15 2 1
+w 0.0347
+k 15 2 0
+w 0.3119
+w 0.1789
+k 5 4 1
+w 0.0469
+k 5 4 0
+w 0.1811
+w 0.4943
+w 0.1997
+w 0.5741
+k 14 5 1
+w 0.0282
+k 14 5 0
+k 0 0 1
+w 0.0757
+k 0 0 0
+k 1 6 1
+k 3 0 1
+w 1.5234
+k 1 0 1
+k 1 1 1
+w 0.0368
+k 1 1 0
+w 0.2898
+k 0 0 1
+w 0.0474
+k 0 3 0
+w 0.5254
+w 0.2152
+w 0.5902
+k 1 0 1
+w 0.0535
+k 1 0 0
+k 5 2 1
+w 0.0796
+k 5 2 0
+w 0.3571
+w 0.5876
+k 9 6 1
+w 0.0207
+w 0.1271
+w 0.2318
+w 0.0450
+w 0.0698
+w 0.1622
+k 8 4 1
+w 0.0465
+k 8 4 0
+w 0.1970
+k 1 0 1
+w 0.0512
+k 1 0 0
+k 9 2 1
+w 0.0773
+k 9 2 0
+w 0.2183
+k 0 0 1
+w 0.0681
+k 0 0 0
+k 1 6 1
+w 0.0207
+k 1 6 0
+w 0.2924
+w 0.1595
+w 0.4615
+k 1 0 1
+w 0.0382
+k 1 0 0
+k 10 5 1
+w 0.0676
+k 10 5 0
+w 0.1611
+w 0.5518
+k 0 0 1
+w 0.0338
+k 0 0 0
+k 1 6 1
+w 0.0212
+k 1 6 0
+w 0.2557
+k 5 5 1
+w 0.0207
+k 5 5 0
+w 0.0465
+k 5 5 1
+w 0.0235
+k 5 5 0
+w 0.0277
+k 14 5 1
