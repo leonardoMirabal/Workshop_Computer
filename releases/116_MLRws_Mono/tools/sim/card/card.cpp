@@ -25,6 +25,10 @@
  *              (the key flickers, no take, the audio as it was, and its
  *              lane, pan and pending bits as they were); 4. the same in
  *              Overdub mode.
+ *   lanestage  cardtest.py's lanes stage (steps 1-8) key for key, with its
+ *              timing; step 8's own-key replace take is at full level.
+ *   trackstage cardtest.py's tracks stage: six takes through the rig's perf
+ *              commands, each plays back its own tone.
  *
  * Environment: DUB=<0..256> the saved dub level (q8; default the firmware's
  * 90 %). At 0 % the overdub pass replaces the old audio, so the old audio's
@@ -282,6 +286,167 @@ static void odreplacekey()
 	mlr_set_reverse(0, false);
 }
 
+/* One cardtest lanes-stage capture (tools/rig/cardtest.py lane_run): tones
+ * {t0, t1, f, amp} into In 2 and grid taps {t, x, y} at their times, from
+ * now. */
+struct LaneTone { double t0, t1, f, amp; };
+struct LaneTap { double t; int x, y; };
+static void lane_run(double seconds, std::vector<LaneTone> tones, std::vector<LaneTap> taps)
+{
+	long n = (long)(seconds * MLR_SAMPLE_RATE_HZ);
+	size_t k = 0;
+	for (long i = 0; i < n; ) {
+		double t = (double)i / MLR_SAMPLE_RATE_HZ;
+		tone_amp = 0.0;
+		for (auto &w : tones)
+			if (t >= w.t0 && t < w.t1) { tone_f = w.f; tone_amp = w.amp; }
+		if (k < taps.size() && t >= taps[k].t) {
+			long h = (long)(0.03 * MLR_SAMPLE_RATE_HZ);
+			key(taps[k].x, taps[k].y, true);
+			for (long j = 0; j < h; j++) step();
+			key(taps[k].x, taps[k].y, false);
+			i += h; k++;
+			continue;
+		}
+		step(); i++;
+	}
+	tone_amp = 0.0;
+}
+
+/* Band level at f on one output over [t0, t1) s of the last capture (it
+ * ended at the vector's end and lasted len s). */
+static double band_db_at(const std::vector<int16_t> &v, double f, double len, double t0, double t1)
+{
+	long a = (long)v.size() - (long)(len * MLR_SAMPLE_RATE_HZ) + (long)(t0 * MLR_SAMPLE_RATE_HZ);
+	long n = (long)((t1 - t0) * MLR_SAMPLE_RATE_HZ);
+	double re = 0, im = 0, w = 2.0 * M_PI * f / MLR_SAMPLE_RATE_HZ;
+	for (long i = 0; i < n; i++) {
+		double x = v[a + i] / 2048.0;
+		re += x * cos(w * i); im += x * sin(w * i);
+	}
+	return 20.0 * log10(2.0 * sqrt(re * re + im * im) / n + 1e-9);
+}
+
+/* cardtest.py s_lanes steps 1-8, key for key and with its timing. The Mono
+ * card run 1 failed step 8 (the own-key replace take at -52 dBFS on Out 2):
+ * the take used F2, the tone track 2 still loops on Out 2 from step 1, and
+ * the two summed at the phase the loops met. The new take itself is at full
+ * level (isolated: -11.6 dB here, step 1's take level). F8=<Hz> the tone of
+ * step 8's take (default 1200, as cardtest now; F8=700 the run's, which
+ * shows the sum: its level moves at each loop wrap); STOP2=1 stops track 2
+ * before steps 6-8. */
+static void lanestage()
+{
+	const double F1 = 1000.0, F2 = 700.0, FOD = 1500.0;
+	const double F8 = getenv("F8") ? atof(getenv("F8")) : 1200.0;
+	reset_direct_replace();
+	hold_delete_tap(0, 1); hold_delete_tap(0, 2);
+	lane_run(1.0, {}, {});
+	lane_run(7.1, {{0.4, 3.6, F2, 0.3}}, {{0.0, 1, 2}, {3.6, 1, 2}});
+	double s1 = band_db_at(outR, F2, 7.1, 6.1, 7.1);
+	lane_run(7.1, {{0.4, 3.6, F1, 0.3}}, {{0.0, 0, 1}, {3.6, 0, 1}});
+	hold_delete_tap(0, 1);
+	lane_run(7.1, {{0.4, 3.6, F1, 0.3}}, {{0.0, 0, 1}, {1.4, 1, 1}, {3.6, 1, 1}});
+	lane_run(14.6, {{1.1, 9.5, FOD, 0.1}},
+	         {{0.0, 3, 0}, {0.52, 0, 1}, {0.82, 5, 1}, {6.5, 1, 1}, {9.5, 1, 1}, {14.0, 3, 0}});
+	printf("  before steps 6-8: track 2 playing %d, dub q8 %u\n", (int)mlr_tracks[1].playing, (unsigned)mlr_dub_q8);
+	if (getenv("STOP2") && atoi(getenv("STOP2"))) { mlr_stop_track(1); idle(0.3); }
+	const double L = 27.3;
+	lane_run(L, {{0.3, 5.7, F2, 0.1}, {20.5, 23.7, F8, 0.3}},
+	         {{0.0, 0, 1}, {5.7, 0, 1}, {10.2, 1, 1}, {15.6, 1, 1}, {20.1, 1, 1}, {23.7, 1, 1}});
+	state("step 8");
+	double old8 = band_db_at(outR, F1, L, 26.2, 27.2), new8 = band_db_at(outR, F8, L, 26.2, 27.2);
+	double t2 = band_db_at(outR, F2, L, 21.0, 23.5);
+	printf("     step 1's take %.1f dB; F2 on Out 2 during step 8's take %.1f dB (track 2)\n", s1, t2);
+	for (double t = 23.5; t < 27.2; t += 0.5)
+		printf("     %.1f s: F8 on Out 2 %.1f dB\n", t, band_db_at(outR, F8, L, t, t + 0.5));
+	check("8 own key (col 1) -> old audio gone", quiet(old8), old8);
+	check("8 ... new take on Out 2", loud(new8), new8);
+}
+
+/* The rig's perf commands as service_perf_cmd() runs them (perf builds
+ * only, so not compiled here): REC_START, REC_STOP, STOP, PLAY at 1x. */
+static bool perf_rec_start(int t)
+{
+	MLRCard *c = card;
+	if (!(mlr_rec_track < 0 && !mlr_flushing && mlr_od_state == MLR_OD_IDLE &&
+	      !c->rec_limit_latched && c->rec_start_lockout_samples_ == 0)) return false;
+	c->rec_armed_track = t;
+	if (mlr_tracks[t].playing && !c->overdub_applies(t)) {
+		c->resume_after_arm_track_ = t;
+		mlr_stop_track(t);
+	}
+	if (c->begin_record(t) == MLRCard::REC_STARTED) {
+		c->rec_speed_accum = 0;
+		c->rec_pulse_gated_ = true;
+		return true;
+	}
+	c->rec_armed_track = -1;
+	return false;
+}
+static void perf_rec_stop()
+{
+	MLRCard *c = card;
+	if (c->rec_pulse_gated_ && mlr_rec_track >= 0) {
+		mlr_stop_record();
+		c->rec_speed_accum = 0;
+		c->rec_pulse_gated_ = false;
+	}
+	c->rec_armed_track = -1;
+}
+static void perf_play(int t)
+{
+	mlr_set_speed(t, 0);
+	mlr_set_reverse(t, false);
+	mlr_cut(t, mlr_tracks[t].loop_active ? mlr_tracks[t].loop_col_start : 0);
+}
+
+/* cardtest.py s_tracks as card run 1 ran it: takes t1..t6 at 500..6000 Hz
+ * through the perf-command path (3 s each, TAKE_GAP 3.5 s), then each track
+ * played alone; the band level of its own tone on Out 1 (pans centred, both
+ * outputs carry it). All six play here, 6 kHz too (the 6-bit codec keeps it
+ * within 1 dB): t6's silence on the card was ComputerCard's Fs/4 input
+ * notch, which the host card (host_card.h) leaves out. cardtest now uses
+ * 5 kHz for t6. */
+static void trackstage()
+{
+	const double F[6] = { 500, 1000, 2000, 3000, 4000, 6000 };
+	idle(1.5);
+	if (led(15, 0) < 8)  { tap(15, 0); idle(0.5); }   /* monitor on */
+	if (led(2, 0) < 8)   { tap(2, 0); idle(0.5); }    /* Direct flow */
+	if (led(3, 0) >= 8)  { tap(3, 0); idle(0.5); }    /* Replace */
+	for (int t = 0; t < 6; t++) { mlr_stop_track(t); mlr_clear_loop(t); mlr_set_lpf(t, 4); mlr_set_pan(t, 0); }
+	idle(0.3);
+	for (int t = 0; t < 6; t++) {
+		idle(0.2);
+		tone_f = F[t]; tone_amp = 0.5;
+		idle(0.5);
+		bool ok = perf_rec_start(t);
+		idle(3.0);
+		perf_rec_stop();
+		idle(0.5);
+		tone_amp = 0;
+		idle(3.5);
+		mlr_stop_track(t);
+		idle(0.3);
+		printf("  take t%d %.0f Hz: started %d, length %.2f s\n", t + 1, F[t], (int)ok,
+		       mlr_tracks[t].length_samples / (double)MLR_SAMPLE_RATE_HZ);
+		if (!ok) bad = 1;
+	}
+	for (int t = 0; t < 6; t++) {
+		for (int u = 0; u < 6; u++) mlr_stop_track(u);
+		idle(0.3);
+		perf_play(t);
+		idle(2.5);
+		mlr_stop_track(t);
+		double db = band_db(outL, F[t], 2.0);
+		char what[48];
+		snprintf(what, sizeof what, "play t%d: its own %.0f Hz tone", t + 1, F[t]);
+		check(what, loud(db), db);
+		idle(0.3);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -294,6 +459,8 @@ int main(int argc, char **argv)
 	if (getenv("DUB")) mlr_dub_q8 = (uint16_t)atoi(getenv("DUB"));  /* as if saved */
 	if (!strcmp(argv[1], "odlanekey")) odlanekey();
 	else if (!strcmp(argv[1], "odreplacekey")) odreplacekey();
+	else if (!strcmp(argv[1], "lanestage")) lanestage();
+	else if (!strcmp(argv[1], "trackstage")) trackstage();
 	else { fprintf(stderr, "unknown scenario %s\n", argv[1]); return 1; }
 	printf("%s\n", bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;

@@ -47,7 +47,7 @@ import time
 import traceback
 
 import numpy as np
-from scipy.signal import butter, filtfilt, iirnotch, sosfilt
+from scipy.signal import butter, filtfilt, iirnotch, sosfilt, tf2sos
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -63,7 +63,9 @@ HF_BAND = (4000, 10500)
 SWEEP_TOP = 11000
 RESP_BANDS = [100, 250, 500, 1000, 2000, 4000, 6000, 8000, 10000]
 RESP_CHECK_MAX = 8000            # response compared up to here
-TRACK_FREQS = [500, 1000, 2000, 3000, 4000, 6000]
+# Not 6000: ComputerCard notches the inputs at Fs/4 (6 kHz at 24 kHz, Q 100, the
+# mux-line interference), so a 6 kHz take is silence (card run 1: -70 dBFS)
+TRACK_FREQS = [500, 1000, 2000, 3000, 4000, 5000]
 LEVELS = [("m1", 0.89), ("m21", 0.089), ("m41", 0.0089)]   # 1 kHz at -1/-21/-41 dBFS peak
 STAGES = ["connect", "monitor", "tracks", "quality", "flash", "overdub", "lanes", "cpu", "monkey"]
 OD_TONE_A, OD_TONE_B = 500, 1500  # overdub stage: the base take, the overdubbed tone (Hz)
@@ -404,7 +406,8 @@ class FakeCard:
     monitor / flow / mode toggles, DELETE (+ arm key: clear; 5 s alone:
     reset), arm keys with the lane rules of main.cpp (Direct flow), dub keys.
     `fails` holds the stages whose failure to inject."""
-    IN_SOS = butter(8, 10500, fs=FS, output="sos")      # input low-pass at 24 kHz
+    IN_SOS = np.vstack([butter(8, 10500, fs=FS, output="sos"),   # input low-pass at 24 kHz
+                        tf2sos(*iirnotch(6000, 100, FS))])      # ComputerCard Fs/4 notch
     OUT_SOS = butter(1, 6000, fs=FS, output="sos")      # mild output roll-off
     DUBS = [0.0, 0.5, 0.75, 0.9, 1.0]
 
@@ -1205,7 +1208,7 @@ class Session:
         the other lane's key moves the track (Overdub mode, and in Replace
         mode too), the own lane's key replaces. Only Out 2 is captured."""
         c = self.card
-        F1, F2, FOD = 1000.0, 700.0, 1500.0
+        F1, F2, FOD, F8 = 1000.0, 700.0, 1500.0, 1200.0
         tap = (lambda x, y: (lambda: c.tap(x, y)))
         self.stop_all()
         k0 = self.counters()
@@ -1247,12 +1250,14 @@ class Session:
                                 "od_switch_col1_out2_od_db": (8.5, 9.5, FOD)}))
         # 6-8. Replace mode, track 1 on Out 2: the other key (col 0) overdubs and moves it;
         # the other key again (col 1, no input) moves it back with the old audio; the own
-        # key (col 1) replaces it
-        r.update(self.lane_run(27.3, [(0.3, 5.7, F2, 0.1), (20.5, 23.7, F2, 0.3)],
+        # key (col 1) replaces it. The new take gets its own tone F8: track 2 (step 1)
+        # still loops F2 on Out 2, and a second F2 at the same level summed with it at
+        # whatever phase the two loops meet (card run 1: -52 dBFS, near cancellation)
+        r.update(self.lane_run(27.3, [(0.3, 5.7, F2, 0.1), (20.5, 23.7, F8, 0.3)],
                                [(0.0, tap(0, 1)), (0.3, snap("replace_od_dub_keys", row=1)), (5.7, tap(0, 1)),
                                 (10.2, tap(1, 1)), (15.6, tap(1, 1)), (20.1, tap(1, 1)), (23.7, tap(1, 1))],
                                {"rep_od_col0_out2_db": (4.7, 5.7, F1), "rep_od_col1_out2_db": (14.6, 15.6, F1),
-                                "rep_own_old_out2_db": (26.2, 27.2, F1), "rep_own_new_out2_db": (26.2, 27.2, F2)}))
+                                "rep_own_old_out2_db": (26.2, 27.2, F1), "rep_own_new_out2_db": (26.2, 27.2, F8)}))
         k1 = self.counters()
         self.measure(levels=r, leds=leds)
         for name, v in r.items():

@@ -71,7 +71,8 @@ if RATE == 24000:
     subprocess.run(["make", "-s", "-C", os.path.join(here, "card"), "card"], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for name, scen, env in (("odlanekey", "odlanekey", {}), ("odlanekey dub 0", "odlanekey", {"DUB": "0"}),
-                            ("odreplacekey", "odreplacekey", {})):
+                            ("odreplacekey", "odreplacekey", {}), ("lanestage", "lanestage", {}),
+                            ("trackstage", "trackstage", {})):
         r = subprocess.run([os.path.join(here, "card", "card"), scen], capture_output=True, text=True,
                            env={**os.environ, **env})
         ok = r.returncode == 0
