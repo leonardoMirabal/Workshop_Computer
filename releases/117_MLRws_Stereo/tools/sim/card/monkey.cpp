@@ -766,6 +766,30 @@ static void running_checks(void)
 	else if (t_not_flushing < 0) t_not_flushing = now_s();
 }
 
+/* MKOD=1: the overdub's flash timeline (mlr.c SIM_TRACE): erases, pass
+ * wraps and lands, page ring use, the least-buffered playing track (ms). */
+extern "C" void (*mlr_sim_trace)(const char *ev, uint32_t a, uint32_t b);
+static void od_trace(const char *ev, uint32_t a, uint32_t b)
+{
+	double least = 1e9; int lt = -1;
+	for (int t = 0; t < 6; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (!tr->has_content || !tr->playing) continue;
+		double ms = (tr->pcm.w - tr->pcm.r) * 1000.0 / MLR_SAMPLE_RATE_HZ * 256.0 / (tr->speed_frac ? tr->speed_frac : 256);
+		if (ms < least) { least = ms; lt = t; }
+	}
+	char trk[64], *q = trk;
+	for (int t = 0; t < 6; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		if (!tr->has_content || !tr->playing) q += snprintf(q, 8, " -");
+		else q += snprintf(q, 10, " %c%g", tr->channels > 1 ? 's' : 'm', tr->speed_frac / 256.0);
+	}
+	fprintf(stderr, "%9.4f %-6s %8x %7u ring %3u save %d least t%d %.1fms%s\n", now_s(), ev, a, b,
+	        (uint8_t)(mlr_page_ring.w - mlr_page_ring.r), mlr_scene_saving, lt, lt < 0 ? 0.0 : least,
+	        strcmp(ev, "wrap") ? "" : trk);
+}
+static int od_trace_on = getenv("MKOD") ? (mlr_sim_trace = od_trace, 1) : 0;
+
 /* MKSTAT=1: the record / flash state every 0.5 s */
 static int stat_on = getenv("MKSTAT") != nullptr;
 static void print_stat(void)

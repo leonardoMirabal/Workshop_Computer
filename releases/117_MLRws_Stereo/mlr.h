@@ -722,7 +722,9 @@ extern volatile uint32_t mlr_perf_overdub_skips;        /* wraps where the first
 extern volatile uint32_t mlr_perf_overdub_erase_waits;  /* pages that waited for the erase ahead of them */
 extern volatile uint32_t mlr_perf_overdub_lands;        /* passes landed (header into the spare, map swapped) */
 extern volatile uint32_t mlr_perf_bg_erases;            /* erases run in the background (erase suspend) */
-extern volatile uint32_t mlr_perf_bg_fallbacks;         /* erase suspend failed: plain sector erases since (not reset) */
+extern volatile uint32_t mlr_perf_bg_fallbacks;         /* erase suspend failed: plain sector erases since, or a
+                                                         * page program in a suspend refused: overdub pages wait
+                                                         * for the erase since (not reset) */
 extern volatile uint32_t mlr_perf_takes_behind;         /* fresh takes started behind the spare's erase */
 void mlr_perf_reset(void);
 void mlr_perf_count_grid_frame_drop(void);

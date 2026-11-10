@@ -31,7 +31,7 @@ RESULT = {0: "OK", 1: "DONE", 2: "PAUSED", 3: "BUSY", -1: "E_STATE", -2: "E_RANG
           -3: "E_INIT", -4: "E_CHIP", -5: "E_TIMEOUT"}
 KINDS = {0: "4 KB", 1: "32 KB", 2: "64 KB"}
 CALLS = ["start", "pause", "resume", "poll", "run", "finish", "program"]
-GUARDS = ["program refused while suspended", "2nd erase refused while suspended",
+GUARDS = ["program into the erasing block refused while suspended", "2nd erase refused while suspended",
           "firmware-area erase refused", "misaligned erase refused",
           "program from a flash buffer refused", "firmware-area program refused"]
 
@@ -97,7 +97,11 @@ def erase(c, kind, slice50, period100, reads):
     if bad:
         problems.append("XIP reads wrong while suspended")
     g = guards_line(guards, 0x3F if nsus else 0x3C)
-    print(f"    {g}" + ("; !! " + "; ".join(problems) if problems else ""))
+    # bit 6: a page program outside the erasing block went in while suspended
+    # (the overdub's pass writer uses it; refused, mlr.c waits for the erase)
+    pds = ("; program in a suspend: " + ("works" if guards & 0x40 else "REFUSED (overdub falls back)")
+           if nsus else "")
+    print(f"    {g}{pds}" + ("; !! " + "; ".join(problems) if problems else ""))
     return st == 0 and ok and not problems and g == "guards OK"
 
 

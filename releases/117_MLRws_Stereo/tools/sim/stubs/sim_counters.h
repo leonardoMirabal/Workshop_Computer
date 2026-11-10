@@ -17,6 +17,8 @@ extern uint32_t mlr_sim_wrap_fades;
 extern uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 extern uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 extern uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
+/* Overdub pages programmed in the spare erase's suspends (mlr.c od_pds). */
+extern uint32_t mlr_sim_overdub_pds_pages;
 /* Plain erases the hold-off let through with a playback ring low. */
 extern uint32_t mlr_sim_erase_forced;
 /* Fresh takes started behind the spare's erase (mlr.c take_admit). */

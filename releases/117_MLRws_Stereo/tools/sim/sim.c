@@ -61,6 +61,7 @@ uint32_t mlr_sim_takes_behind;
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
+uint32_t mlr_sim_overdub_pds_pages;
 uint32_t mlr_sim_flash_last_us;
 
 uint32_t time_us_32(void) { return (uint32_t)(sim_us_x1000 / 1000u); }
@@ -84,8 +85,11 @@ void mlr_sim_xip_scan(uint32_t bytes) { if (lat) c1_busy_ns += (uint64_t)bytes *
 #if MLR_ERASE_SUSPEND
 #include "flash_sus.h"
 #define SUS_IN_FLIGHT() (flash_sus_state() != FLASH_SUS_IDLE)
+/* (a page program in an erase suspend: sim_flash_sus.h, flash_sus_program_page) */
+static int sim_sus_pds;
 #else
 #define SUS_IN_FLIGHT() 0
+static int sim_sus_pds;
 #endif
 
 void flash_range_erase(uint32_t off, size_t count)
@@ -108,7 +112,7 @@ void flash_range_program(uint32_t off, const uint8_t *data, size_t count)
 	if (off % FLASH_PAGE_SIZE || count % FLASH_PAGE_SIZE || off + count > SIM_FLASH_BYTES) {
 		fprintf(stderr, "bad program %u %zu\n", off, count); exit(2);
 	}
-	if (SUS_IN_FLIGHT()) { fprintf(stderr, "program %u with a background erase in flight\n", off); exit(2); }
+	if (SUS_IN_FLIGHT() && !sim_sus_pds) { fprintf(stderr, "program %u with a background erase in flight\n", off); exit(2); }
 	for (size_t i = 0; i < count; i++) sim_flash[off + i] &= data[i];  /* program clears bits only */
 	uint64_t ns = !lat ? 0 : prog_ns ? prog_ns * (count / FLASH_PAGE_SIZE)
 	                                 : 1000ull * sim_t_prog_us((uint32_t)count);
@@ -882,6 +886,149 @@ static int scenario_hdr(void)
 	return bad ? 3 : 0;
 }
 
+/* stereoodstress: a stereo overdub on a short loop under more load than
+ * stereoodrush. All six tracks hold 2 s stereo takes (OD_STRESS_LEN, the shortest an
+ * overdub takes);
+ * tracks 2-4 play at 4x, 5 and 6 at 1/2, track 1 takes an overdub,
+ * OD_STRESS_PASSES passes (each into the spare, behind its erase), then
+ * the record stop. Meanwhile a cut, a loop, the loop cleared or a
+ * direction change on one of tracks 2-6 every 100-400 ms, and a scene
+ * save asked for every OD_STRESS_SAVE_MS once the first pass runs (core 1
+ * holds it until the session is over, then writes it; SIM_SAVE_MS=0: none).
+ * Core 1's loop outside mlr_io_task takes
+ * OD_RUSH_LOOP_US. No page drop, overdub overflow, starve, junction or
+ * underrun allowed; every pass lands. Prints the page ring's peak (of
+ * 128 pages), the least ring time of a playing track at its speed, the
+ * pages programmed in an erase's suspends and the erase waits. With
+ * SIM_READ_NS it finds core 1's limit (the refill's cost a byte); with
+ * SIM_NO_PDS=1 (no page program in a suspend) the pass's erase falls
+ * behind and the page ring overflows. */
+#define OD_STRESS_PASSES  10u
+#define OD_STRESS_LEN     MLR_OD_MIN_SAMPLES
+#define OD_STRESS_SAVE_MS 1000
+static int scenario_odstress(void)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 5u;
+	uint16_t spd[6] = { 256, 1024, 1024, 1024, 128, 128 };
+	if (getenv("SIM_SPEEDS")) {  /* 8.8 speeds of tracks 2-6, comma separated */
+		const char *q = getenv("SIM_SPEEDS");
+		for (int t = 1; t < 6 && *q; t++) {
+			spd[t] = (uint16_t)strtoul(q, (char **)&q, 10);
+			if (*q == ',') q++;
+		}
+	}
+	for (int t = 0; t < 6; t++) {
+		mlr_set_speed_frac(t, spd[t]);
+		mlr_set_reverse(t, t == 2);
+		if (t) mlr_cut(t, (int)rcl_rand(16));
+	}
+	mlr_cut(0, 0);
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	if (!mlr_overdub_start(0)) { fprintf(stderr, "odstress: overdub refused\n"); return 3; }
+	long len = (long)mlr_tracks[0].length_samples;
+	long total = len * (long)(OD_STRESS_PASSES + 3u), next = 0;
+	long save_ms = getenv("SIM_SAVE_MS") ? atol(getenv("SIM_SAVE_MS")) : OD_STRESS_SAVE_MS;
+	long save = save_ms > 0 ? (long)MLR_SAMPLE_RATE_HZ * save_ms / 1000 : 0x7fffffffL;
+	int bad = 0, ops = 0, saves = 0, stopped = 0;
+	uint32_t ring_max = 0, least = ~0u;
+	for (long k = 0; k < total && !bad; k++) {
+		if (k == next) {
+			int t = 1 + (int)rcl_rand(5);
+			uint32_t r = rcl_rand(100);
+			if (r < 60) mlr_cut(t, (int)rcl_rand(16));
+			else if (r < 75) mlr_set_loop(t, (int)rcl_rand(16), (int)rcl_rand(16));
+			else if (r < 90) mlr_clear_loop(t);
+			else mlr_set_reverse(t, !mlr_get_reverse(t));
+			ops++;
+			next = k + (long)MLR_SAMPLE_RATE_HZ * (100 + (long)rcl_rand(300)) / 1000;
+		}
+		if (k % save == save - 1 && !stopped && mlr_od_state == MLR_OD_ACTIVE) {
+			mlr_scene_save_start();  /* (once the first pass runs: a save at a wrap puts the start off) */
+			saves++;
+		}
+		if (!stopped && mlr_sim_overdub_passes >= OD_STRESS_PASSES) {
+			mlr_stop_record();
+			stopped = 1;
+		}
+		uint32_t p = mlr_tracks[0].playhead;
+		mlr_od_input = od_in(p);
+		mlr_od_input_r = od_in_r(p);
+		play_tick();
+		uint32_t used = (uint8_t)(mlr_page_ring.w - mlr_page_ring.r);
+		if (used > ring_max) ring_max = used;
+		if (!(k & 31)) { uint32_t m = ring_min_us10(); if (m < least) least = m; }
+		bad |= new_underruns(last, "odstress", k);
+	}
+	while (mlr_flushing) tick();
+	if (!stopped || mlr_sim_rec_page_drops || mlr_sim_overdub_overflows || mlr_sim_overdub_starves ||
+	    mlr_sim_overdub_junctions || mlr_sim_overdub_commits != 1 ||
+	    mlr_sim_overdub_lands != mlr_sim_overdub_passes) bad = 1;
+	printf("%d changes on tracks 2-6, %d scene saves, overdub passes %u commits %u junctions %u overflows %u "
+	       "starves %u lands %u erase waits %u, page drops %u, page ring peak %u/128, least ring %.1f ms, "
+	       "pages in a suspend %u",
+	       ops, saves, mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions,
+	       mlr_sim_overdub_overflows, mlr_sim_overdub_starves, mlr_sim_overdub_lands,
+	       mlr_sim_overdub_erase_waits, mlr_sim_rec_page_drops, ring_max, least / 10.0,
+	       mlr_sim_overdub_pds_pages);
+	if (seek_wait_report()) bad = 1;
+#if MLR_ERASE_SUSPEND
+	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
+#endif
+	printf("\n%s\n", bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
+/* startguard: a start core 1 has primed and handed over, which core 0
+ * hasn't taken yet (the track not playing yet), counts for the erase
+ * guard (rings_low). Every track stopped; track 2 at 4x, started in the
+ * same core-1 call that erases track 1's header sector for a rewrite (its
+ * lane changed): with plain erases (sim_plain) the 4 KB erase (50-58 ms)
+ * outlasted the 4x stereo prime when the guard skipped the track (MLRws
+ * Mono's card monkey seeds 1110, 1020, 1063, 1126, 1163, the same gap).
+ * STARTGUARD_ROUNDS starts, no underrun; each rewrite lands. */
+#define STARTGUARD_ROUNDS 12
+static int scenario_startguard(void)
+{
+	rcl_rng = getenv("SIM_SEED") ? (uint32_t)atol(getenv("SIM_SEED")) : 9u;
+	for (int t = 0; t < 6; t++) mlr_stop_track(t);
+	mlr_set_speed_frac(1, 1024);
+	settle(MLR_SAMPLE_RATE_HZ / 4);
+	uint32_t last[6];
+	memcpy(last, mlr_sim_pcm_underruns, sizeof last);
+	int bad = 0, done = 0;
+	for (int round = 0; round < STARTGUARD_ROUNDS && !bad; round++) {
+		mlr_stop_track(1);
+		for (long k = 0; k < (long)MLR_SAMPLE_RATE_HZ / 10; k++) play_tick();
+		uint8_t ch = (uint8_t)(round & 1);
+		mlr_set_recorded_channel(0, ch);
+		if (!mlr_rewrite_track_header(0)) { printf("round %d: rewrite refused\n", round); bad = 1; break; }
+		mlr_cut(1, (int)rcl_rand(16));
+		long k = 0, after = MLR_SAMPLE_RATE_HZ / 10;
+		while (after && k < (long)MLR_SAMPLE_RATE_HZ * 3) {
+			if (!mlr_flushing) after--;
+			play_tick();
+			if (new_underruns(last, "startguard", k)) bad = 1;
+			k++;
+		}
+		const mlr_track_header_t *h = (const mlr_track_header_t *)&sim_flash[mlr_track_flash_offset(0)];
+		if (after || h->recorded_channel != ch || !mlr_tracks[1].playing) {
+			printf("round %d: header not written or track 2 not playing (flushing %d, lane %u)\n", round,
+			       mlr_flushing, h->recorded_channel);
+			bad = 1;
+		}
+		done++;
+	}
+	printf("%d starts at 4x with a header erase, page drops %u", done, mlr_sim_rec_page_drops);
+	if (seek_wait_report()) bad = 1;
+#if MLR_ERASE_SUSPEND
+	printf(", background erases %ld (%ld slices)", sim_sus_erases, sim_sus_slices);
+#endif
+	printf("\n%s\n", bad ? "FAIL" : "ok");
+	return bad ? 3 : 0;
+}
+
 /* revxfade: a direction change asked for during a cut's crossfade lands
  * where playback is once the crossfade has handed over (the cut's place),
  * not where the old place was when it was asked for. Track 1, no loop, at
@@ -1086,6 +1233,7 @@ int main(int argc, char **argv)
 	uint32_t od_npass = odlong ? 8u : jump ? 4u : 2u;  /* full passes before the record stop */
 	if ((uint32_t)n > mlr_max_frames(ch)) n = (long)mlr_max_frames(ch);  /* a full slot (2 MB, stereo) */
 	if (strstr(scenario, "short")) n = (long)MLR_OD_MIN_SAMPLES;
+	if (!strcmp(scenario, "stereoodstress")) n = (long)OD_STRESS_LEN;
 	bool cutf = !strcmp(scenario, "cutflurry") || !strcmp(scenario, "stereocutflurry");
 	bool takes = !strcmp(scenario, "takes") || !strcmp(scenario, "stereotakes");
 	bool rcl = !strcmp(scenario, "recalls") || !strcmp(scenario, "stereorecalls");
@@ -1095,14 +1243,17 @@ int main(int argc, char **argv)
 	bool replay = !strcmp(scenario, "replayrush") || !strcmp(scenario, "stereoreplayrush");
 	bool odrush = !strcmp(scenario, "odrush") || !strcmp(scenario, "stereoodrush");
 	bool hdr = !strcmp(scenario, "stereohdr");
+	bool sguard = !strcmp(scenario, "startguard");
+	bool odstress = !strcmp(scenario, "stereoodstress");
 	if (!strcmp(scenario, "stereolat") || strstr(scenario, "lat") || worst || od4x || strstr(scenario, "short") ||
-	    odlong || odnow || cutf || takes || rcl || rush || race || replay || odrush || wlate || seamc || hdr) {
+	    odlong || odnow || cutf || takes || rcl || rush || race || replay || odrush || wlate || seamc || hdr || sguard ||
+	    odstress) {
 		lat = 1;
 		prog_ns = 1000ull * (getenv("SIM_PROG_US") ? (uint64_t)atol(getenv("SIM_PROG_US")) :
 		                     worst || hdr ? (st ? 1200u : 2500u) : 0u);
 		erase_ns = 1000ull * (getenv("SIM_ERASE_US") ? (uint64_t)atol(getenv("SIM_ERASE_US")) : 0u);
 		loop_ns = 1000ull * (getenv("SIM_LOOP_US") ? (uint64_t)atol(getenv("SIM_LOOP_US")) :
-		                      odrush ? OD_RUSH_LOOP_US : wlate ? 5000u : seamc ? 1500u : 50u);
+		                      odrush || odstress ? OD_RUSH_LOOP_US : wlate ? 5000u : seamc ? 1500u : 50u);
 		if (getenv("SIM_READ_NS")) read_ns = (uint64_t)atol(getenv("SIM_READ_NS"));
 		else if (hdr) read_ns = SIM_READ_SLOW_NS_PER_BYTE;
 	}
@@ -1192,7 +1343,7 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(scenario, "seamcuts")) return scenario_wraps(fo, true, false);
 	if (!strcmp(scenario, "revxfade")) return scenario_revxfade();
-	if (cutf || rcl || rush || replay || odrush || hdr) {
+	if (cutf || rcl || rush || replay || odrush || hdr || sguard || odstress) {
 		for (int t = 1; t < 6; t++) {
 			while (!mlr_spare_ready() || mlr_flushing) tick();
 			mlr_start_record_ch(t, ch);
@@ -1210,6 +1361,8 @@ int main(int argc, char **argv)
 		if (replay) return scenario_replay();
 		if (odrush) return scenario_odrush();
 		if (hdr) return scenario_hdr();
+		if (sguard) return scenario_startguard();
+		if (odstress) return scenario_odstress();
 		for (int t = 0; t < 6; t++) {
 			mlr_set_speed_frac(t, 1024);
 			mlr_set_reverse(t, true);

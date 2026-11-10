@@ -18,7 +18,8 @@
  * original is kept, so a power cut leaves it torn like a cut plain erase.
  * Each run and finish counts as a flash op for the power cut. The SDK
  * erase/program of the includer must refuse to run while an erase is in
- * flight (sim_sus_st != FLASH_SUS_IDLE): mlr.c never does that.
+ * flight (sim_sus_st != FLASH_SUS_IDLE): mlr.c never does that, except a
+ * page program in a suspend, through flash_sus_program_page (sim_sus_pds).
  */
 #include "flash_sus.h"
 
@@ -69,6 +70,7 @@ static void sim_sus_power_off(void)
 	}
 	sim_sus_st = FLASH_SUS_IDLE;
 	sim_sus_ready = 0;
+	sim_sus_pds = 0;  /* (a cut in a program in the suspend) */
 }
 
 int flash_sus_erase_start(uint32_t offset, flash_sus_kind_t kind)
@@ -162,11 +164,26 @@ int flash_sus_poll(void)
 	return sim_sus_st == FLASH_SUS_SUSPENDED ? FLASH_SUS_PAUSED : FLASH_SUS_BUSY;
 }
 
+/* A page program in an erase suspend (mlr.c, an overdub pass's pages behind
+ * the spare's erase), through the includer's flash_range_program (timing,
+ * checks, power cut; sim_sus_pds lets it run with the erase in flight).
+ * Outside a suspend mlr.c programs through the SDK. SIM_NO_PDS=1: a chip
+ * that refuses write enable in a suspend (E_CHIP, the driver's answer). */
+static int sim_sus_no_pds = -1;
 int flash_sus_program_page(uint32_t offset, const uint8_t *data)
 {
-	(void)offset; (void)data;
-	SUS_FAIL("flash-sus", "flash_sus_program_page (mlr.c programs through the SDK)");
-	return FLASH_SUS_E_STATE;
+	if (sim_sus_no_pds < 0) sim_sus_no_pds = getenv("SIM_NO_PDS") != NULL;
+	if (!sim_sus_ready) return FLASH_SUS_E_INIT;
+	if ((offset & 255u) || offset < sim_sus_lo || offset + 256u > sim_sus_hi) return FLASH_SUS_E_RANGE;
+	if (sim_sus_st != FLASH_SUS_SUSPENDED)
+		SUS_FAIL("flash-sus", "flash_sus_program_page %u with no erase suspended (state %d)", offset, sim_sus_st);
+	if (offset - sim_sus_off < sim_sus_len)
+		SUS_FAIL("flash-sus", "program %u into the block being erased %u +%u", offset, sim_sus_off, sim_sus_len);
+	if (sim_sus_no_pds) return FLASH_SUS_E_CHIP;
+	sim_sus_pds = 1;
+	flash_range_program(offset, data, 256u);
+	sim_sus_pds = 0;
+	return FLASH_SUS_OK;
 }
 
 flash_sus_state_t flash_sus_state(void) { return sim_sus_st; }

@@ -529,13 +529,22 @@ static uint32_t fs_t_setup(uint32_t *w, uint32_t *guards)
 	return 0;
 }
 
-/* Guards while an erase is suspended: program and a second erase refused. */
-static uint32_t fs_t_guards_suspended(void)
+/* Guards while an erase is suspended: a program into the erasing block and
+ * a second erase refused. pds_at (an erased page outside it, 0: none): bit
+ * 6, a page program there goes in and reads back right (the W25Q's program
+ * in an erase suspend, which the overdub's pass writer uses; mlr.c falls
+ * back to waiting for the erase on a chip that refuses it). */
+static uint32_t fs_t_guards_suspended(uint32_t erasing, uint32_t pds_at)
 {
 	uint32_t g = 0;
 	fc_fill_page(0);
-	if (flash_sus_program_page(FS_T_PROG, fc_page) == FLASH_SUS_E_STATE) g |= 1u << 0;
+	if (flash_sus_program_page(erasing, fc_page) == FLASH_SUS_E_STATE) g |= 1u << 0;
 	if (flash_sus_erase_start(FS_T_PROG, FLASH_SUS_4K) == FLASH_SUS_E_STATE) g |= 1u << 1;
+	if (pds_at) {
+		fc_fill_page(0x77u);
+		if (flash_sus_program_page(pds_at, fc_page) == FLASH_SUS_OK && fs_t_diff_page(pds_at, 0x77u) == 0)
+			g |= 1u << 6;
+	}
 	return g;
 }
 
@@ -567,6 +576,8 @@ static uint32_t fs_test_erase(uint32_t kind, uint32_t slice_us, uint32_t period_
 	if (n) return n;
 	int r = fs_t_program(FS_T_ERASE, fs_t_size[kind] / 256u, 0x1000u);
 	if (r != FLASH_SUS_OK) { w[0] = FS_ERR; w[1] = (uint32_t)r; return 2; }
+	/* (a blank page outside the block for the program in a suspend) */
+	if ((r = fs_t_erase_sync(FS_T_PROG, FLASH_SUS_4K)) != FLASH_SUS_DONE) { w[0] = FS_ERR; w[1] = (uint32_t)r; return 2; }
 
 	flash_sus_reset_stats();
 	fs_t_reads_t rd;
@@ -584,7 +595,7 @@ static uint32_t fs_test_erase(uint32_t kind, uint32_t slice_us, uint32_t period_
 				r = flash_sus_run(slice_us);
 			}
 			if (r != FLASH_SUS_PAUSED) break;
-			if (pauses++ == 0) guards |= fs_t_guards_suspended();
+			if (pauses++ == 0) guards |= fs_t_guards_suspended(FS_T_ERASE, FS_T_PROG);
 			fs_t_reads(&rd, nreads);
 			while ((int32_t)(fc_now() - next) < 0) {}
 			next += period_us;
@@ -679,7 +690,7 @@ static uint32_t fs_test_overdub(uint32_t kind, uint32_t slice_us, uint32_t rate_
 				if (e > erase_max) erase_max = e;
 				r = FLASH_SUS_OK;
 			} else if (r == FLASH_SUS_PAUSED) {
-				if (!tested) { guards |= fs_t_guards_suspended(); tested = true; }
+				if (!tested) { guards |= fs_t_guards_suspended(erased_end, 0); tested = true; }
 				r = FLASH_SUS_OK;
 			} else {
 				break;

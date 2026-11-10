@@ -6,8 +6,9 @@
  *
  * XIP goes down only with the chip idle or suspended (never while it is busy
  * erasing), with core-1 interrupts off; it comes back up only with the chip
- * idle or suspended. Winbond allows reads (EBh) and status reads during an
- * erase suspend, not erase, Write Status or (here) program.
+ * idle or suspended. Winbond allows reads (EBh), status reads, write enable
+ * and page program (outside the block being erased) during an erase
+ * suspend, not erase or Write Status (W25Q128JV datasheet, 75h).
  *
  * Every function that runs with XIP down is in RAM (FS_RAM) and calls only
  * RAM functions, inline register access and bootrom functions. The binary is
@@ -521,8 +522,9 @@ int FS_RAM(flash_sus_finish)(void)
 int FS_RAM(flash_sus_program_page)(uint32_t offset, const uint8_t *data)
 {
 	if (!fs.ready) return FLASH_SUS_E_INIT;
-	if (fs.st != FLASH_SUS_IDLE) return FLASH_SUS_E_STATE;
 	if ((offset & 255u) || !fs_range_ok(offset, 256u)) return FLASH_SUS_E_RANGE;
+	bool sus = fs.st == FLASH_SUS_SUSPENDED;
+	if (fs.st == FLASH_SUS_RUNNING || (sus && offset - fs.off < fs_size[fs.kind])) return FLASH_SUS_E_STATE;
 #ifndef FLASH_SUS_HOST
 	if (!fs_hw_ram_buffer(data) || !fs_hw_ram_buffer(data + 255)) return FLASH_SUS_E_RANGE;  /* not readable with XIP down */
 #endif
@@ -530,7 +532,7 @@ int FS_RAM(flash_sus_program_page)(uint32_t offset, const uint8_t *data)
 	int r = FLASH_SUS_OK;
 	fs_down();
 	uint8_t sr1 = fs_sr(0x05), sr2 = fs_sr(0x35);
-	if ((sr1 & FS_SR1_BUSY) || (sr2 & FS_SR2_SUS)) {
+	if ((sr1 & FS_SR1_BUSY) || (sr2 & FS_SR2_SUS) != (sus ? FS_SR2_SUS : 0u)) {
 		r = FLASH_SUS_E_CHIP;
 	} else {
 		fs_op(0x06);
@@ -543,6 +545,15 @@ int FS_RAM(flash_sus_program_page)(uint32_t offset, const uint8_t *data)
 				fs_stats.timeouts++;
 				r = FLASH_SUS_E_TIMEOUT;
 				while (fs_sr(0x05) & FS_SR1_BUSY) {}
+			}
+			/* Programmed in a suspend: it must still be suspended (a chip
+			 * that resumed on its own is erasing: XIP can't come back
+			 * until it is done, so wait it out, and say so) */
+			if (sus && !(fs_sr(0x35) & FS_SR2_SUS)) {
+				fs_stats.errors++;
+				fs_drain_complete();
+				fs_call_time(FLASH_SUS_CALL_PROGRAM, t0);
+				return FLASH_SUS_E_CHIP;
 			}
 		}
 	}

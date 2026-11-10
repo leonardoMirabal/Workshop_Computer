@@ -21,7 +21,13 @@ compared sample by sample without a card.
   while core 1 reads a fill or a cut's prime, and no `mlr_io_task` call may
   take longer than 40 ms), `odrush` / `stereoodrush` (an overdub, six
   passes, while the other tracks play at the card's sixth run's speeds
-  with cuts and loops: no record page may drop) and `seekrace` (a cut that comes in while core 1
+  with cuts and loops: no record page may drop), `stereoodstress` (a 2 s
+  loop overdubbed 10 passes, three tracks at 4x and two at 1/2, cuts every
+  100-400 ms, scene saves asked for; prints the page ring's peak, the least
+  ring time and the pages programmed in the erase's suspends; `SIM_SPEEDS`
+  sets tracks 2-6, `SIM_NO_PDS=1` is a chip that refuses a program in a
+  suspend), `startguard` (a 4x start in the call that erases a header
+  sector: the erase guard counts it) and `seekrace` (a cut that comes in while core 1
   hands the one before it over), with core 1's flash reads and loop time
   modelled.
   Afterwards it checks track 1's audio in flash against what it should hold

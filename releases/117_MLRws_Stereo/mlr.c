@@ -490,6 +490,9 @@ static void perf_note_rec_drop(void);
 #define PERF_SERVICE_RESET_REQUEST() do { } while (0)
 #define PERF_COUNT(counter) (mlr_sim_##counter++)
 #define PERF_NOTE_REC_DROP() PERF_COUNT(rec_page_drops)
+/* (tools/sim/card monkey, MKOD=1: the overdub's flash timeline) */
+void (*mlr_sim_trace)(const char *ev, uint32_t a, uint32_t b);
+#define SIM_TRACE(ev, a, b) do { if (mlr_sim_trace) mlr_sim_trace((ev), (uint32_t)(a), (uint32_t)(b)); } while (0)
 #else
 #define PERF_NOTE_PCM_AVAIL(track, avail) do { (void)(track); (void)(avail); } while (0)
 #define PERF_NOTE_PCM_UNDERRUN(track) do { (void)(track); } while (0)
@@ -503,6 +506,9 @@ static void perf_note_rec_drop(void);
 #define PERF_SERVICE_RESET_REQUEST() do { } while (0)
 #define PERF_COUNT(counter) ((void)0)
 #define PERF_NOTE_REC_DROP() ((void)0)
+#endif
+#ifndef SIM_TRACE
+#define SIM_TRACE(ev, a, b) ((void)0)
 #endif
 
 /* Host builds: core 1's XIP reads, for the simulated time they take
@@ -558,6 +564,17 @@ static volatile uint8_t od_tgt = 0xFF;
 static uint32_t       od_done;
 static uint32_t       od_split;
 static bool           od_copy_old;          /* core 1: an early commit's pass goes on with the old audio */
+
+/* Core 1: the mlr_io_task call in progress, its start and the time its
+ * slices, page programs and refills take as budgeted (io_call_ahead).
+ * The host sims only: they play core 1's busy time after the call, where
+ * the card's core 0 drains the rings meanwhile (rings_low sees that). */
+#ifdef MLR_SIM
+static uint32_t io_call_t0, io_call_est;
+#define IO_CALL_EST(us) (io_call_est += (us))
+#else
+#define IO_CALL_EST(us) ((void)0)
+#endif
 
 /* Header write state */
 static volatile bool hdr_write_pending = false;
@@ -2303,6 +2320,7 @@ static void __attribute__((noinline)) __not_in_flash_func(od_try_begin)(int t, m
 static void __attribute__((noinline)) __not_in_flash_func(od_commit)(bool junction)
 {
 	int t = rec_track_idx;
+	SIM_TRACE("commit", junction, page_ring_used_pages());
 	if (junction) {
 		od_junction_sample = rec_samples;
 		__dmb();
@@ -2393,6 +2411,7 @@ static void __attribute__((noinline)) __not_in_flash_func(od_step)(int t, mlr_tr
 		return;
 	}
 	PERF_COUNT(overdub_passes);
+	SIM_TRACE("wrap", page_ring_used_pages(), od_passes);
 	if (mlr_od_state == MLR_OD_FINISH) {
 		od_commit(false);
 		return;
@@ -5112,6 +5131,7 @@ static void fill_pcm_ring_limited_dir(int t, uint32_t max_fill, bool reverse)
 	else
 		fill_pcm_ring_forward(t, max_fill);
 	SIM_XIP_READ((tr->pcm.w - w0) * 3u * tr->channels / 2u);
+	IO_CALL_EST((tr->pcm.w - w0) * 3u * tr->channels / 2u * REFILL_NS_PER_BYTE / 1000u);
 #ifdef MLR_PERF_PROFILING
 	uint32_t elapsed = time_us_32() - start;
 	mlr_perf_c1_doing = doing0;
@@ -5656,7 +5676,7 @@ static bool refill_due(void)
 }
 
 /* A cut or a start waits for its prime (serve_seeks). */
-static bool seek_waiting(void)
+static inline __attribute__((always_inline)) bool seek_waiting(void)
 {
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
@@ -5742,7 +5762,10 @@ static bool rings_low(uint32_t guard_us)
 	uint32_t guard_frames = (uint32_t)((uint64_t)guard_us * MLR_SAMPLE_RATE_HZ / 1000000u);
 	for (int t = 0; t < MLR_NUM_TRACKS && !low; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
-		if (!tr->has_content || !tr->playing) continue;
+		/* a start handed over but not yet taken (not playing yet) plays
+		 * from its prime as soon as core 0 takes it (MLRws Mono's card
+		 * monkey: a 30 ms erase after a start at 4x outlasted its prime) */
+		if (!tr->has_content || (!tr->playing && !tr->seek_handoff_pending)) continue;
 		/* counters mid-rebase (once in hours, for a block): can't be read,
 		 * so wait the block out */
 		if (ring_rebase[t]) { low = true; break; }
@@ -5859,6 +5882,11 @@ static bool     bge_on;         /* an erase is in flight (running or suspended) 
 static bool     bge_job;        /* ...of a header or scene sector (sector_erase_job), not the spare's */
 static uint32_t bge_off, bge_len, bge_t0;
 static uint16_t bge_slices;     /* slices the erase in flight has had */
+static uint16_t bge_pds_pages;  /* overdub pages programmed in its suspends (od_pds) */
+/* Share of core 1's wall time (%) that went neither to the spare's erase
+ * nor to the pages programmed in its suspends while a block was in flight
+ * (the refills, mostly): rises at once, decays slowly (bge_end). */
+static uint8_t  bge_other_pct = 40u;
 /* Deadline slices (bg_service): up to BGE_DEADLINE_MAX more slices a call,
  * while every playback ring holds BGE_DEADLINE_GUARD_US and no cut waits;
  * on schedule = done
@@ -5902,6 +5930,14 @@ static void __attribute__((noinline)) MLR_COLD_FUNC bge_end(void)
 	 * as the 4 KB erase it stands for: a big block takes the chip
 	 * OD_E32_US / OD_E64_US, not 8 or 16 times a 4 KB erase */
 	uint32_t wall = time_us_32() - bge_t0;
+	SIM_TRACE("E-", bge_len, wall);
+	if (!bge_job && wall) {
+		uint32_t busy = (uint32_t)bge_slices * ERASE_SLICE_US + (uint32_t)bge_pds_pages * od_prog_us;
+		uint32_t pct = busy < wall ? (wall - busy) * 100u / wall : 0u;
+		if (pct > 80u) pct = 80u;
+		if (pct > bge_other_pct) bge_other_pct = (uint8_t)pct;
+		else bge_other_pct -= (uint8_t)((bge_other_pct - pct + 7u) >> 3);
+	}
 	if (bge_len == 65536u) wall = (uint32_t)((uint64_t)wall * OD_E4_FLOOR_US / OD_E64_US);
 	else if (bge_len == 32768u) wall = (uint32_t)((uint64_t)wall * OD_E4_FLOOR_US / OD_E32_US);
 	od_rate_note(&od_e4_us, wall, OD_E4_FLOOR_US);
@@ -5942,6 +5978,7 @@ static void bge_slice(void)
 		return;
 	}
 	bge_slices++;
+	IO_CALL_EST(ERASE_SLICE_US);
 #ifdef MLR_PERF_PROFILING
 	mlr_perf_c1_doing = 1;
 #endif
@@ -5982,11 +6019,13 @@ static void bge_start(uint32_t off, uint32_t len, bool job)
 	bge_off = off;
 	bge_len = len;
 	bge_slices = 0;
+	bge_pds_pages = 0;
 	if (len > MLR_SECTOR_SIZE)
 		bge_big_until = bge_t0 + (uint32_t)((uint64_t)(len == 65536u ? OD_E64_US : OD_E32_US) * od_e4_us / OD_E4_FLOOR_US) +
 		                OD_BIG_SLACK_US;
 	__dmb();
 	bge_big = len > MLR_SECTOR_SIZE;
+	SIM_TRACE(job ? "E+job" : "E+", (off - MLR_SLOT_OFFSET(mlr_spare_slot)) | (len >> 12), page_ring_used_pages());
 	bge_slice();
 }
 #endif
@@ -6074,6 +6113,126 @@ static bool spare_erase_done(void)
 	return !spare_hdr_left && spare_erase_pos >= slot_dirty[mlr_spare_slot];
 }
 
+/* ---- Pages in the erase's suspends (core 1) ----------------------------
+ * The W25Q128JV takes a page program during an erase suspend, outside the
+ * block being erased. So an overdub pass's pages go on into the spare
+ * below its erase while a 32 / 64 KB block is in flight (flash_sus
+ * program_page between the slices), not only once it is done: the page
+ * ring holds only what comes while the writer is right behind the erase
+ * (the first block of each pass, after the junction), not every block's
+ * whole erase time, so the erase can use 64 KB blocks throughout a stereo
+ * pass (a fifth less chip time per byte than 32 KB: what lets the chip
+ * keep up with 96 KB/s and busy playback; card monkey seed 44). A chip
+ * that refuses or ignores one (pds_off) has its pages wait for the erase,
+ * as before, from then on. The erase plans on it (od_ahead_pages: 64 KB
+ * blocks, the deadline) only once a page has gone in that way since boot
+ * (pds_seen): until then the pages it tries are a bonus, so a chip that
+ * refuses the first one costs nothing (planned on, the first 64 KB block
+ * would overflow the ring). */
+#if MLR_ERASE_SUSPEND
+static bool pds_off, pds_seen;
+#endif
+
+static inline bool od_pds(void)
+{
+#if MLR_ERASE_SUSPEND
+	return sus_ok > 0 && !pds_off;
+#else
+	return false;
+#endif
+}
+
+/* od_pds, and a page has gone in that way since boot: the erase may plan
+ * on it. */
+static inline bool od_pds_planned(void)
+{
+#if MLR_ERASE_SUSPEND
+	return pds_seen && od_pds();
+#else
+	return false;
+#endif
+}
+
+/* Pages of the pass the writer may still program before it reaches the
+ * spare's erase, at most a ring. */
+static uint32_t od_runway_pages(void)
+{
+	if (od_flush_track < 0 || spare_runway <= od_done) return 0;
+	uint32_t a = (spare_runway - od_done) / MLR_PAGE_SIZE;
+	return a < MLR_PAGE_RING_COUNT ? a : MLR_PAGE_RING_COUNT;
+}
+
+/* Those the erase may plan on going in while a block is in flight. */
+static uint32_t __attribute__((noinline)) MLR_COLD_FUNC od_ahead_pages(void)
+{
+	return od_pds_planned() ? od_runway_pages() : 0u;
+}
+
+/* Queued pages that wait for the erase in flight (the rest can go now). */
+static uint32_t od_blocked_pages(void)
+{
+	uint32_t used = page_ring_used_pages(), a = od_ahead_pages();
+	return used > a ? used - a : 0u;
+}
+
+/* With od_pds, a block of chip time chip_us may start ahead of a pass (or
+ * a take: no pages in its suspends) with room pages of the ring free: the
+ * writer programs the runway ahead of it (od_ahead_pages) in its suspends,
+ * then waits; what comes meanwhile must fit. The block takes its chip time
+ * and those programs, stretched by core 1's other work as the last blocks
+ * saw it (bge_other_pct), plus slack. Unlike erase_wait_pages, the
+ * programs count by the runway, not by the block's size (a 64 KB block
+ * right behind a 32 KB one, the writer caught up: card monkey seed 1243). */
+static bool __attribute__((noinline)) MLR_COLD_FUNC pds_wait_ok(uint32_t chip_us, uint32_t room)
+{
+#if MLR_ERASE_SUSPEND
+	uint32_t a = od_ahead_pages();
+	if (!a) return false;
+	uint64_t us = ((uint64_t)chip_us + (uint64_t)a * od_prog_us) * 100u / (100u - bge_other_pct) + OD_BIG_SLACK_US;
+	uint64_t pages = (us * (MLR_SAMPLE_RATE_HZ * 3u / 2u) * rec_channels / 1000000u + MLR_PAGE_SIZE - 1u) / MLR_PAGE_SIZE;
+	return pages <= (uint64_t)room;  /* (room counts the runway: spare_erase_len) */
+#else
+	(void)chip_us; (void)room;
+	return false;
+#endif
+}
+
+/* Program an overdub page into the spare with its erase suspended (od_pds,
+ * an erase in flight). True: done (read back right, or given up after
+ * three tries as program_page_verified does). False: the chip refused or
+ * ignored it (the page reads blank): pds_off, the page waits for the
+ * erase. */
+static bool __attribute__((noinline)) MLR_COLD_FUNC pds_program(uint32_t off, const uint8_t *data)
+{
+#if MLR_ERASE_SUSPEND
+	const uint8_t *flash = (const uint8_t *)(XIP_NOCACHE_NOALLOC_BASE + off);
+	for (int attempt = 0; attempt < 3; attempt++) {
+		int r = flash_sus_program_page(off, data);
+		if (memcmp(flash, data, MLR_PAGE_SIZE) == 0) {
+			bge_pds_pages++;
+			pds_seen = true;
+			return true;
+		}
+		bool blank = true;
+		for (int i = 0; i < MLR_PAGE_SIZE && blank; i++) blank = flash[i] == 0xFF;
+		if (r != FLASH_SUS_OK || (attempt == 0 && blank)) {
+			pds_off = true;
+#ifdef MLR_PERF_PROFILING
+			mlr_perf_bg_fallbacks++;  /* (the rig's E0: counted as a fallback) */
+#endif
+			SIM_TRACE("pdsoff", off, r);
+			return false;
+		}
+		mlr_flash_verify_retries++;
+	}
+	mlr_flash_verify_failures++;
+	return true;
+#else
+	(void)off; (void)data;
+	return false;
+#endif
+}
+
 #if MLR_ERASE_SUSPEND
 /* Time to the overdub track's next wrap (us), where core 0 decides on a
  * pass; no session: no limit. */
@@ -6135,13 +6294,16 @@ static uint32_t spare_erase_len(uint32_t off, uint32_t end, int mode, uint32_t u
 	if (!sus_ready()) return MLR_SECTOR_SIZE;  /* (set up here: the first erase after boot is big too) */
 	uint32_t budget = mode == ERASE_WAIT ? od_wrap_us() : UINT32_MAX;
 	uint32_t room = used + OD_RING_MARGIN < MLR_PAGE_RING_COUNT ? MLR_PAGE_RING_COUNT - OD_RING_MARGIN - used : 0u;
+	/* (pages programmed in the erase's suspends meanwhile, od_pds) */
+	if (mode == ERASE_PASS) room += od_ahead_pages();
 	if ((off & 0xFFFFu) == 0 && end - off >= 65536u &&
 	    (uint64_t)OD_E64_US * od_e4_us / OD_E4_FLOOR_US + OD_BIG_SLACK_US < budget &&
-	    (mode != ERASE_PASS || erase_wait_pages(OD_E64_US) <= room))
+	    (mode != ERASE_PASS || erase_wait_pages(OD_E64_US) <= room || pds_wait_ok(BGE_CHIP_E64_US, room)))
 		return 65536u;
 	if ((off & 0x7FFFu) == 0 && end - off >= 32768u &&
 	    (uint64_t)OD_E32_US * od_e4_us / OD_E4_FLOOR_US + OD_BIG_SLACK_US < budget &&
-	    (mode != ERASE_PASS || erase_wait_pages(OD_E32_US) <= room || erase4_too_slow()))
+	    (mode != ERASE_PASS || erase_wait_pages(OD_E32_US) <= room || pds_wait_ok(BGE_CHIP_E32_US, room) ||
+	     erase4_too_slow()))
 		return 32768u;
 	/* Waiting for the first pass, too close to the wrap for a big block:
 	 * none rather than 4 KB, which would leave the pass 4 KB erases up to
@@ -6314,15 +6476,22 @@ static void spare_set_dirty(uint8_t s);
 static bool od_wait_noted;  /* core 1: the wait for this page's erase is counted */
 
 /* Program the pass's next page (od_done bytes in), then let the refill
- * read it (whole frames only). */
-static void od_program(int t, const uint8_t *page)
+ * read it (whole frames only). With the spare's erase in flight, in its
+ * suspend (od_pds); false: the chip refused, the page waits. */
+static bool od_program(int t, const uint8_t *page)
 {
-	uint32_t t0 = time_us_32();
-	program_page_verified(MLR_SLOT_OFFSET(od_tgt) + MLR_HEADER_SIZE + od_done, page);
+	uint32_t t0 = time_us_32(), off = MLR_SLOT_OFFSET(od_tgt) + MLR_HEADER_SIZE + od_done;
+	if (!bg_busy()) program_page_verified(off, page);
+	else if (!pds_program(off, page)) return false;
+#ifdef MLR_SIM
+	else mlr_sim_overdub_pds_pages++;
+#endif
 	od_rate_note(&od_prog_us, FLASH_OP_US(t0), OD_PROG_FLOOR_US);
+	IO_CALL_EST(od_prog_us);
 	od_done += MLR_PAGE_SIZE;
 	od_split = od_done * 8u / (PCM12_BITS * mlr_tracks[t].channels);
 	od_wait_noted = false;
+	return true;
 }
 
 /* Early commit: if page p (the next to program) holds the commit point's
@@ -6371,6 +6540,7 @@ static void __attribute__((noinline)) MLR_COLD_FUNC od_land(int t)
 	__dmb();
 	od_tgt = 0xFF;
 	PERF_COUNT(overdub_lands);
+	SIM_TRACE("land", page_ring_used_pages(), od_pass_bytes);
 }
 
 /* What the spare's erase may do while core 1 owns an overdub: a pass
@@ -6414,7 +6584,7 @@ static void __attribute__((noinline)) MLR_COLD_FUNC od_drop(void)
 static void flush_od_page(void)
 {
 	int t = od_flush_track;
-	if (bg_busy()) return;  /* the erase in flight first (bg_service) */
+	if (bg_busy() && !od_pds()) return;  /* the erase in flight first (bg_service) */
 	if (od_discard || mlr_tracks[t].length_samples == 0) {
 		od_drop();
 		return;
@@ -6425,7 +6595,7 @@ static void flush_od_page(void)
 	perf_update_max(&mlr_perf_overdub_ring_max, used);
 #endif
 	if (od_tgt != 0xFF && od_done >= od_pass_bytes) {
-		od_land(t);
+		if (!bg_busy()) od_land(t);
 		return;
 	}
 	bool copy = used == 0 && od_copy_old && od_tgt != 0xFF;
@@ -6437,9 +6607,15 @@ static void flush_od_page(void)
 			__dmb();
 			spare_state = SPARE_OD;
 		}
+		/* With od_pds the next block starts at once, the pages going on
+		 * below it in its suspends (nothing to start: returns). Not
+		 * before one has gone in (pds_seen): a chip that refuses it
+		 * would hold them all behind the block. */
+		if (od_pds_planned() && !bg_busy()) spare_erase_step(od_erase_mode(), false);
 		for (int n = 0; n < (copy ? 4 : 1); n++) {
 			if (od_done + MLR_PAGE_SIZE > spare_runway) {
 				if (!od_wait_noted) {
+					SIM_TRACE("wait", od_done, used);
 					od_wait_noted = true;
 					PERF_COUNT(overdub_erase_waits);
 				}
@@ -6449,7 +6625,7 @@ static void flush_od_page(void)
 			if (copy) {
 				/* the rest of an early-committed pass: the old audio */
 				memcpy(copy_page, track_audio_xip(t) + od_done, MLR_PAGE_SIZE);
-				od_program(t, copy_page);
+				if (!od_program(t, copy_page)) return;
 				if (od_done >= od_pass_bytes) return;
 				continue;
 			}
@@ -6458,7 +6634,7 @@ static void flush_od_page(void)
 				od_junction_pending = false;
 				od_copy_old = true;
 			}
-			od_program(t, p);
+			if (!od_program(t, p)) return;
 			__dmb();
 			mlr_page_ring.r++;
 #ifdef MLR_PERF_PROFILING
@@ -6921,11 +7097,20 @@ static bool bge_deadline_low(uint32_t t0, uint32_t slices)
 
 /* Slices this call past the first, to keep the erase in flight ahead of
  * the page ring (0: on schedule, or nothing packs pages behind it). */
-static uint32_t bge_deadline_slices(void)
+static uint32_t __attribute__((noinline)) MLR_COLD_FUNC bge_deadline_slices(void)  /* (once a call: off the RAM image) */
 {
 	if (rec_track_idx < 0 || !bge_on) return 0;
+	/* A pass's pages go on in the suspends (od_pds): the erase runs as
+	 * fast as the guards let it until it is a 64 KB block ahead of the
+	 * writer, to be done with the pass's extent and the header long
+	 * before the junction (the ring empty when the next pass's first
+	 * block starts there; card monkey seed 1243). Before a page has gone
+	 * in (pds_seen) too: ahead, the writer tries one. */
+	if (od_pds() && od_flush_track >= 0 && !bge_job && od_runway_pages() < 65536u / MLR_PAGE_SIZE)
+		return BGE_DEADLINE_MAX;
 	uint32_t used = page_ring_used_pages();
 	uint32_t free = used + 4u < MLR_PAGE_RING_COUNT ? MLR_PAGE_RING_COUNT - 4u - used : 0u;
+	free += od_ahead_pages();  /* (programmed in the suspends meanwhile, od_pds) */
 	uint32_t vw = (MLR_SAMPLE_RATE_HZ * 3u / 2u) * (rec_channels > 1u ? 2u : 1u);  /* bytes per second */
 	uint32_t budget = (uint32_t)((uint64_t)free * MLR_PAGE_SIZE * 1000000u / vw * BGE_DEADLINE_SHARE_PCT / 100u);
 	uint32_t chip = bge_len == 65536u ? BGE_CHIP_E64_US : bge_len == 32768u ? BGE_CHIP_E32_US : BGE_CHIP_E4_US;
@@ -6976,7 +7161,7 @@ static void bg_service(void)
 		 * playback ring holds 24 ms (MONKEY_READ_NS=300 seeds: a 32 KB erase
 		 * took ~350 ms of wall time at one slice a call, the page ring
 		 * overflowed). */
-		for (int n = 0; n < (int)BGE_EXTRA_SLICES && bge_on && page_ring_used_pages() >= BGE_EXTRA_PAGES &&
+		for (int n = 0; n < (int)BGE_EXTRA_SLICES && bge_on && od_blocked_pages() >= BGE_EXTRA_PAGES &&
 		                !ring_hold_off(false, BGE_EXTRA_GUARD_US); n++)
 			bge_slice();
 	}
@@ -7036,11 +7221,44 @@ void MLR_COLD_FUNC mlr_flash_quiesce(void)
 
 static int fill_rr = 0;  /* round-robin index for ring refill */
 #define PAGE_DRAIN_FAST 16u  /* more queued pages: up to 4 programs per io_task call */
+#define PAGE_DRAIN_PDS  16u  /* an overdub with od_pds: up to this many */
+
+/* What this io_task call has done that core 0 hasn't played through yet:
+ * its budgeted time less the time gone (the host sims play core 1's busy
+ * time after the call, so a guard checked mid-call must count it). */
+static inline uint32_t io_call_ahead(void)
+{
+#ifdef MLR_SIM
+	uint32_t el = time_us_32() - io_call_t0;
+	return io_call_est > el ? io_call_est - el : 0u;
+#else
+	return 0u;
+#endif
+}
+
+#if MLR_ERASE_SUSPEND
+/* io_task step 3b (see there). Off the RAM image: an overdub only, and
+ * core 1's flash is idle or suspended whenever it runs. */
+static void __attribute__((noinline)) MLR_COLD_FUNC od_pds_drain(void)
+{
+	for (int n = 4; n < (int)PAGE_DRAIN_PDS && mlr_page_ring.r != mlr_page_ring.w; n++) {
+		if (seek_waiting() || rings_low(BGE_DEADLINE_GUARD_US + io_call_ahead() + od_prog_us)) break;
+		uint8_t r0 = mlr_page_ring.r;
+		flush_rec_page();
+		if (mlr_page_ring.r == r0) break;  /* (waits for the erase) */
+	}
+	serve_seeks();
+}
+#endif
 static int wrap_preview_rr = 0;
 
 void mlr_io_task(void)
 {
 	PERF_SERVICE_RESET_REQUEST();
+#ifdef MLR_SIM
+	io_call_t0 = time_us_32();
+	io_call_est = 0;
+#endif
 	erased_this_call = false;
 	seeks_this_call = 0;
 
@@ -7158,6 +7376,17 @@ void mlr_io_task(void)
 	}
 
 	serve_seeks();
+
+	/* 3b. An overdub with od_pds: after the refills, more of the pages the
+	 *     writer can program (in the erase's suspends too), up to
+	 *     PAGE_DRAIN_PDS a call in all, while the rings hold and no cut
+	 *     waits: with the erase in flight most of the time, four a call
+	 *     fell behind a stereo pass (375 pages a second). Before the
+	 *     refills they held a short loop's ring off across a cut's
+	 *     crossfade (card monkey seed 44). */
+#if MLR_ERASE_SUSPEND
+	if (od_flush_track >= 0 && od_pds()) od_pds_drain();
+#endif
 
 	/* 4. Prepare one wrap crossfade preview opportunistically. */
 	for (int i = 0; i < MLR_NUM_TRACKS; i++) {

@@ -52,9 +52,16 @@
  *                  flow, CV and splice overrides back to the documented
  *                  state, patterns not recording, the audio kept; refused
  *                  (rec_busy) while a take runs or a track is armed.
+ *   quality_rig    the card test's tracks stage (3 s tone takes, 500..6000
+ *                  Hz, both jacks: stereo takes) then its quality stage on
+ *                  the same tracks: t2 takes 4.9 s of silence and plays it
+ *                  back silent on both outputs (card run 10 heard loud
+ *                  noise there; not reproduced here). OLD=<bytes> earlier
+ *                  audio in every slot (default 1 MB).
  *
  * Environment: SIM_READ_NS core 1's read time per byte (default 330),
- * VERBOSE=1 more output.
+ * NOISE=<n> silent inputs carry +-n codes of noise, DC=<n> at code n,
+ * STRICT=1 programming over unerased bytes fails, VERBOSE=1 more output.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +92,8 @@ static int verbose;
 /* ---- inputs: a tone per audio input ---- */
 struct Tone { double f = 0, amp = 0, ph = 0; };
 static Tone tone[2];
+static int in_noise;                      /* NOISE=<n>: silent inputs carry +-n codes of noise */
+static int in_dc;                         /* DC=<n>: silent inputs sit at code n */
 
 /* ---- outputs, kept for band measurements ---- */
 static std::vector<int16_t> outL, outR;
@@ -102,7 +111,7 @@ static void step()
 			t.ph += 2.0 * M_PI * t.f / MLR_SAMPLE_RATE_HZ;
 			if (t.ph > 2.0 * M_PI) t.ph -= 2.0 * M_PI;
 		} else {
-			card->sim.audio[i] = 0;
+			card->sim.audio[i] = (int16_t)(in_dc + (in_noise ? rand() % (2 * in_noise + 1) - in_noise : 0));
 		}
 	}
 	card->SimStep();
@@ -881,10 +890,126 @@ static void defaults_cmd()
 	      "no pattern recording (state %d)", (int)mlr_patterns[0].state);
 }
 
+
+/* ================================================================== */
+/* quality_rig                                                        */
+/* ================================================================== */
+
+static double rms_db(const std::vector<int16_t> &v, double s)
+{
+	long n = (long)(s * MLR_SAMPLE_RATE_HZ), a = (long)v.size() - n;
+	double e = 0;
+	for (long i = 0; i < n; i++) { double x = v[a + i] / 2048.0; e += x * x; }
+	return 10.0 * log10(e / n + 1e-12);
+}
+
+/* cardtest.take: take_wait, the signal on both inputs (amp 0: silence),
+ * REC_START after `start` s, REC_STOP `len` s later, the rest of the
+ * signal, TAKE_GAP (3.5 s), STOP. */
+static bool rig_take(int t, double f, double amp, double seconds, double start, double len)
+{
+	take_wait();
+	tone[0] = tone[1] = { f, amp, 0 };
+	double t0 = now_s();
+	idle(start);
+	int sends;
+	bool ok = rec_start(t, &sends);
+	idle(len);
+	cmd(REC_STOP, t);
+	double rest = seconds - (now_s() - t0);
+	if (rest > 0) idle(rest);
+	tone[0] = tone[1] = Tone();
+	idle(3.5);
+	cmd(STOP, t);
+	idle(0.3);
+	return ok;
+}
+
+/* cardtest.play: stop all, pan centre, filter open, PLAY at 1x, capture. */
+static void rig_play(int t, double seconds)
+{
+	for (int i = 0; i < 6; i++) cmd(STOP, i);
+	idle(0.3);
+	cmd(PAN, t, 6);
+	cmd(LPF, t, 4);
+	cmd(PLAY, t, 3);
+	idle(seconds);
+}
+
+static double peak_hz(const std::vector<int16_t> &v, double s)
+{
+	double best = -1e9, bf = 0;
+	for (double f = 50; f < 8000; f += 25) {
+		double d = band_db(v, f, s);
+		if (d > best) { best = d; bf = f; }
+	}
+	return bf;
+}
+
+/* The card test's tracks stage (a 3 s tone take per track, 500..6000 Hz,
+ * each played back), then its quality stage on the same tracks: t2 takes
+ * 4.9 s of silence and must play back silent, not old audio. */
+static void quality_rig()
+{
+	static const double freqs[6] = { 500, 1000, 2000, 3000, 4000, 6000 };
+	/* earlier runs' audio in every slot (OLD=<bytes>, default 1 MB) */
+	old_audio(getenv("OLD") ? (uint32_t)atol(getenv("OLD")) : 1048576u);
+	boot();
+	jacks(true, true);
+	cmd(DEFAULTS);
+	for (int t = 0; t < 6; t++) { cmd(STOP, t); cmd(LPF, t, 4); cmd(PAN, t, 6); }
+	cmd(OVERDUB, 0, 0);
+	idle(0.3);
+	for (int t = 0; t < 6; t++) {
+		bool ok = rig_take(t, freqs[t], 0.5, 4.0, 0.5, 3.0);
+		if (!ok) printf("  tracks t%d: take not started\n", t + 1);
+	}
+	int own = 0;
+	for (int t = 0; t < 6; t++) {
+		rig_play(t, 2.5);
+		double pk = peak_hz(outR, 2.0);
+		own += fabs(pk - freqs[t]) < 30;
+		printf("  tracks play t%d: peak %.0f Hz, %.1f dBFS\n", t + 1, pk, rms_db(outR, 2.0));
+	}
+	check(own == 6, "tracks stage: each track plays its own tone (%d of 6)", own);
+	/* quality: t1 tone (the sweep), t2 silence, t3..t5 1 kHz, t6 steady 1 kHz */
+	static const double qamp[6] = { 0.5, 0.0, 0.89, 0.089, 0.0089, 0.5 };
+	static const double qf[6] = { 300, 0, 1000, 1000, 1000, 1000 };
+	int started = 0;
+	for (int t = 0; t < 6; t++) {
+		bool six = t == 5;
+		started += rig_take(t, qf[t], qamp[t], six ? 7.0 : 5.8, six ? 0.5 : 0.3, six ? 5.5 : 4.9);
+		if (verbose) {
+			track_state("quality take", t);
+			printf("    slots:");
+			for (int i = 0; i < 6; i++) printf(" t%d=%d", i + 1, mlr_slot_of[i]);
+			printf(" spare %d ready %d\n", mlr_spare_slot, mlr_spare_ready());
+		}
+	}
+	check(started == 6, "quality takes started: %d of 6", started);
+	rig_play(1, 4.5);
+	double lv = rms_db(outR, 4.0), lvl = rms_db(outL, 4.0);
+	printf("  t2 silence play: Out 1 %.1f dBFS, Out 2 %.1f dBFS, peak %.0f Hz (375 Hz %.1f, 750 Hz %.1f, 1 kHz %.1f)\n",
+	       lvl, lv, peak_hz(outR, 4.0), band_db(outR, 375, 4.0), band_db(outR, 750, 4.0), band_db(outR, 1000, 4.0));
+	track_state("t2 playing", 1);
+	if (verbose) {
+		uint32_t off = MLR_SLOT_OFFSET(mlr_slot_of[1]) + MLR_HEADER_SIZE, n = 65536, ff = 0, zero = 0;
+		for (uint32_t i = 0; i < n; i++) { ff += sim_flash[off + i] == 0xFF; zero += sim_flash[off + i] == 0; }
+		printf("  t2 slot %d audio: %u of %u bytes 0xFF, %u 0x00\n", mlr_slot_of[1], ff, n, zero);
+	}
+	check(lv < -60 && lvl < -60, "t2's silence take plays silent: Out 1 %.1f, Out 2 %.1f dBFS", lvl, lv);
+	rig_play(2, 4.5);
+	double l3 = band_db(outR, 1000, 4.0);
+	check(loud(l3), "t3's 1 kHz take plays: %.1f dB", l3);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
 	verbose = getenv("VERBOSE") != nullptr;
+	if (getenv("NOISE")) in_noise = atoi(getenv("NOISE"));
+	if (getenv("DC")) in_dc = atoi(getenv("DC"));
+	if (getenv("STRICT")) sim_flash_strict = 1;
 	if (getenv("SIM_READ_NS")) sim_read_ns = (uint64_t)atol(getenv("SIM_READ_NS"));
 	memset(sim_flash, 0xFF, sizeof(sim_flash));
 	const char *s = argv[1];
@@ -894,6 +1019,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "odlanekey")) odlanekey();
 	else if (!strcmp(s, "odreplacekey")) odreplacekey();
 	else if (!strcmp(s, "defaults_cmd")) defaults_cmd();
+	else if (!strcmp(s, "quality_rig")) quality_rig();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

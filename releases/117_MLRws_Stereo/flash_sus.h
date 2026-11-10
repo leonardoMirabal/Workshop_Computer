@@ -11,9 +11,10 @@
  *              run (no flash reads, no TinyUSB) until pause / poll -> DONE /
  *              run / finish. Keep this short: it is the read stall.
  *   SUSPENDED  erase suspended (SR2 SUS = 1); XIP on; interrupts restored.
- *              Flash outside the erasing block can be read. The block being
- *              erased reads as garbage until DONE. No erase or program may be
- *              issued (refused here).
+ *              Flash outside the erasing block can be read, and programmed a
+ *              page at a time (program_page). The block being erased reads
+ *              as garbage until DONE. No erase may be issued, nor a program
+ *              into that block (refused here).
  *
  *   IDLE      --erase_start-->  RUNNING
  *   RUNNING   --pause-->        SUSPENDED, or IDLE (DONE) if it finished
@@ -120,8 +121,14 @@ int flash_sus_run(uint32_t slice_us);
  * writes. */
 int flash_sus_finish(void);
 
-/* IDLE only: program one 256-byte page (02h). Refused while an erase is
- * running or suspended, and if the chip reports busy or suspended. */
+/* IDLE or SUSPENDED: program one 256-byte page (02h), with XIP off for the
+ * program (typ 0.4 ms). Refused (E_STATE) while an erase is running, or into
+ * the block a suspended erase is erasing. In a suspend the erase stays
+ * suspended (W25Q128JV: Page Program is allowed during an erase suspend).
+ * E_CHIP if the chip reports busy, or its suspend bit not as the state
+ * says, or refuses write enable, or resumed the erase on its own (then
+ * waited out: IDLE). A chip that ignores the program returns OK with the
+ * page unchanged: the caller reads it back. */
 int flash_sus_program_page(uint32_t offset, const uint8_t *data);
 
 flash_sus_state_t flash_sus_state(void);

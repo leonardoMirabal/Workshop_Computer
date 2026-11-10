@@ -896,11 +896,29 @@ class Session:
         sigs = [("sweep", sweep_signal()), ("silence", np.zeros(1, np.float32))] + \
                [(f"1k_{n}", tone(a, 1000, 5.5)) for n, a in LEVELS]
         lens = {}
+
+        def took(i, name):
+            # diagnostics (card run 10: t2's silence take played back as
+            # loud noise): the track's header, the card's flash verify and
+            # page drop counters over the take
+            nonlocal kp, hp
+            k, h = self.counters(), self.headers()
+            extra = ""
+            if k and kp:
+                extra += " verify retries {} failures {} drops {}".format(
+                    *(k[n] - kp[n] for n in ("flash_verify_retries", "flash_verify_failures", "rec_page_drops")))
+                if k["flash_verify_retries"] > kp["flash_verify_retries"]:
+                    extra += f" last {self.card.verify_last()}"
+            if h and hp:
+                extra += f"; header {'changed' if h[i] != hp[i] else 'UNCHANGED'} {h[i]}"
+            self.log(f"  take t{i + 1} {name}: {lens[name]:.2f} s{extra}")
+            kp, hp = k, h
+        kp, hp = k0, self.headers()
         for i, (name, s) in enumerate(sigs):
             lens[name] = self.take(i, s, 5.8, 0.3, 4.9)
-            self.log(f"  take t{i + 1} {name}: {lens[name]:.2f} s")
+            took(i, name)
         lens["steady"] = self.take(5, tone(0.5, 1000, 7.0), 7.0, 0.5, 5.5)
-        self.log(f"  take t6 steady 1 kHz: {lens['steady']:.2f} s")
+        took(5, "steady")
 
         p = {}
         # sweep: capture over two loop periods, analyse exactly one (a short

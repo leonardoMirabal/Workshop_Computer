@@ -5,11 +5,14 @@
  *
  * The fake chip models BUSY / WEL / SUS, erase progress in virtual time
  * (only while not suspended), suspend latency, the 512 us resume-to-suspend
- * minimum, page program, and an erase finishing just as a suspend arrives.
+ * minimum, page program (also during an erase suspend, outside the erasing
+ * block, as the W25Q128JV allows), and an erase finishing just as a suspend
+ * arrives.
  * It flags as ILLEGAL anything the driver must never do: a command with XIP
  * on, XIP off or on with interrupts enabled, XIP exit / entry while the chip
- * is busy, erase / program / write enable while suspended or busy, erase or
- * program without WEL or in the firmware area, a suspend sooner than 512 us
+ * is busy, erase while suspended, a program into the erasing block, erase /
+ * program / write enable while busy, erase or program without WEL or in the
+ * firmware area, a suspend sooner than 512 us
  * after start / resume, 7Ah when not suspended, unknown opcodes. The harness
  * also checks after every call that the driver's state matches the chip's
  * and that XIP / interrupts are as the API promises, keeps a shadow copy of
@@ -42,6 +45,9 @@ static struct {
 	uint32_t erase_us[3], sus_lat, prog_us;
 	int64_t resume_penalty;
 	bool ignore_suspend, stuck, foreign;  /* foreign: someone else resumed; XIP exit while busy is then expected */
+	bool prog_sus;      /* the program in progress was issued in an erase suspend */
+	bool no_pds;        /* fault: write enable ignored during an erase suspend (no program there) */
+	bool pds_resumes;   /* fault: a program in a suspend resumes the erase when done */
 	int illegal;
 	uint32_t erases_done, suspends_taken, race_hits;
 } c;
@@ -75,7 +81,9 @@ static void chip_update(void)
 	}
 	if (c.mode == C_PROGRAM && c.t >= c.prog_done_t) {
 		for (int i = 0; i < 256; i++) mem[c.prog_off + i] &= c.prog_buf[i];
-		c.mode = C_IDLE;
+		c.mode = c.prog_sus ? (c.pds_resumes ? C_ERASE : C_SUSPENDED) : C_IDLE;
+		if (c.mode == C_ERASE) c.resume_t = c.er_last = c.t;
+		c.prog_sus = false;
 		c.wel = false;
 	}
 }
@@ -136,11 +144,10 @@ void fs_hw_xfer(const uint8_t *hdr, uint32_t nhdr, const uint8_t *tx, uint32_t n
 	bool busy = chip_busy();
 	switch (op) {
 	case 0x05: rx[0] = (busy ? 1u : 0u) | (c.wel ? 2u : 0u); break;
-	case 0x35: rx[0] = 0x02u | (c.mode == C_SUSPENDED ? 0x80u : 0u); break;
+	case 0x35: rx[0] = 0x02u | (c.mode == C_SUSPENDED || (c.mode == C_PROGRAM && c.prog_sus) ? 0x80u : 0u); break;
 	case 0x06:
 		if (busy) ILLEGAL("06h while busy");
-		else if (c.mode == C_SUSPENDED) ILLEGAL("06h while suspended");
-		else c.wel = true;
+		else if (!(c.mode == C_SUSPENDED && c.no_pds)) c.wel = true;
 		break;
 	case 0x04:
 		if (busy) ILLEGAL("04h while busy");
@@ -156,6 +163,7 @@ void fs_hw_xfer(const uint8_t *hdr, uint32_t nhdr, const uint8_t *tx, uint32_t n
 		else if (addr < FLOOR) ILLEGAL("erase in the firmware area %06X", addr);
 		else {
 			c.mode = C_ERASE;
+			c.wel = false;  /* (cleared while the erase runs, as the program's) */
 			c.er_off = addr;
 			c.er_size = size;
 			c.er_left = c.erase_us[k];
@@ -164,12 +172,13 @@ void fs_hw_xfer(const uint8_t *hdr, uint32_t nhdr, const uint8_t *tx, uint32_t n
 	} break;
 	case 0x02:
 		if (busy) ILLEGAL("02h while busy");
-		else if (c.mode == C_SUSPENDED) ILLEGAL("02h while suspended");
+		else if (c.mode == C_SUSPENDED && addr - c.er_off < c.er_size) ILLEGAL("02h into the erasing block %06X", addr);
 		else if (!c.wel) ILLEGAL("02h without WEL");
 		else if (addr < FLOOR || (addr & 255u) || ntx != 256u) ILLEGAL("bad program %06X n=%u", addr, ntx);
 		else {
 			memcpy(c.prog_buf, tx, 256);
 			c.prog_off = addr;
+			c.prog_sus = c.mode == C_SUSPENDED;
 			c.mode = C_PROGRAM;
 			c.prog_done_t = c.t + c.prog_us;
 		}
@@ -226,7 +235,8 @@ static void post(int r, const char *what)
 	chip_update();
 	if (r == FLASH_SUS_BUSY) CHECK(st == FLASH_SUS_RUNNING, "%s: BUSY but state %d", what, st);
 	if (r == FLASH_SUS_PAUSED) CHECK(st == FLASH_SUS_SUSPENDED, "%s: PAUSED but state %d", what, st);
-	if (r == FLASH_SUS_DONE || r == FLASH_SUS_OK) CHECK(st == FLASH_SUS_IDLE, "%s: %d but state %d", what, r, st);
+	if (r == FLASH_SUS_DONE) CHECK(st == FLASH_SUS_IDLE, "%s: %d but state %d", what, r, st);
+	if (r == FLASH_SUS_OK) CHECK(st != FLASH_SUS_RUNNING, "%s: %d but state %d", what, r, st);
 	if (st == FLASH_SUS_RUNNING) {
 		CHECK(!c.xip && !c.irq_on, "%s: RUNNING with xip %d irq %d", what, c.xip, c.irq_on);
 		CHECK(c.mode == C_ERASE || c.mode == C_IDLE || c.stuck, "%s: RUNNING, chip mode %d", what, c.mode);
@@ -410,7 +420,9 @@ static void t_guards(void)
 	CHECK(flash_sus_program_page(T_LO, d) == FLASH_SUS_E_STATE, "program while running");
 	CHECK(h_pause() == FLASH_SUS_PAUSED, "pause");
 	CHECK(flash_sus_erase_start(T_LO, FLASH_SUS_4K) == FLASH_SUS_E_STATE, "second erase while suspended");
-	CHECK(flash_sus_program_page(T_LO + 0x50100u, d) == FLASH_SUS_E_STATE, "program while suspended");
+	CHECK(h_program(T_LO + 0x50100u, 2) == FLASH_SUS_OK && flash_sus_state() == FLASH_SUS_SUSPENDED,
+	      "program another block while suspended");
+	CHECK(flash_sus_program_page(T_LO + 0x67F00u, d) == FLASH_SUS_E_STATE, "program the erasing block while suspended");
 	CHECK(flash_sus_init(T_LO, T_HI) == FLASH_SUS_E_STATE, "init while suspended");
 	CHECK(flash_sus_erasing(T_LO + 0x60000u + 32767u) && !flash_sus_erasing(T_LO + 0x68000u), "erasing()");
 	CHECK(h_finish() == FLASH_SUS_DONE, "finish");
@@ -456,6 +468,33 @@ static void t_faults(void)
 	r = h_finish();
 	CHECK(r == FLASH_SUS_DONE && all_ff(T_LO, 4096u), "unstuck: %d", r);
 	end("stuck");
+
+	begin("fault: no program in an erase suspend (write enable ignored) -> E_CHIP, still suspended");
+	r = h_start(T_LO, 1);
+	r = h_run(600);
+	c.no_pds = true;
+	r = h_program(T_LO + 0x10000u, 3);
+	CHECK(r == FLASH_SUS_E_CHIP && flash_sus_state() == FLASH_SUS_SUSPENDED, "program: %d state %d", r, flash_sus_state());
+	r = h_finish();
+	CHECK(r == FLASH_SUS_DONE && all_ff(T_LO, 32768u), "%d", r);
+	end("no program in suspend");
+
+	begin("fault: a program in a suspend resumes the erase -> waited out, E_CHIP, idle");
+	r = h_start(T_LO, 1);
+	r = h_run(600);
+	c.pds_resumes = true;
+	{
+		uint8_t d[256];
+		for (int i = 0; i < 256; i++) d[i] = (uint8_t)(i * 7u + 4u * 13u + 0x11u);
+		r = flash_sus_program_page(T_LO + 0x10000u, d);
+		for (int i = 0; i < 256; i++) shadow[T_LO + 0x10000u + i] &= d[i];  /* programmed all the same */
+		memset(shadow + T_LO, 0xFF, 32768u);
+		er_size_h = 0;
+		post(r == FLASH_SUS_E_CHIP ? FLASH_SUS_DONE : r, "program");
+	}
+	CHECK(r == FLASH_SUS_E_CHIP && flash_sus_state() == FLASH_SUS_IDLE && all_ff(T_LO, 32768u),
+	      "program: %d state %d", r, flash_sus_state());
+	end("program resumes");
 
 	begin("interference: someone else resumes the suspended erase");
 	r = h_start(T_LO, 1);
@@ -512,8 +551,9 @@ static void t_monkey(int iters, uint32_t seed)
 		case 5: if (rnd(8) == 0) h_finish(); break;
 		case 6: {
 			uint32_t off = T_LO + rnd((T_HI - T_LO) / 256u) * 256u;
+			bool ok = st == FLASH_SUS_IDLE || (st == FLASH_SUS_SUSPENDED && !flash_sus_erasing(off));
 			int r = h_program(off, rnd(1000));
-			CHECK(st == FLASH_SUS_IDLE ? r == FLASH_SUS_OK : r == FLASH_SUS_E_STATE, "program %d in %d", r, st);
+			CHECK(ok ? r == FLASH_SUS_OK : r == FLASH_SUS_E_STATE, "program %d in %d", r, st);
 		} break;
 		case 7:  /* XIP read, only when XIP is on, not of the erasing block */
 			if (st != FLASH_SUS_RUNNING) {

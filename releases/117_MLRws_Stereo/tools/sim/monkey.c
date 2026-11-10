@@ -69,6 +69,7 @@ uint32_t mlr_sim_takes_behind;
 uint32_t mlr_sim_overdub_passes, mlr_sim_overdub_commits, mlr_sim_overdub_junctions;
 uint32_t mlr_sim_overdub_starves, mlr_sim_overdub_overflows, mlr_sim_overdub_erase_holds;
 uint32_t mlr_sim_overdub_skips, mlr_sim_overdub_erase_waits, mlr_sim_overdub_lands;
+uint32_t mlr_sim_overdub_pds_pages;
 uint32_t mlr_sim_flash_last_us;
 
 static uint64_t now_ns;
@@ -165,8 +166,11 @@ static uint32_t n_erase, n_program;
 #if MLR_ERASE_SUSPEND
 #include "flash_sus.h"
 #define SUS_IN_FLIGHT() (flash_sus_state() != FLASH_SUS_IDLE)
+/* (a page program in an erase suspend: sim_flash_sus.h, flash_sus_program_page) */
+static int sim_sus_pds;
 #else
 #define SUS_IN_FLIGHT() 0
+static int sim_sus_pds;
 #endif
 
 /* Power loss: "power a b" arms a cut at the a-th flash erase/program from
@@ -242,7 +246,7 @@ void flash_range_program(uint32_t off, const uint8_t *data, size_t count)
 		fail("flash-align", "program %u +%zu", off, count);
 	if (off < AREA_START || off + count > AREA_END)
 		fail("flash-oob", "program %u +%zu outside the scene/slot area", off, count);
-	if (SUS_IN_FLIGHT()) fail("flash-sus", "program %u +%zu with a background erase in flight", off, count);
+	if (SUS_IN_FLIGHT() && !sim_sus_pds) fail("flash-sus", "program %u +%zu with a background erase in flight", off, count);
 	for (size_t i = 0; i < count; i++)
 		if ((sim_flash[off + i] & data[i]) != data[i])
 			fail("flash-overprogram", "program at %u+%zu over unerased byte %02x (new %02x)",
