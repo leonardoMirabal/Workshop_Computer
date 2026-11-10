@@ -28,6 +28,7 @@ COUNTER_NAMES = [
 # perf commands (main.cpp PERF_CMD_*)
 PLAY, STOP, REC_START, REC_STOP, TOUCH = 1, 2, 3, 4, 5
 LOOP, PAN, LPF, OVERDUB = 7, 9, 11, 13
+NOOP = 0x7F  # no such op: on track 255 the card only acknowledges it (a UI-tick ping)
 
 
 def card_ports():
@@ -215,17 +216,25 @@ class Card:
     def reset(self):
         return self.request([0xE1], 0xE1) is not None
 
-    def cmd(self, op, track=0, arg=0):
-        """Run a perf command; waits for the card to take it."""
+    def cmd(self, op, track=0, arg=0, timeout=1.0):
+        """Run a perf command; waits for the card to take it. The card
+        serves commands on its UI tick, which pauses while a take is written
+        to flash: a command sent then waits, and one sent while another
+        waits is dropped (E2 keeps the first). So wait for the flush first
+        (ping())."""
         before = self.request([0xE2, 0, 0, 0, 0], 0xE2)
         word = (op << 24) | (track << 16) | (arg << 8)
         self.request([0xE2] + list(struct.pack("<I", word)), 0xE2)
-        end = time.time() + 1.0
+        end = time.time() + timeout
         while time.time() < end:
             ack = self.request([0xE2, 0, 0, 0, 0], 0xE2)
             if ack and before and ack[0] > before[0]:
                 return True
         return False
+
+    def ping(self, timeout=1.0):
+        """True once the card's UI tick serves a command (no flush running)."""
+        return self.cmd(NOOP, 255, 0, timeout)
 
     def key(self, x, y, down):
         self.write([0x21 if down else 0x20, x, y])
@@ -258,6 +267,43 @@ def connect(wait=30.0):
                 pass
         time.sleep(0.05)
     raise SystemExit("card port not found")
+
+
+BOOTSEL_VOLUME = "/Volumes/RPI-RP2"
+
+
+def wait_power_cycle(timeout=900.0, log=print):
+    """Wait for the card's port to go away and come back, then open it at
+    once: the rig port only works when opened right after the card boots.
+    Also works when the card was put in BOOTSEL and a UF2 copied to it by
+    hand: then there is no port until the new firmware boots."""
+    if find_port():
+        log("power-cycle the module now (waiting for its USB port to drop)")
+        while find_port():
+            time.sleep(0.05)
+    else:
+        log("waiting for the card to boot (power it, or copy a UF2 to its BOOTSEL drive)")
+    return connect(timeout)
+
+
+def flash_uf2(card, uf2, timeout=20.0):
+    """Reboot the card into its bootloader through the rig (E3), copy a UF2
+    and reconnect inside the new firmware's boot window. Returns the new Card."""
+    import subprocess
+    card.bootloader()
+    end = time.time() + timeout
+    while not os.path.isdir(BOOTSEL_VOLUME) and time.time() < end:
+        time.sleep(0.1)
+    if not os.path.isdir(BOOTSEL_VOLUME):
+        raise RuntimeError("no BOOTSEL drive after the rig bootloader command")
+    try:
+        card.close()
+    except OSError:
+        pass
+    time.sleep(2.0)
+    # the drive ejects itself once the copy lands, so cp may report an error
+    subprocess.run(["cp", "-X", uf2, BOOTSEL_VOLUME + "/"], stderr=subprocess.DEVNULL)
+    return connect(60)
 
 
 if __name__ == "__main__":
