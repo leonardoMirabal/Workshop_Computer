@@ -19,7 +19,12 @@ the wrap preview of a short loop is often late; such a wrap fades out to
 the seam and back in (2.5 ms each way) instead of crossfading, and must
 not click either. Before, it jumped at full level (integer speeds) or
 dipped after the jump (fractional): 0.3-1.9. At least one wrap must have
-faded so, or the scenario tests nothing."""
+faded so, or the scenario tests nothing.
+
+Scenario `wrapsfade`: no wrap preview at all, so every wrap fades,
+whatever core 1's timing (more speeds: 0.75x, 0.3125x). At 0.25x reverse
+the wrap came 4 output frames after the fade-out's end and restarted a
+full fade-out: 0.19."""
 import os, subprocess, sys, tempfile
 import numpy as np
 
@@ -38,10 +43,10 @@ if r.returncode:
 fades = int(r.stdout.split("wrap fades ")[1].split(",")[0]) if "wrap fades " in r.stdout else -1
 conds = [list(map(int, ln.split()[1:])) for ln in r.stderr.splitlines() if ln.startswith("cond")]
 y = np.fromfile(fo, "<i2").reshape(-1, 2)[:, 0].astype(float)
-frames = int(RATE * 0.6)
 bad = 0
-for at, speed, rev, a, b in conds:
-    seg = y[at + 2000: at + frames]      # past the speed / direction change itself
+for i, (at, speed, rev, a, b) in enumerate(conds):
+    end = conds[i + 1][0] if i + 1 < len(conds) else len(y)
+    seg = y[at + 2000: end]              # past the speed / direction change itself
     w = 2 * np.pi * 1000 * speed / 256 / RATE
     amp = np.sqrt(2 * np.mean(seg ** 2)) + 1e-9
     res = np.abs(seg[2:] + seg[:-2] - 2 * np.cos(w) * seg[1:-1]) / amp
@@ -53,7 +58,7 @@ for at, speed, rev, a, b in conds:
         print(f"{'ok  ' if ok else 'FAIL'} {speed / 256:5.3f}x {'rev' if rev else 'fwd'} {what:10s} "
               f"worst {worst:.3f} at frame {at + 2000 + int(np.argmax(res)) + 1}")
 print(f"{scen}: {len(conds)} conditions, {bad} with a click (limit {LIMIT}), {fades} wraps faded")
-if scen == "wrapslate" and fades < 1:
-    print("wrapslate: no late wrap preview, nothing tested")
+if scen in ("wrapslate", "wrapsfade") and fades < 1:
+    print(f"{scen}: no faded wrap, nothing tested")
     bad += 1
 sys.exit(1 if bad else 0)

@@ -36,7 +36,12 @@ static inline uint64_t time_us_64(void) { return time_us_32(); }
 static inline uint get_core_num(void) { return 0; }
 static inline void gpio_put(uint, bool) {}
 static inline void adc_select_input(uint) {}
-static inline uint16_t adc_read(void) { return 2048; }  /* switch: middle */
+#ifdef __cplusplus
+extern "C" uint16_t sim_boot_adc;
+#else
+extern uint16_t sim_boot_adc;
+#endif
+static inline uint16_t adc_read(void) { return sim_boot_adc; }  /* the switch at power-up (sim_card.c) */
 /* the perf build's sampling profiler (rig EA-EC): never started here */
 #define __scratch_x(name)
 typedef struct { volatile uint32_t intr, inte, timerawl, alarm[4]; } sim_timer_hw_t;

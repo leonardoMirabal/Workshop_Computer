@@ -41,6 +41,9 @@
  *   (1x forward, no loop/rotation, >= 2 s); the old audio is kept at the
  *   dub level, which the REC mixer keys of the armed row set. A stop
  *   finishes the pass silently, then the track is written once.
+ *   Replace mode (16-wide dual mono): the arm key of the lane a mono track
+ *   with audio doesn't play on (col 0 = Out 1, col 1 = Out 2) overdubs it
+ *   the same way, moving it to that lane; its own lane's key replaces it.
  *
  * Knob Main      = master output volume
  * Audio In 1/2   = record source: stereo mode records In 1 -> L and In 2
@@ -1174,6 +1177,13 @@ public:
 			monitor_flash_samples_remaining_--;
 		if (refuse_flash_samples_remaining_ > 0)
 			refuse_flash_samples_remaining_--;
+		/* The other-lane overdub lasts while its track is armed, recording or
+		 * overdubbing. */
+		if (lane_od_track_ >= 0 && rec_armed_track != lane_od_track_ &&
+		    mlr_rec_track != lane_od_track_ && mlr_od_track != lane_od_track_)
+			lane_od_track_ = -1;
+		if (arm_snap_track_ >= 0 && rec_armed_track != arm_snap_track_)
+			arm_snap_track_ = -1;  /* disarmed: nothing to restore */
 		PERF_UI_SECTION_END(1);
 
 		PERF_UI_SECTION_START(2);
@@ -1895,6 +1905,12 @@ private:
 	bool       delete_reset_fired_ = false;       /* require DELETE release before another reset */
 	uint32_t   monitor_flash_samples_remaining_ = 0;  /* REC key monitor on/off confirmation */
 	int        refuse_flash_track_ = -1;              /* overdub refused: flicker this arm key */
+	int        lane_od_track_ = -1;                   /* Replace mode: armed with the other lane's key (overdubs) */
+	int8_t     arm_snap_track_ = -1;                  /* the track as it was before its arm key (a refused */
+	uint8_t    arm_snap_ch_ = 0;                      /* overdub restores it): lane, lane pan pending, */
+	bool       arm_snap_lane_pan_ = false;            /* user-chosen lane, and whether the arm key */
+	bool       arm_snap_user_chosen_ = false;         /* rewrote the header */
+	bool       arm_snap_persist_ = false;
 	uint32_t   refuse_flash_samples_remaining_ = 0;
 	uint16_t   mon_fade_frac_ = 0;   /* monitor fade-in envelope, 0..256 */
 	uint16_t   mon_vol_last_  = 256; /* last-known armed/rec track volume_frac */
@@ -3209,6 +3225,11 @@ private:
 		bool direct_take = direct && mlr_rec_track < 0 && rec_armed_track != track &&
 		                   mlr_tracks[track].has_content;
 
+		/* The track as it was before this arm (its lane, pending bits): a
+		 * refused overdub puts it back (begin_record). */
+		if (rec_armed_track != track && mlr_rec_track != track)
+			take_arm_snap(track, !direct_take);
+
 		/* 16-wide dual mono: col 0 = In 1, col 1 = In 2, both keys on the row
 		 * = A+B. Stereo mode (any grid) and 8x8 grids have one arm key, col 0,
 		 * and leave the channel to set_armed_track() / begin_record(). */
@@ -3239,13 +3260,16 @@ private:
 				/* Hold one arm key, press the other: record In 1 + In 2. An
 				 * armed or recording row stays so (a punch-in started by the
 				 * first key switches to the sum); otherwise arm it below. */
+				pick_lane_od(track, column, true);
 				set_track_recorded_channel(track, MLR_CH_AB, !direct_take);
 				if (rec_armed_track == track || mlr_rec_track == track) return;
 			} else if (rec_armed_track == track && ch != MLR_CH_AB &&
 			           ch != (uint8_t)column) {
+				pick_lane_od(track, column, false);
 				set_track_recorded_channel(track, (uint8_t)column, true);
 				return;
 			} else if (rec_armed_track != track) {
+				pick_lane_od(track, column, false);
 				set_track_recorded_channel(track, (uint8_t)column, !direct_take);
 			}
 			/* Armed A+B (both keys lit): a tap on either key disarms below. */
@@ -3291,11 +3315,41 @@ private:
 	}
 
 	/* Overdub mode (16-wide only; 8x8 has no key for it and always
-	 * replaces): a take on a track with audio layers onto it. */
+	 * replaces): a take on a track with audio layers onto it. In Replace
+	 * mode too when the track was armed with the arm key of the lane it
+	 * doesn't play on (lane_od_track_, dual mono): it overdubs as in
+	 * Overdub mode, through the same admission (take_ready, begin_record). */
 	bool overdub_applies(int track) const
 	{
-		return mlr_rec_overdub == MLR_REC_OVERDUB && !small_grid_ &&
+		return (mlr_rec_overdub == MLR_REC_OVERDUB || track == lane_od_track_) && !small_grid_ &&
 		       track >= 0 && mlr_tracks[track].has_content;
+	}
+
+	/* Dual mono: the lane (0 = Out 1, 1 = Out 2) a mono track with audio
+	 * plays on: its pan's side (the recorded lane when pan is off); -1 for
+	 * A+B, a centred pan or a stereo track. */
+	int play_lane(int track) const
+	{
+		const mlr_track_t *tr = &mlr_tracks[track];
+		if (!tr->has_content || tr->channels > 1u || tr->recorded_channel == MLR_CH_AB) return -1;
+		if (!mlr_pan_enabled) return tr->recorded_channel;
+		return tr->pan < 0 ? 0 : tr->pan > 0 ? 1 : -1;
+	}
+
+	/* Replace mode, 16-wide dual mono: an arm key pressed on a track with
+	 * audio (not while its take runs). The other lane's key arms an
+	 * overdub that moves the track to that lane, as in Overdub mode; the
+	 * lane's own key, or both keys (A+B), a replacing take. */
+	void __attribute__((noinline)) __not_in_flash("pick_lane_od") pick_lane_od(int track, int column, bool ab)
+	{
+		if (mlr_rec_overdub == MLR_REC_OVERDUB || mlr_rec_track == track) return;
+		int lane = play_lane(track);
+		if (!ab && lane >= 0 && column != lane) {
+			lane_od_track_ = track;
+			mlr_lane_pan_pending[track] = 1;  /* the overdub start moves it */
+		} else if (lane_od_track_ == track) {
+			lane_od_track_ = -1;
+		}
 	}
 
 	/* A fresh take is written to the spare slot, so it waits until core 1
@@ -3340,11 +3394,16 @@ private:
 		if (mlr_od_state != MLR_OD_IDLE) return REC_BUSY;
 		if (overdub_applies(track)) {
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
-			if (mlr_overdub_start(track)) return REC_STARTED;
+			if (mlr_overdub_start(track)) {
+				arm_snap_track_ = -1;
+				return REC_STARTED;
+			}
 			refuse_flash_track_ = track;
 			refuse_flash_samples_remaining_ = REFUSE_FLASH_SAMPLES;
+			if (arm_snap_track_ == track) restore_arm_snap(track);
 			return REC_REFUSED;
 		}
+		arm_snap_track_ = -1;
 		/* the spare slot is still being erased (too little of it for the
 		 * take to write behind the erase, mlr_take_ready): the armed key
 		 * flickers and the take starts once it may */
@@ -3430,6 +3489,7 @@ private:
 		int sw_now = SwitchVal();
 		if (sw_now == Switch::Up || sw_now == Switch::Down) return;
 		if (rec_armed_track >= 0 || mlr_rec_track >= 0 || mlr_flushing || delete_action_held()) return;
+		take_arm_snap(track, false);  /* a refused overdub puts the lane back */
 		set_track_recorded_channel(track, MLR_CH_AB, false);  /* the take writes a new header */
 		set_armed_track(track);
 		rec_limit_latched = false;
@@ -3501,6 +3561,31 @@ private:
 		mlr_cut(track, col);
 	}
 
+	/* The track as it is before an arm key moves its lane (persist: the
+	 * restore rewrites the header). */
+	void __attribute__((noinline)) take_arm_snap(int track, bool persist)
+	{
+		const mlr_track_t *tr = &mlr_tracks[track];
+		arm_snap_track_ = (int8_t)track;
+		arm_snap_ch_ = tr->recorded_channel;
+		arm_snap_lane_pan_ = mlr_lane_pan_pending[track] != 0;
+		arm_snap_user_chosen_ = tr->channel_user_chosen;
+		arm_snap_persist_ = persist;
+	}
+
+	/* A refused overdub leaves the track as it was before it was armed:
+	 * the arm key had switched its lane (header too, unless a Direct take
+	 * was to write it) and set the lane pan for the overdub start. */
+	void __attribute__((noinline)) restore_arm_snap(int track)
+	{
+		mlr_track_t *tr = &mlr_tracks[track];
+		if (tr->recorded_channel != arm_snap_ch_ || tr->channel_swap_pending)
+			set_track_recorded_channel(track, arm_snap_ch_, arm_snap_persist_);
+		mlr_lane_pan_pending[track] = arm_snap_lane_pan_;
+		tr->channel_user_chosen = arm_snap_user_chosen_;
+		arm_snap_track_ = -1;
+	}
+
 	void __not_in_flash("set_track_recorded_channel") set_track_recorded_channel(int track, uint8_t channel, bool persist_existing)
 	{
 		if (track < 0 || track >= MLR_NUM_TRACKS) return;
@@ -3558,11 +3643,11 @@ private:
 			 * plays. */
 			bool a1 = Connected(Input::Audio1);
 			bool a2 = Connected(Input::Audio2);
-			uint8_t lane_pan = mlr_lane_pan_pending;
+			uint8_t lane_pan = mlr_lane_pan_pending[track];
 			if (a1 && a2 && small_grid_) mlr_set_recorded_channel(track, MLR_CH_AB);
 			else if (a1 && !a2)          mlr_set_recorded_channel(track, MLR_CH_A);
 			else if (!a1 && a2)          mlr_set_recorded_channel(track, MLR_CH_B);
-			mlr_lane_pan_pending = lane_pan;
+			mlr_lane_pan_pending[track] = lane_pan;
 		}
 	}
 
@@ -3783,7 +3868,7 @@ private:
 			bool released = grid.keyUp() && grid.lastX() == 7 && grid.lastY() - 1 == t;
 			if (released) {
 				if (!(lpf_edited_mask_ & (1u << t)) && lpf_hold_samples_[t] < LPF_TAP_SAMPLES)
-					group_set_reverse(t, !mlr_tracks[t].reverse);
+					group_set_reverse(t, !mlr_get_reverse(t));  /* a change still landing counts */
 			} else if (grid.held(7, (uint8_t)(t + 1))) {
 				continue;
 			}
@@ -4483,7 +4568,7 @@ private:
 		if (small_grid_) {
 			/* 8x8 REC: col 1=reverse, cols 2-6=speed, col 7=play (gate_hold) */
 			if (column == 1) {
-				bool new_rev = !mlr_tracks[track].reverse;
+				bool new_rev = !mlr_get_reverse(track);  /* a change still landing counts */
 				group_set_reverse(track, new_rev);
 			} else if (column >= 2 && column <= 6) {
 				int speed = speed_col_to_shift_small(column);

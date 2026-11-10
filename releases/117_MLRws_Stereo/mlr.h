@@ -437,6 +437,8 @@ typedef struct {
 	volatile bool     seek_reverse_pending;
 	volatile bool     seek_reverse_target;
 	volatile bool     seek_start_pending;
+	volatile bool     seek_target_live;    /* core 0: a direction change asked for during a crossfade;
+	                                        * seek_target_sample is set where it hands over */
 
 	/* seek handoff (set by core 1, consumed by core 0) */
 	volatile uint32_t seek_handoff_r;
@@ -464,6 +466,8 @@ typedef struct {
 	mlr_rot_event_t   rot_hist[MLR_ROT_HIST_LEN];  /* recent fill wraps (core 1 only) */
 	uint8_t           rot_hist_w;
 	uint8_t           rot_hist_n;
+	uint8_t           xfade_seam_fade;        /* core 0: the old place's fade to its seam inside a cut's
+	                                           * crossfade, 1 + frames left (0: none, 1: silent) */
 	volatile uint32_t wrap_preview_ring_idx;  /* fill wrap the preview was rendered for */
 	uint32_t          wrap_preview_rot;
 
@@ -555,9 +559,11 @@ extern volatile uint8_t mlr_rec_flow;
 #define MLR_INPUT_STEREO       0u
 #define MLR_INPUT_DUAL_MONO    1u
 extern volatile uint8_t mlr_input_mode;
-/* Dual mono, a bit per track: a lane (arm key) picked on the track's audio;
- * its next overdub moves it to that lane's side. Any pan set clears it. */
-extern uint8_t mlr_lane_pan_pending;
+/* Dual mono, per track: a lane (arm key) picked on the track's audio; its
+ * next overdub moves it to that lane's side. Any pan set clears it. A byte
+ * per track, not a bitmask both cores read-modify-write: core 1's copy sets
+ * the pan of its target while core 0 arms another track. */
+extern uint8_t mlr_lane_pan_pending[MLR_NUM_TRACKS];
 
 /* Record mode (scene): Replace = a take records the track from scratch;
  * Overdub = a take on a track with audio layers the input over it, in

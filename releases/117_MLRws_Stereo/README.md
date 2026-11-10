@@ -82,7 +82,7 @@ These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), w
 - Both audio inputs are DC-blocked, and recordings are checked as they are written to flash.
 - Grid recordings take Audio In 1 and Audio In 2 summed; the arm keys pick the output (Out 1, Out 2 or both).
 - Direct record flow (the default): tap an arm key to record, as on mlr/mlre for norns. An empty track listens and starts on its own when the input passes −45 dBFS. Tapping the next row stops the take and arms that row in one press.
-- Overdub (16-wide grids): layer the input onto a playing track, with a dub level for the old audio.
+- Overdub (16-wide grids): layer the input onto a playing track, with a dub level for the old audio. In Replace mode (dual mono), the arm key of the other output on a mono track with audio overdubs it and moves it there.
 - Input monitor on/off: row 0 col 15 on 16-wide grids, or DELETE + REC.
 - Filter slots are now 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open.
 

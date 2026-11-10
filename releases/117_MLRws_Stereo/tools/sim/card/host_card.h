@@ -44,8 +44,12 @@ public:
 	SimInputs sim;
 	int16_t sim_out[2] = { 0, 0 };
 	USBPowerState_t sim_power = DFP;
+	/* What the card sees while its constructor runs (the boot): set these
+	 * before constructing it. */
+	static SimInputs sim_boot;
+	static USBPowerState_t sim_boot_power;
 
-	ComputerCard() { thisptr = this; }
+	ComputerCard() { thisptr = this; sim = sim_boot; sim_power = sim_boot_power; }
 	virtual ~ComputerCard() {}
 	void Run() {}
 	static void StartCVPWMIRQ() {}
@@ -107,5 +111,7 @@ private:
 	Switch cur_switch_ = Middle, last_switch_ = Middle;
 	bool cur_pulse_[2] = { false, false }, last_pulse_[2] = { false, false };
 };
+inline ComputerCard::SimInputs ComputerCard::sim_boot{};
+inline ComputerCard::USBPowerState_t ComputerCard::sim_boot_power = ComputerCard::DFP;
 
 #endif

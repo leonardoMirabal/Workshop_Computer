@@ -1044,9 +1044,10 @@ static void snap(scene_snap_t *s)
 	s->cv2 = mlr_cv2_mode; s->cv1t = mlr_cv1_target; s->cv2t = mlr_cv2_target; s->mon = mlr_monitor_mode;
 	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
-		s->pcount[p] = mlr_patterns[p].count;
-		s->plen[p] = mlr_patterns[p].count ? mlr_patterns[p].loop_len_ms : 0;
-		memcpy(s->pev[p], mlr_patterns[p].events, mlr_patterns[p].count * sizeof(mlr_event_t));
+		/* a pattern still recording (no loop length yet) comes back empty */
+		s->pcount[p] = mlr_patterns[p].loop_len_ms ? mlr_patterns[p].count : 0;
+		s->plen[p] = s->pcount[p] ? mlr_patterns[p].loop_len_ms : 0;
+		memcpy(s->pev[p], mlr_patterns[p].events, s->pcount[p] * sizeof(mlr_event_t));
 	}
 	for (int q = 0; q < MLR_NUM_RECALLS; q++) {
 		s->rcount[q] = mlr_recalls[q].count; s->rhas[q] = mlr_recalls[q].has_data;

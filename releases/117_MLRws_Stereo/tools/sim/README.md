@@ -33,7 +33,23 @@ compared sample by sample without a card.
 - `python3 wraps.py [sim]` (test.py runs it too): the `wraps` scenario loops
   a 1 kHz tone at every speed, both directions, then cuts it every 2500
   frames; no wrap or cut may leave a sharp edge in the output (a skipped
-  frame, a pitch jump), only the 128-frame crossfades.
+  frame, a pitch jump), only the 128-frame crossfades. `wrapslate`: the
+  same with the wrap previews late. `wrapsfade`: no wrap preview at all, so
+  every wrap fades out to the seam and back in, whatever core 1's timing
+  (two more speeds, 1.2 s each). `seamcuts`: short loops cut just before
+  their seam, core 1 slow to come back, so the old place crosses its seam
+  inside some of the cuts' crossfades (it fades out to the seam there).
+- `revxfade` (sim scenario, run by test.py): a direction change asked for
+  during a cut's crossfade, or right after a cut core 1 hasn't served yet,
+  lands at the cut's place, not where the old place was. Also: a flip and
+  a flip back before core 1 serves the first (the first direction stays),
+  a cut with a change pending (lands in its column as the new direction
+  plays it) and a cut that starts a stopped track followed by a change
+  (the track starts, in the new direction).
+- `stereohdr` (sim scenario, run by test.py): header rewrites in place
+  while five stereo tracks play at 4x (2x with plain erases), each just
+  cut, slow page programs and refills: the header's pages go one per
+  `mlr_io_task` call once the rings hold 20 ms; no underrun.
 - `python3 check.py [scenario]` runs one scenario on a test tone and prints
   levels and the match against the input.
 - `python3 regress.py [ref]` builds the engine at a git ref (with that ref's
@@ -89,7 +105,16 @@ is blocked for each erase and page program as long as the card's chip takes
   on the unlit key during the overdub moves it back; a pan set after the pick
   wins). `DUB=<q8>` the saved dub level (0: only the overdubbed tone shows
   the lane).
+- `odreplacekey`: dual mono, Replace mode, Direct flow, on a track with
+  audio that plays on Out 2: the other lane's arm key (col 0) overdubs it
+  and moves it to Out 1 with the old audio kept; then the lane's own key
+  replaces it; then, reversed, the other key is refused (four flickers, no
+  take, the audio as it was).
 - `defaults_cmd`: the rig's DEFAULTS refused while a take runs or a track
   is armed, then monitor, speeds, directions, volumes, pans, filters, loops,
   gates, groups, record mode, dub level, flow, CV and splice overrides and
   pattern recording back to the documented state; the audio stays.
+
+A take's header write ends inside one `mlr_io_task()` call; the flush flag
+is held up until the modelled flash op is done, so core 0 sees it as on a
+card (a Direct arm is dropped after its take only while the flag is up).

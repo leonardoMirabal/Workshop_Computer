@@ -10,7 +10,10 @@ the recalls run only with the background erase: a plain 4 KB erase (50-58 ms) ou
 too little, so such tracks underrun across it. stereoodrush runs only on
 the 16 MB layout (BIG_ONLY): on the 2 MB one a stereo take fills its slot,
 so a pass's last 32 KB (the slot's end) erases in 4 KB blocks, which fall
-behind a stereo pass with the other tracks this busy.
+behind a stereo pass with the other tracks this busy. odjump: a 1x mono
+track jumps to 4x as a flash block starts (the erase guard counts mono
+rings at 4x); stereoodjump, the same under a stereo pass, runs only with
+the background erase (plain 4 KB erases can't keep up with a stereo pass).
 
 Every scenario reports its seek waits (a cut that would run its old audio
 dry before core 1 gets to it fades out and waits silent): the longest must
@@ -36,14 +39,16 @@ FLASH_MB = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FLASH_MB", "2")
 SIM = "sim" if FLASH_MB == "2" else f"sim{FLASH_MB}"
 SCEN = ["play", "open", "revopen", "cuts", "speed", "reverse", "overdub", "odjunction", "odstall",
         "stereo", "stereood", "stereolat", "odlat", "stereoodlat", "odworst", "stereoodworst",
-        "od4x", "odshort", "stereoodshort", "cutflurry", "stereocutflurry", "takes", "stereotakes",
+        "od4x", "odjump", "stereoodjump", "odshort", "stereoodshort", "cutflurry", "stereocutflurry", "takes", "stereotakes",
         "recalls", "stereorecalls", "odlong", "stereoodlong", "odnow", "stereoodnow",
-        "seekrace", "seekrush", "stereoseekrush", "replayrush", "stereoreplayrush", "odrush", "stereoodrush"]
+        "seekrace", "seekrush", "stereoseekrush", "replayrush", "stereoreplayrush", "odrush", "stereoodrush",
+        "revxfade", "stereohdr"]
 SUS_ONLY = {"od4x", "stereocutflurry", "recalls", "stereorecalls", "stereoseekrush", "stereoreplayrush",
             "odrush", "stereoodrush"}
 BIG_ONLY = {"stereoodrush"}
 PLAIN_LIMIT = {"stereoodlat", "stereoodworst", "stereoodshort", "stereoodlong", "stereoodnow", "odworst"}
 OPEN_MAX_DB = -58.0   # 12-bit quantization of a -14 dBFS signal: ~-60 dB
+SUS_ONLY |= {"stereoodjump"}  # a stereo pass: beyond plain erases
 
 for sus in (1, 0):
     subprocess.run(["make", "-s", "-C", here, f"RATE={RATE}", f"FLASH_MB={FLASH_MB}", f"SUS={sus}",
@@ -109,8 +114,10 @@ for s, sus in [(s, sus) for sus in (1, 0) for s in SCEN
         print(f"              {r.stderr.strip()}")
     bad += not ok
 # loop wraps and cuts at every speed, both directions: no click (wraps.py);
-# wrapslate: the same with the wrap previews late (faded wraps, no click)
-for w in ("wraps", "wrapslate"):
+# wrapslate: the same with the wrap previews late (faded wraps, no click);
+# wrapsfade: no wrap preview at all (every wrap faded, more speeds);
+# seamcuts: cuts whose crossfade the old place's loop seam falls in
+for w in ("wraps", "wrapslate", "wrapsfade", "seamcuts"):
     r = subprocess.run([sys.executable, os.path.join(here, "wraps.py"), os.path.join(here, SIM), w],
                        capture_output=True, text=True)
     print(f"{w:13s} {'ok' if r.returncode == 0 else 'FAIL'}")
@@ -125,7 +132,8 @@ for w in ("wraps", "wrapslate"):
 CARD = [("takes_rig", "takes_rig", {"JACKS": "in2"}), ("takes_rig both", "takes_rig", {"JACKS": "both"}),
         ("takes_rig none", "takes_rig", {"JACKS": "none"}), ("pulse2_during_erase", "pulse2_during_erase", {}),
         ("grid_direct_takes", "grid_direct_takes", {}), ("odlanekey", "odlanekey", {}),
-        ("odlanekey dub 0", "odlanekey", {"DUB": "0"}), ("defaults_cmd", "defaults_cmd", {})]
+        ("odlanekey dub 0", "odlanekey", {"DUB": "0"}), ("odreplacekey", "odreplacekey", {}),
+        ("defaults_cmd", "defaults_cmd", {})]
 if FLASH_MB == "16" and RATE == 32000:
     subprocess.run(["make", "-s", "-C", os.path.join(here, "card"), "card"], check=True,
                    stdout=subprocess.DEVNULL)

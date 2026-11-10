@@ -40,6 +40,13 @@
  *                  key moves to that side when the overdub starts, a tap on
  *                  the unlit key during the overdub moves it back. DUB=<q8>
  *                  the saved dub level (0: only the overdub shows the lane).
+ *   odreplacekey   dual mono, Replace mode, Direct flow: 1. the other
+ *                  lane's arm key on a track with audio (on Out 2, armed
+ *                  with col 0) overdubs it and moves it to Out 1, the old
+ *                  audio kept at the dub level; 2. the lane's own key
+ *                  (col 0) replaces it; 3. the other key on a track that
+ *                  can't take an overdub (reversed) is refused (the key
+ *                  flickers, no take, the audio as it was).
  *   defaults_cmd   the rig's DEFAULTS: monitor, speeds, directions,
  *                  volumes, pans, filters, loops, record mode, dub level and
  *                  flow, CV and splice overrides back to the documented
@@ -100,16 +107,29 @@ static void step()
 	}
 	card->SimStep();
 	/* core 1: io passes while it isn't blocked in a flash op or a read,
-	 * each with its loop time (USB, grid redraw) */
+	 * each with its loop time (USB, grid redraw). A write that ends inside
+	 * one pass (a take's header) leaves the flush flag up until the flash
+	 * op is done, as core 0 sees it on a card (core 1 blocked in the erase
+	 * and program before it lowers the flag). */
 	const uint64_t dt = 1000000000ull / MLR_SAMPLE_RATE_HZ;
+	static bool flush_held;
 	if (sim_c1_busy_ns) {
 		sim_c1_busy_ns = sim_c1_busy_ns > dt ? sim_c1_busy_ns - dt : 0;
 	} else {
 		for (int i = 0; i < 4 && !sim_c1_busy_ns; i++) {
+			bool flushing0 = mlr_flushing;
 			mlr_io_task();
+			if (flushing0 && !mlr_flushing && sim_c1_busy_ns > 0) {
+				mlr_flushing = true;
+				flush_held = true;
+			}
 			sim_c1_busy_ns += sim_loop_ns;
 		}
 		MLRCard::service_grid_redraw_core1();
+	}
+	if (flush_held && sim_c1_busy_ns == 0) {
+		mlr_flushing = false;
+		flush_held = false;
 	}
 	if (outL.size() >= OUT_KEEP + OUT_KEEP / 2) {
 		outL.erase(outL.begin(), outL.begin() + OUT_KEEP / 2);
@@ -670,6 +690,99 @@ static void odlanekey()
 }
 
 /* ================================================================== */
+/* odreplacekey (dual mono)                                           */
+/* ================================================================== */
+
+static void odreplacekey()
+{
+	const double FOD = 1500.0;
+	old_audio(mlr_audio_bytes((uint32_t)MLR_SAMPLE_RATE_HZ * 6u, 2u));
+	boot();
+	jacks(true, true);
+	mlr_input_mode = MLR_INPUT_DUAL_MONO;
+	/* reset page params, monitor off, Direct flow on, Replace mode */
+	key(DEL_X, DEL_Y, true); idle(5.6); key(DEL_X, DEL_Y, false); idle(1.0);
+	ui_known(false);
+	hold_delete_tap(0, 1);
+	auto tone_in = [](double f, double a) { tone[0] = tone[1] = { f, a, 0 }; };
+
+	/* 0. a take on track 1, col 1: plays on Out 2 */
+	tap(1, 1); idle(0.4); tone_in(F1, 0.3); idle(3.2);
+	tap(1, 1); tone_in(0, 0); idle(3.5);
+	check(loud(band_db(outR, F1)) && quiet(band_db(outL, F1)), "0 take on col 1 -> Out 2 (%.1f dB)", band_db(outR, F1));
+
+	/* 1. the other key (col 0): an overdub, the track moves to Out 1 */
+	uint32_t passes0 = mlr_sim_overdub_passes, commits0 = mlr_sim_overdub_commits;
+	tap(0, 1); tone_in(FOD, 0.1); idle(5.0);
+	track_state("step 1", 0);
+	idle(1.0);
+	check(mlr_od_track == 0 && mlr_od_state != MLR_OD_IDLE, "1 col 0 in Replace mode -> overdub (passes +%u)",
+	      mlr_sim_overdub_passes - passes0);
+	check(loud(band_db(outL, F1)) && quiet(band_db(outR, F1)), "1 ... the old audio kept, on Out 1 (%.1f dB)",
+	      band_db(outL, F1));
+	tap(0, 1); tone_in(0, 0); idle(4.5);
+	track_state("step 1 stop", 0);
+	check(mlr_sim_overdub_commits == commits0 + 1 && mlr_od_state == MLR_OD_IDLE, "1 ... committed once (+%u)",
+	      mlr_sim_overdub_commits - commits0);
+	idle(1.0);
+	check(loud(band_db(outL, F1)) && quiet(band_db(outR, F1)), "1 ... afterwards old audio on Out 1 (%.1f dB)",
+	      band_db(outL, F1));
+	check(loud(band_db(outL, FOD)) && quiet(band_db(outR, FOD)) && mlr_sim_overdub_passes > passes0,
+	      "1 ... and the overdub on Out 1 (%.1f dB)", band_db(outL, FOD));
+
+	/* 2. the lane's own key (col 0) still replaces */
+	commits0 = mlr_sim_overdub_commits;
+	tap(0, 1); idle(0.4); tone_in(F2, 0.3); idle(3.2);
+	tap(0, 1); tone_in(0, 0); idle(3.5);
+	track_state("step 2", 0);
+	check(quiet(band_db(outL, F1)) && quiet(band_db(outR, F1)) && mlr_sim_overdub_commits == commits0,
+	      "2 col 0 (own lane) -> replaced, old audio gone (%.1f dB)", band_db(outL, F1));
+	check(loud(band_db(outL, F2)) && quiet(band_db(outR, F2)), "2 ... new take on Out 1 (%.1f dB)", band_db(outL, F2));
+
+	/* 3. reversed: the other key (col 1) is refused, never a take; then
+	 * 4. the same in Overdub mode. A refusal leaves the track exactly as it
+	 * was: its lane (also in its header), pan and pending bits. */
+	mlr_set_reverse(0, true);
+	idle(1.0);
+	for (int st = 3; st <= 4; st++) {
+		if (st == 4) {
+			tap(3, 0); idle(0.5);
+			/* from lane 1 (Out 1) whatever step 3 left */
+			mlr_set_recorded_channel(0, MLR_CH_A);
+			memset(mlr_lane_pan_pending, 0, sizeof mlr_lane_pan_pending);
+		}
+		const mlr_track_t *t1 = &mlr_tracks[0];
+		const mlr_track_header_t *h1 = (const mlr_track_header_t *)&sim_flash[mlr_track_flash_offset(0)];
+		uint8_t ch0 = t1->recorded_channel, hch0 = h1->recorded_channel;
+		int pan0 = t1->pan;
+		bool lpp0 = mlr_lane_pan_pending[0] != 0, csp0 = t1->channel_swap_pending, cuc0 = t1->channel_user_chosen;
+		key(1, 1, true); idle(0.03); key(1, 1, false);
+		bool flicker = false;
+		int takes = 0;
+		for (int i = 0; i < (int)(0.5 * MLR_SAMPLE_RATE_HZ); i++) {
+			step();
+			if (card->refuse_flash_track_ == 0 && card->refuse_flash_samples_remaining_ > 0) flicker = true;
+			if (mlr_rec_track >= 0) takes++;
+		}
+		tone_in(FOD, 0.3); idle(3.0); tone_in(0, 0); idle(1.0);
+		track_state(st == 3 ? "step 3" : "step 4 overdub mode", 0);
+		check(flicker && takes == 0 && mlr_rec_track < 0 && card->rec_armed_track < 0,
+		      "%d reversed, col 1 -> refused (flicker), no take (%d samples recording)", st, takes);
+		check(loud(band_db(outL, F2)) && quiet(band_db(outR, F2)) && quiet(band_db(outL, FOD)) && quiet(band_db(outR, FOD)),
+		      "%d ... audio as it was, on Out 1 (%.1f dB)", st, band_db(outL, F2));
+		h1 = (const mlr_track_header_t *)&sim_flash[mlr_track_flash_offset(0)];
+		bool lpp = mlr_lane_pan_pending[0] != 0;
+		bool same = t1->recorded_channel == ch0 && h1->recorded_channel == hch0 && t1->pan == pan0 &&
+		            lpp == lpp0 && t1->channel_swap_pending == csp0 && t1->channel_user_chosen == cuc0;
+		check(same, "%d ... as it was: lane %u -> %u, header lane %u -> %u, pan %d -> %d, lane pan pending %d -> %d, "
+		      "swap pending %d -> %d, user chosen %d -> %d", st, ch0, t1->recorded_channel, hch0, h1->recorded_channel,
+		      pan0, t1->pan, lpp0, lpp, csp0, t1->channel_swap_pending, cuc0, t1->channel_user_chosen);
+	}
+	tap(3, 0); idle(0.5);
+	mlr_set_reverse(0, false);
+}
+
+/* ================================================================== */
 /* defaults_cmd                                                       */
 /* ================================================================== */
 
@@ -779,6 +892,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "pulse2_during_erase")) pulse2_during_erase();
 	else if (!strcmp(s, "grid_direct_takes")) grid_direct_takes();
 	else if (!strcmp(s, "odlanekey")) odlanekey();
+	else if (!strcmp(s, "odreplacekey")) odreplacekey();
 	else if (!strcmp(s, "defaults_cmd")) defaults_cmd();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);

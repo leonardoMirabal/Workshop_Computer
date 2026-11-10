@@ -63,7 +63,7 @@ volatile uint8_t mlr_cv2_target = MLR_CV_TARGET_LAST;
 volatile uint8_t mlr_monitor_mode = MLR_MON_DEFAULT;
 volatile uint8_t mlr_rec_flow = MLR_REC_FLOW_DIRECT;
 volatile uint8_t mlr_input_mode = MLR_INPUT_STEREO;
-uint8_t mlr_lane_pan_pending;
+uint8_t mlr_lane_pan_pending[MLR_NUM_TRACKS];
 volatile uint8_t mlr_rec_overdub = MLR_REC_REPLACE;
 volatile uint16_t mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
 volatile int     mlr_od_track = -1;
@@ -923,6 +923,15 @@ static inline bool wrap_preview_should_start(uint32_t distance, uint16_t speed_f
 	return samples_until_wrap > lower_bound && samples_until_wrap <= upper_bound;
 }
 
+/* A direction change asked for during a crossfade (seek_target_live):
+ * its place is where playback is once the crossfade has ended, ph. */
+static void __attribute__((noinline)) __not_in_flash_func(seek_target_land)(mlr_track_t *tr, uint32_t ph)
+{
+	tr->seek_target_sample = ph;
+	tr->seek_target_live = false;
+	__dmb();
+}
+
 static inline void reset_track_audio_state(mlr_track_t *tr)
 {
 	tr->speed_accum = 0;
@@ -933,6 +942,7 @@ static inline void reset_track_audio_state(mlr_track_t *tr)
 	tr->fade_out_active = false;
 	tr->seek_preview_count = 0;
 	tr->seek_xfade_pos = 0;
+	if (tr->seek_target_live) seek_target_land(tr, tr->playhead);
 	tr->seek_xfade_active = false;
 	tr->seek_handoff_reverse_pending = false;
 	tr->wrap_preview_ready = false;
@@ -954,6 +964,7 @@ static void __attribute__((noinline)) __not_in_flash_func(drop_pending_seek)(mlr
 	tr->seek_handoff_pending = false;
 	tr->seek_handoff_start_pending = false;
 	tr->seek_handoff_reverse_pending = false;
+	tr->seek_target_live = false;
 	tr->seek_xfade_active = false;
 	tr->seek_preview_count = 0;
 	transition_update_track_state(tr);
@@ -1041,6 +1052,7 @@ static void __attribute__((noinline)) __not_in_flash_func(check_seek_handoff)(ml
 		tr->fade_out_count = 0;
 		tr->fade_in_count = 0;
 		tr->seek_xfade_pos = 0;
+		tr->xfade_seam_fade = 0;
 		tr->seek_xfade_active = (tr->seek_preview_count > 0) && !silent;
 		tr->seek_handoff_pending = false;
 		if (!tr->seek_xfade_active) {
@@ -1066,13 +1078,21 @@ static void __attribute__((noinline)) __not_in_flash_func(check_seek_handoff)(ml
 	}
 }
 
-static inline void trigger_track_fade_and_seek(mlr_track_t *tr, uint32_t target, bool start_pending)
+static void __attribute__((noinline)) __not_in_flash_func(trigger_track_fade_and_seek)(mlr_track_t *tr,
+	uint32_t target, bool start_pending)
 {
-	tr->seek_xfade_active = false;
-	tr->seek_xfade_pos = 0;
-	tr->seek_preview_count = 0;
+	/* A crossfade under way (a wrap's, or the cut before this one) runs to
+	 * its end: dropped halfway, the output stepped from the mix back to the
+	 * old place alone. Core 1 serves this seek once it has ended
+	 * (serve_seeks), at most MLR_SEEK_PREVIEW_SAMPLES frames later. */
+	if (!tr->seek_xfade_active || start_pending) {
+		tr->seek_xfade_active = false;
+		tr->seek_xfade_pos = 0;
+		tr->seek_preview_count = 0;
+		tr->seek_handoff_reverse_pending = false;
+	}
+	tr->seek_target_live = false;  /* the cut's place */
 	tr->seek_handoff_pending = false;
-	tr->seek_handoff_reverse_pending = false;
 	tr->wrap_preview_ready = false;
 	if (start_pending) {
 		tr->fade_out_active = false;
@@ -1128,6 +1148,7 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 
 	tr->seek_preview_count = MLR_SEEK_PREVIEW_SAMPLES;
 	tr->seek_xfade_pos = 0;
+	tr->xfade_seam_fade = 0;
 	/* The new audio carries on source_span samples past the wrap, which is
 	 * distance samples ahead in the ring (distance can be source_span - 1 at
 	 * 2x/4x, see wrap_preview_should_start). */
@@ -1145,6 +1166,15 @@ static inline void maybe_start_wrap_preview_xfade(mlr_track_t *tr, uint32_t wrap
 	transition_update_track_state(tr);
 }
 
+/* The old place fading to its seam, then silent (xfade_seam_check). */
+static void __attribute__((noinline)) __not_in_flash_func(xfade_seam_fade_old)(mlr_track_t *tr, int32_t *l, int32_t *r)
+{
+	uint32_t sf = tr->xfade_seam_fade;
+	if (sf > 1u) tr->xfade_seam_fade = (uint8_t)--sf;
+	*l = (*l * (int32_t)(sf - 1u)) / MLR_FADE_SAMPLES;
+	*r = (*r * (int32_t)(sf - 1u)) / MLR_FADE_SAMPLES;
+}
+
 /* Crossfade from the old audio (*l, *r: this frame after volume) into the
  * preview of the new (seek_preview, frames L, R), then hand off to it. */
 static inline void apply_seek_preview_xfade(mlr_track_t *tr, int32_t *l, int32_t *r)
@@ -1154,12 +1184,14 @@ static inline void apply_seek_preview_xfade(mlr_track_t *tr, int32_t *l, int32_t
 	uint16_t pos = tr->seek_xfade_pos;
 	uint16_t count = tr->seek_preview_count;
 	if (count == 0 || pos >= count) {
+		if (tr->seek_target_live) seek_target_land(tr, tr->playhead);
 		tr->seek_xfade_active = false;
 		transition_update_track_state(tr);
 		return;
 	}
 
 	const bool st = tr->channels > 1u;
+	if (tr->xfade_seam_fade) xfade_seam_fade_old(tr, l, r);
 	int32_t vol = (int32_t)tr->volume_frac;
 	int32_t new_l = ((int32_t)tr->seek_preview[2u * pos] * vol) >> 8;
 	int32_t new_r = st ? ((int32_t)tr->seek_preview[2u * pos + 1u] * vol) >> 8 : 0;
@@ -1176,8 +1208,8 @@ static inline void apply_seek_preview_xfade(mlr_track_t *tr, int32_t *l, int32_t
 	pos++;
 	tr->seek_xfade_pos = pos;
 	if (pos >= count) {
-		tr->seek_xfade_active = false;
-		tr->seek_preview_count = 0;
+		if (tr->seek_target_live) seek_target_land(tr, tr->seek_handoff_playhead);  /* asked for meanwhile */
+		tr->xfade_seam_fade = 0;
 		tr->pcm.r = tr->seek_handoff_r;
 		tr->playhead = tr->seek_handoff_playhead;
 		tr->speed_accum = tr->seek_handoff_speed_accum;
@@ -1187,6 +1219,13 @@ static inline void apply_seek_preview_xfade(mlr_track_t *tr, int32_t *l, int32_t
 		}
 		tr->last_pcm[0] = tr->seek_preview[2u * (count - 1u)];
 		tr->last_pcm[1] = tr->seek_preview[2u * (count - 1u) + 1u];
+		tr->seek_preview_count = 0;
+		/* Last: a seek asked for during the crossfade waits for its end
+		 * (serve_seeks), then core 1 reads the ring indices and writes
+		 * the handoff fields and the preview. Cleared first, it could read
+		 * the old place's pcm.r, or have them overwritten after it. */
+		__dmb();
+		tr->seek_xfade_active = false;
 		transition_update_track_state(tr);
 	}
 }
@@ -1372,14 +1411,14 @@ int __not_in_flash_func(mlr_pan_default)(int track)
 	return (ch == MLR_CH_B) ? MLR_PAN_STEPS : -MLR_PAN_STEPS;
 }
 
-void __not_in_flash_func(mlr_set_pan)(int track, int pan)
+void __attribute__((noinline)) __not_in_flash_func(mlr_set_pan)(int track, int pan)
 {
 	if (track < 0 || track >= MLR_NUM_TRACKS) return;
 	if (pan < -MLR_PAN_STEPS) pan = -MLR_PAN_STEPS;
 	if (pan >  MLR_PAN_STEPS) pan =  MLR_PAN_STEPS;
 	mlr_track_t *tr = &mlr_tracks[track];
 	tr->pan = (int8_t)pan;
-	mlr_lane_pan_pending &= (uint8_t)~(1u << track);
+	mlr_lane_pan_pending[track] = 0;
 	/* Playing tracks glide there one step per 100 ms (route_frames); a
 	 * stopped track has nothing audible to glide, so it lands now. */
 	if (!tr->playing) tr->pan_pos = pan * (1 << 20);
@@ -1519,7 +1558,7 @@ void __not_in_flash_func(mlr_set_recorded_channel)(int track, uint8_t channel)
 				tr->pan = (int8_t)mlr_pan_default(track);
 				if (!tr->playing) tr->pan_pos = tr->pan * (1 << 20);
 			} else {
-				mlr_lane_pan_pending |= (uint8_t)(1u << track);
+				mlr_lane_pan_pending[track] = 1;
 			}
 		}
 		pan_update_gains(tr);
@@ -2106,7 +2145,7 @@ bool __not_in_flash_func(mlr_overdub_start)(int track)
 	mlr_track_t *tr = &mlr_tracks[track];
 	/* The arm key picked another lane: the track (and the monitor) goes to
 	 * that side, as a new take would. */
-	if (mlr_lane_pan_pending & (1u << track)) mlr_set_pan(track, mlr_pan_default(track));
+	if (mlr_lane_pan_pending[track]) mlr_set_pan(track, mlr_pan_default(track));
 
 	/* Core 1 stops rotating and previewing this track's wraps (the wrap
 	 * crossfade skips samples the pass must pack) before any seek below. */
@@ -2393,10 +2432,29 @@ static inline void wrap_fade_start(mlr_track_t *tr, uint32_t left)
 	transition_update_track_state(tr);
 }
 
+/* A cut's crossfade during which the old place reaches its seam: past the
+ * seam the ring holds the frames after the wrap, so the old audio would
+ * jump there, a step in the output as large as the old audio's weight in
+ * the crossfade (no wrap crossfade or fade runs meanwhile). Instead the old
+ * place alone fades out to the seam (MLR_FADE_SAMPLES, as wrap_fade_check)
+ * and stays silent to the crossfade's end, which carries on into the new
+ * place (apply_seek_preview_xfade). A wrap's own crossfade ends at the
+ * seam, so it never gets here. u: Q8 distance to the seam from this
+ * frame's phase. */
+static void __attribute__((noinline)) __not_in_flash_func(xfade_seam_check)(mlr_track_t *tr, uint32_t u)
+{
+	uint32_t speed = tr->speed_frac, left = u / speed;
+	uint32_t rest = (uint32_t)tr->seek_preview_count - tr->seek_xfade_pos;  /* crossfade frames to come */
+	if (left + 2u > rest || left > (uint32_t)MLR_FADE_SAMPLES) return;
+	tr->xfade_seam_fade = (uint8_t)(left + 1u);
+}
+
 static void __attribute__((noinline)) __not_in_flash_func(wrap_fade_check)(mlr_track_t *tr,
 	uint32_t wrap_start, uint32_t wrap_end)
 {
-	if (tr->fade_out_active || tr->seek_xfade_active || !tr->playing || tr->stop_pending) return;
+	bool xf = tr->seek_xfade_active;
+	if (xf && tr->xfade_seam_fade) return;
+	if (tr->fade_out_active || !tr->playing || tr->stop_pending) return;
 	uint32_t ph = tr->playhead, speed = tr->speed_frac;
 	uint32_t d;  /* ring frames before the seam (maybe_start_wrap_preview_xfade's distance) */
 	if (tr->reverse) {
@@ -2410,6 +2468,10 @@ static void __attribute__((noinline)) __not_in_flash_func(wrap_fade_check)(mlr_t
 	 * u the distance in Q8 from this frame's phase */
 	uint32_t u = (d << 8) - tr->speed_accum;
 	if (u >= (uint32_t)(MLR_FADE_SAMPLES + 1) * speed) return;
+	if (xf) {
+		xfade_seam_check(tr, u);
+		return;
+	}
 	if (((wrap_end - wrap_start) << 8) < (uint32_t)(3 * MLR_FADE_SAMPLES) * speed) return;
 	wrap_fade_start(tr, u / speed);
 }
@@ -2621,8 +2683,13 @@ static bool __attribute__((noinline)) __not_in_flash_func(mix_track_frame)(int t
 			/* A fade-out already running (a stop, a cut) runs on: restarted
 			 * at every wrap of a loop shorter than the fade, it would never
 			 * end, and a stop would never land. Coming back in from silence
-			 * (wrap_fade_check faded out to the seam): no dip either. */
-			if (!tr->fade_out_active && tr->fade_in_count < MLR_FADE_SAMPLES - 2) {
+			 * (wrap_fade_check faded out to the seam): no dip either. Reverse,
+			 * the fade-out ends on the seam's last frame and the wrap comes
+			 * one source frame later, after up to 256 / speed - 1 output frames
+			 * of fade-in (3 at 1/4x): restarting a full fade-out there
+			 * jumped from the fade-in's level to full, a click. */
+			int32_t past = MLR_FADE_SAMPLES - 2 - (int32_t)tr->fade_in_count;  /* fade-in frames past 2 */
+			if (!tr->fade_out_active && past * (int32_t)tr->speed_frac > (tr->reverse ? 256 : 0)) {
 				tr->fade_out_active = true;
 				tr->fade_out_count = MLR_FADE_SAMPLES;
 				transition_update_track_state(tr);
@@ -3007,7 +3074,8 @@ void __not_in_flash_func(mlr_cut)(int track, int column)
 	if (!tr->has_content) return;
 
 	uint32_t target;
-	if (tr->reverse) {
+	/* the direction playback will have once a change still pending lands */
+	if (mlr_get_reverse(track)) {
 		/* In reverse, land at the *end* of the tapped column's range so
 		 * playback going backwards stays inside the visually-pressed cell
 		 * for that column's duration before crossing into the previous
@@ -3186,14 +3254,33 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 	if (track < 0 || track >= MLR_NUM_TRACKS) return;
 	if (od_hold(track)) return;  /* overdub pass: ignored, or commits during the finish */
 	mlr_track_t *tr = &mlr_tracks[track];
-	if (tr->reverse == reverse) return;  /* no change */
+	/* no change from where it is heading (a change still pending counts:
+	 * flipping back before it lands re-seeks in the old direction) */
+	if (mlr_get_reverse(track) == reverse) return;
 	PERF_NOTE_REVERSE_TOGGLE(track);
 
 	if (!tr->playing && !tr->stop_pending) {
+		if ((tr->fill_seek_pending && tr->seek_start_pending) || tr->seek_serving ||
+		    (tr->seek_handoff_pending && tr->seek_handoff_start_pending)) {
+			/* A cut is starting the track and core 1 hasn't primed it yet
+			 * (or its handoff isn't taken): it starts in the new direction,
+			 * at the cut's place, as a new start seek (one being served is
+			 * not handed over). Cleared, the start was lost. */
+			tr->seek_reverse_target = reverse;
+			tr->seek_reverse_pending = true;
+			tr->seek_handoff_pending = false;
+			tr->seek_handoff_reverse_pending = false;
+			tr->seek_start_pending = true;
+			__dmb();
+			tr->fill_seek_pending = true;
+			transition_update_track_state(tr);
+			return;
+		}
 		tr->reverse = reverse;
 		tr->seek_reverse_pending = false;
 		tr->seek_handoff_reverse_pending = false;
 		tr->seek_handoff_pending = false;
+		tr->seek_target_live = false;
 		tr->seek_xfade_active = false;
 		tr->fill_seek_pending = false;
 		tr->wrap_preview_ready = false;
@@ -3201,10 +3288,24 @@ void __not_in_flash_func(mlr_set_reverse)(int track, bool reverse)
 		return;
 	}
 
-	/* re-seek core 1 fill to current playhead in new direction */
+	/* Re-seek core 1 fill in the new direction, from where playback will
+	 * be: a cut (loop) still pending keeps its place; one handed over but
+	 * not taken yet is dropped for this seek, at its place; during a
+	 * crossfade the place is set where it hands over (core 1 waits for its
+	 * end): the old place's playhead, as before, jumped back there. */
 	tr->seek_reverse_target = reverse;
 	tr->seek_reverse_pending = true;
-	tr->seek_target_sample = tr->playhead;
+	if (!tr->fill_seek_pending && !tr->seek_serving) {
+		if (tr->seek_xfade_active) {
+			tr->seek_target_live = true;
+		} else if (tr->seek_handoff_pending && !tr->seek_handoff_start_pending) {
+			tr->seek_handoff_pending = false;
+			tr->seek_handoff_reverse_pending = false;
+			tr->seek_target_sample = tr->seek_handoff_playhead;
+		} else {
+			tr->seek_target_sample = tr->playhead;
+		}
+	}
 	__dmb();
 	tr->fill_seek_pending = true;
 	transition_update_track_state(tr);
@@ -4433,10 +4534,14 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 
 	/* pattern events */
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
-		mlr_patterns[p].count = pat_counts[p];
+		/* Saved while still recording (no loop length yet): it comes back
+		 * empty. Kept, its key played it with loop length 0, firing the
+		 * first event every scan and never the rest. */
+		uint16_t n = pat_loop_lens[p] ? pat_counts[p] : 0u;
+		mlr_patterns[p].count = n;
 		mlr_patterns[p].loop_len_ms = pat_loop_lens[p];
 		mlr_patterns[p].play_idx = 0;
-		mlr_patterns[p].state = (pat_counts[p] > 0) ? MLR_PAT_STOPPED : MLR_PAT_IDLE;
+		mlr_patterns[p].state = n ? MLR_PAT_STOPPED : MLR_PAT_IDLE;
 		uint32_t sz = pat_counts[p] * sizeof(mlr_event_t);
 		if (sz > 0) {
 			memcpy(mlr_patterns[p].events, flash + pos, sz);
@@ -5455,7 +5560,9 @@ static void handle_seek(int t)
 			uint32_t span = wrap_preview_source_span(tr->speed_frac, 0);
 			uint32_t len = we - ws, off = (target_reverse ? we - target : target - ws) + span;
 			off %= len;
-			if (target_reverse) tr->fill_sample_pos = we - off;
+			/* reverse at the window's end (off 0): the same place as its
+			 * start, where the reader wraps; we itself is not a playhead */
+			if (target_reverse) tr->fill_sample_pos = off ? we - off : ws;
 			else                seek_fill_to(tr, t, ws + off);
 			handoff_accum = (uint16_t)(((uint32_t)MLR_SEEK_PREVIEW_SAMPLES * tr->speed_frac) & 0xFFu);
 		}
@@ -5553,7 +5660,7 @@ static bool seek_waiting(void)
 {
 	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
-		if (tr->fill_seek_pending && !od_seek_held(t) && !ring_rebase[t]) return true;
+		if (tr->fill_seek_pending && !od_seek_held(t) && !ring_rebase[t] && !tr->seek_xfade_active) return true;
 	}
 	return false;
 }
@@ -5566,7 +5673,9 @@ static void serve_seeks(void)
 		bool best_start = true;
 		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 			const mlr_track_t *tr = &mlr_tracks[t];
-			if (!tr->fill_seek_pending || od_seek_held(t) || ring_rebase[t]) continue;
+			/* a crossfade still under way reads the preview and hands over
+			 * with the handoff fields: the seek waits for its end */
+			if (!tr->fill_seek_pending || od_seek_held(t) || ring_rebase[t] || tr->seek_xfade_active) continue;
 			bool start = tr->seek_start_pending || !tr->playing;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;
 			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;
@@ -5594,7 +5703,8 @@ static void serve_seeks(void)
  * card's chip, measured; the first card run underran with a 45 ms guard),
  * so no playback ring is refilled meanwhile. A track that was just cut has
  * an almost empty ring and would run dry. Before any erase, require every
- * playing track to hold enough for the erase at its speed (erase4_us, as
+ * playing track to hold enough for the erase at its speed (a mono ring at
+ * 4x, see rings_low; erase4_us, as
  * measured, plus a margin); otherwise skip the erase this pass and keep
  * refilling. Capped so background work is never held for long.
  * A stereo ring at 4x holds 48 ms, so the need is also capped at 15/16 of
@@ -5613,7 +5723,19 @@ static uint32_t erase4_us = ERASE4_FLOOR_US;  /* a plain 4 KB erase as measured 
  * then the spare's next sector) waits for the next call. */
 static bool     erased_this_call;
 
-/* A playing track holds less than guard_us of audio at its speed. */
+/* A playing track holds less than guard_us of audio at its speed; a mono
+ * ring at 4x, the top speed, whatever its speed: a speed key, the Main knob
+ * or Audio In 2 takes a track to 4x at once, mid-erase too (MLRws Mono's
+ * card monkey seed 4182: a 1x ring met the 1x guard, a speed key 3 ms into
+ * the erase left it 20 ms at 4x, and it ran dry). A full mono ring holds
+ * 76 ms at 4x, so even a plain erase's guard (70 ms at the floor: 8960
+ * frames) fits under the 15/16 cap; the refill keeps the rings near full
+ * (mlr_io_task step 3), so this rarely holds an erase. A stereo ring is
+ * counted at its speed: at 4x it holds only 38 ms (35.6 ms at the cap), so
+ * a 4x guard would ask 63-94% of every stereo ring for each run of
+ * deadline slices (the sim's stereoodrush on 2.25 s takes landed a pass
+ * fewer before its page ring overflowed); kept near full, a stereo ring
+ * taken to 4x holds what one already at 4x holds. */
 static bool rings_low(uint32_t guard_us)
 {
 	bool low = false;
@@ -5633,7 +5755,7 @@ static bool rings_low(uint32_t guard_us)
 		 * handoff/crossfade jumps it to seek_handoff_r; count from there. */
 		uint32_t r = (tr->seek_handoff_pending || tr->seek_xfade_active) ? tr->seek_handoff_r : tr->pcm.r;
 		uint32_t avail = tr->pcm.w - r;
-		uint32_t need = (guard_frames * tr->speed_frac) >> 8;
+		uint32_t need = (guard_frames * (tr->channels > 1u ? tr->speed_frac : 1024u)) >> 8;
 		uint32_t cap = (ring_size(tr) * 15u) >> 4;
 		if (need > cap) need = cap;
 		if (avail < need) low = true;
@@ -6462,9 +6584,53 @@ static void header_fill(int t)
 	hdr->cv1_pitch_mode      = tr->cv1_pitch_enabled ? MLR_CV1_PITCH_ENABLED_MODE : MLR_CV1_PITCH_DISABLED_MODE;
 }
 
-/* A header rewrite in place has its new header in hdr_staging and waits
- * for its sector's erase (sector_erase_job). */
+/* A header rewrite in place has its new header in hdr_staging from the
+ * start until its last page is in: it waits for its sector's erase
+ * (sector_erase_job, hdr_rw_pages 0), then programs hdr_rw_pages more
+ * pages, one per mlr_io_task call, the last first and page 0 (the magic,
+ * the check) last, each once the rings hold HDR_PAGE_GUARD_US (at most
+ * ERASE_HOLD_MAX_US held). Programmed back to back, the 16 pages (up to
+ * ~13 ms at the chip's slowest, more with core 1 slow) came right after
+ * the erase had left the rings low and ran fast ones dry. A rewrite cut
+ * short by a power loss reads as no header (page 0 still blank), as an
+ * erased one does. Only the pages holding anything are programmed (the
+ * rest of the sector stays erased): one, for this firmware's header. */
 static bool hdr_rw_erasing;
+static uint8_t hdr_rw_pages;
+#define HDR_PAGE_GUARD_US 20000u
+static bool hdr_page_holding;
+static uint32_t hdr_page_hold_since_us;
+
+static bool MLR_COLD_FUNC hdr_page_hold_off(void)
+{
+	if (erased_this_call) return true;  /* nothing refilled since */
+	if (!rings_low(HDR_PAGE_GUARD_US)) {
+		hdr_page_holding = false;
+		return false;
+	}
+	uint32_t now = time_us_32();
+	if (!hdr_page_holding) {
+		hdr_page_holding = true;
+		hdr_page_hold_since_us = now;
+	}
+	if (now - hdr_page_hold_since_us < ERASE_HOLD_MAX_US) return true;
+	hdr_page_holding = false;
+	return false;
+}
+
+/* Pages of hdr_staging to program: up to the last one not all 0xFF (at
+ * least page 0). */
+static uint8_t MLR_COLD_FUNC hdr_rw_page_count(void)
+{
+	uint32_t n = MLR_SECTOR_SIZE / MLR_PAGE_SIZE;
+	for (; n > 1u; n--) {
+		const uint32_t *w = (const uint32_t *)&hdr_staging[(n - 1u) * MLR_PAGE_SIZE];
+		uint32_t i = 0;
+		while (i < MLR_PAGE_SIZE / 4u && w[i] == 0xFFFFFFFFu) i++;
+		if (i < MLR_PAGE_SIZE / 4u) break;
+	}
+	return (uint8_t)n;
+}
 
 /** Write the track header after recording stops (the take lands in the
  *  spare slot) or metadata changes (in place). Once per take: in flash.
@@ -6507,6 +6673,7 @@ static bool __attribute__((noinline)) MLR_COLD_FUNC write_track_header(int t, bo
 		 * nothing to play. */
 		if (tr->length_samples == 0) {
 			hdr_rw_erasing = false;
+			hdr_rw_pages = 0;
 			return true;
 		}
 
@@ -6529,22 +6696,28 @@ static bool __attribute__((noinline)) MLR_COLD_FUNC write_track_header(int t, bo
 			/* Nothing changed (an overdub keeps the length, say): skip the erase. */
 			if (memcmp(hdr_staging, cur, MLR_SECTOR_SIZE) == 0) return true;
 			hdr_rw_erasing = true;
+			hdr_rw_pages = 0;
 		}
-		/* An older header naming this track (a previous take in the spare,
-		 * whose erase does the header sector last) would win at boot if
-		 * the power went while this one is erased: erase it first, as a
-		 * clear does. */
-		int old = slot_find_claim(t, mlr_slot_of[t]);
-		if (old >= 0) {
-			(void)sector_erase_job(MLR_SLOT_OFFSET(old));
+		if (!hdr_rw_pages) {
+			/* An older header naming this track (a previous take in the
+			 * spare, whose erase does the header sector last) would win at
+			 * boot if the power went while this one is erased: erase it
+			 * first, as a clear does. */
+			int old = slot_find_claim(t, mlr_slot_of[t]);
+			if (old >= 0) {
+				(void)sector_erase_job(MLR_SLOT_OFFSET(old));
+				return false;
+			}
+			if (!sector_erase_job(hdr_off)) return false;
+			/* erased: the pages from the next call on, after a refill */
+			hdr_rw_pages = hdr_rw_page_count();
 			return false;
 		}
-		if (!sector_erase_job(hdr_off)) return false;
-		/* a plain erase just held core 1 for ~50 ms: the 16 page programs
-		 * (~11 ms) wait for the next call, after a refill */
-		if (erased_this_call) return false;
+		if (hdr_page_hold_off()) return false;
+		uint32_t page = (uint32_t)--hdr_rw_pages * MLR_PAGE_SIZE;
+		PERF_FLASH_PROGRAM(hdr_off + page, &hdr_staging[page], MLR_PAGE_SIZE);
+		if (hdr_rw_pages) return false;
 		hdr_rw_erasing = false;
-		PERF_FLASH_PROGRAM(hdr_off, hdr_staging, MLR_SECTOR_SIZE);
 	}
 
 	if (start_playback) {
@@ -6851,9 +7024,11 @@ void MLR_COLD_FUNC mlr_flash_quiesce(void)
 			while ((s = slot_find_claim(t, mlr_slot_of[t])) >= 0)
 				PERF_FLASH_ERASE(MLR_SLOT_OFFSET(s), MLR_SECTOR_SIZE);
 			if (!sector_blank(off)) PERF_FLASH_ERASE(off, MLR_SECTOR_SIZE);
-			PERF_FLASH_PROGRAM(off, hdr_staging, MLR_SECTOR_SIZE);
+			for (uint32_t n = hdr_rw_page_count(); n-- > 0u; )  /* page 0 last */
+				PERF_FLASH_PROGRAM(off + n * MLR_PAGE_SIZE, &hdr_staging[n * MLR_PAGE_SIZE], MLR_PAGE_SIZE);
 		}
 		hdr_rw_erasing = false;
+		hdr_rw_pages = 0;
 		hdr_write_pending = false;
 		mlr_flushing = false;
 	}
@@ -6916,7 +7091,13 @@ void mlr_io_task(void)
 	 *    responsive), choosing the one that would run dry soonest: least
 	 *    buffered time at its playback speed. A freshly cut track (only its
 	 *    seek prime buffered) gets filled first instead of waiting its turn
-	 *    behind the others. Ties go round-robin.
+	 *    behind the others. Ties go round-robin. A ring short of full by
+	 *    less than 1/16 (608 frames of a mono ring, 4.75 ms at 4x; 304 of
+	 *    a stereo one, 2.4 ms) is skipped, unless a cut is pending on it: a
+	 *    full 4x ring always had the least time, so its few-frame refills
+	 *    won every pick and a slower ring was refilled only once down to
+	 *    that time (a 1x mono ring to 76 ms, 19 ms once a speed key takes
+	 *    it to 4x mid-erase; see rings_low).
 	 *    Low rings (refill_low) get more than one refill per call: after
 	 *    a recall cuts every track at once, each ring holds only its seek
 	 *    prime (16 ms at 4x), and topping them up one per call, half a
@@ -6956,6 +7137,7 @@ void mlr_io_task(void)
 			if (!tr->has_content || !tr->playing || (tr->fill_seek_pending && !od_seek_held(t)) ||
 			    tr->seek_handoff_pending || tr->seek_xfade_active || ring_rebase[t]) continue;
 			uint32_t avail = tr->pcm.w - tr->pcm.r;
+			if (avail > ring_size(tr) - (ring_size(tr) >> 4) && !tr->fill_seek_pending) continue;
 			uint32_t speed = tr->speed_frac ? tr->speed_frac : 1u;
 			lows += refill_low(tr, avail);
 			/* avail / speed < best_avail / best_speed, without dividing */
@@ -7135,6 +7317,8 @@ static void MLR_COLD_FUNC engine_reset_statics(void)
 	hdr_write_track = -1;
 	hdr_write_start_playback = false;
 	hdr_rw_erasing = false;
+	hdr_rw_pages = 0;
+	hdr_page_holding = false;
 	erased_this_call = false;
 	rec_behind = false;
 	hdr_rewrite_pending_mask = 0;

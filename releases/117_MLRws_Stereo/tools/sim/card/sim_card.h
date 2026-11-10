@@ -19,6 +19,16 @@ extern uint8_t sim_grid_led[SIM_GRID_ROWS][SIM_GRID_COLS];
 extern uint8_t sim_rig_reply[2 + 4 * 64];
 extern uint32_t sim_rig_reply_len;
 long sim_bg_erases(void);
+void sim_power_off_now(void);
+extern long sim_pl_left;
+extern uint64_t sim_pl_rng;
+extern void (*sim_pl_hook)(void);
+extern int sim_flash_strict;
+extern long sim_flash_ops;
+extern void (*sim_flash_fail)(const char *kind, const char *msg);
+extern uint16_t sim_boot_adc;
+extern uint32_t sim_grid_event_drops;
+extern long sim_grid_frames;
 void sim_grid_key(int x, int y, int z);
 #ifdef __cplusplus
 }
