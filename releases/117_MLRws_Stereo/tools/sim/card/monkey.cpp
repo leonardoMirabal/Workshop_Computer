@@ -829,7 +829,10 @@ static void stuck_checks(void)
 	bool direct_mid = mlr_rec_flow == MLR_REC_FLOW_DIRECT && sh->sw == 1 && !card->boot_switch_hold_;
 	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && !mlr_tracks[a].has_content && loud_source(a) && !mlr_flushing,
 	      t_listen0, 12.0, "stuck-armed", "a Direct arm on an empty track hearing its input, no take");
-	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && card->direct_start_pending_ && !mlr_flushing, t_pending0, 12.0,
+	/* (a tap on a track whose overdub is finishing waits for the pass to
+	 * reach the wrap: up to the loop's length) */
+	timer(a >= 0 && direct_mid && mlr_rec_track < 0 && card->direct_start_pending_ && !mlr_flushing, t_pending0,
+	      mlr_od_state != MLR_OD_IDLE ? odlim + 2.0 : 12.0,
 	      "stuck-armed", "a Direct tap on a track with audio waiting to record");
 	timer(!mlr_spare_ready() && mlr_rec_track < 0 && mlr_od_state == MLR_OD_IDLE && !mlr_flushing && !mlr_copying,
 	      t_spare0, 120.0, "stuck-spare", "the spare not erased with the engine idle");

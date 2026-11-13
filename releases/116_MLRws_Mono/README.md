@@ -126,6 +126,16 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 
 Everything is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md) and [sample manager docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/sample-manager.md).
 
+## Known limits
+
+- A track at 4x that is cut again and again (a pattern of cuts, say) while
+  another track records or overdubs can drop out for a few milliseconds.
+  The take needs a flash erase, which stops all playback refills for about
+  40 ms. The card holds the erase while any track's buffer is low, but only
+  for 100 ms, so the take isn't held forever, and every cut empties that
+  track's buffer again. MLRws Stereo erases in the background and doesn't
+  have this limit.
+
 ## Sample manager web app
 
 You are going to need source materials on your MLRws travels. It is totally possible to record your own sounds via the audio input(s) on the module but you may also want to upload samples from your (non-workshop) computer. For this there is a basic web app.

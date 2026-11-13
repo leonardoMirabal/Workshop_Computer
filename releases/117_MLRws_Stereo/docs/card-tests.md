@@ -36,10 +36,13 @@ on Out 2 for about 22 s after the reboot (the kind, the panic message or
 faulting PC, the core, the USB interrupt status or LR). Record card Out 2
 and decode it with `tools/rig/crash_decode.py capture.npy MLRws.elf`.
 
-**Open, rare, seen once each:** one flash page failed its verify in a 30-minute
-monkey run (the source page changed while it was programmed; the page ring
-was full); one grid-key take on row 2 recorded silence right after a reflash.
-Neither came back on a replay.
+**Open, rare, seen once:** one flash page failed its verify in a 30-minute
+monkey run (seed 25643, at 606 s): a stereo take on track 6 started just
+after a pattern, the page ring filled to 127 pages within a second (2781
+frames dropped, no erase running), and one page read back wrong three
+times. It did not come back on a replay. (A silent grid-key take on row 2,
+once listed here, came from a build with the background erase off, not the
+release.)
 
 ## Rig facts the tool relies on
 
