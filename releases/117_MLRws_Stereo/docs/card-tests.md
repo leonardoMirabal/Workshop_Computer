@@ -24,6 +24,23 @@ load, default 8), `--no-cycle` (connect without waiting for a power cycle),
 The card needs a perf build (rig commands). The test records over all six
 tracks.
 
+**What the rig can't cover.** The rig emulates the grid (keys, LEDs, the
+monome protocol) over the card's USB with the card as a USB *device*. A real
+grid plugged into the Computer makes the card the USB *host*, a different USB
+stack on core 1. A hang that only showed with a real grid (2.0.0: core 1
+stopped at the 2nd take, fixed by starting the host role alone) passed every
+rig run. So a release also needs a session on a real grid.
+
+**Crash reports.** A build with `-DMLR_CRASH_REPORT=ON` plays the last crash
+on Out 2 for about 22 s after the reboot (the kind, the panic message or
+faulting PC, the core, the USB interrupt status or LR). Record card Out 2
+and decode it with `tools/rig/crash_decode.py capture.npy MLRws.elf`.
+
+**Open, rare, seen once each:** one flash page failed its verify in a 30-minute
+monkey run (the source page changed while it was programmed; the page ring
+was full); one grid-key take on row 2 recorded silence right after a reflash.
+Neither came back on a replay.
+
 ## Rig facts the tool relies on
 
 - The rig port only works if it is opened right after the card boots. The
