@@ -33,6 +33,20 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 - **Flash:** recorded pages are checked as they are written; many recording, overdub, copy and clear fixes (1.3.1).
 - **Sample manager:** use the web editor bundled with [MLRws Stereo](../117_MLRws_Stereo); the hosted MLRws web app only writes 1.2.1 tracks.
 
+### 1.3.4
+
+Fixes for a grid plugged straight into the Computer. Tracks and settings
+from 1.3.x carry over.
+
+- **A grid plugged straight into the Computer no longer freezes.** In grid
+  mode (USB host) the card now starts only the USB host stack. Before, the
+  device stack started on the same port too, and its interrupt handler
+  could stop core 1 for good: the grid went dark while audio played on.
+- **A crash reboots the card instead of freezing it.** If the firmware ever
+  crashes, the Computer restarts within about four seconds. It first lets
+  any flash erase in progress finish, so it never comes back up in the USB
+  bootloader instead.
+
 ### 1.3.3
 
 Playback fixes found on the MLRws Stereo card and in its simulator, which
