@@ -922,9 +922,11 @@ static void refusal_check(void)
 	}
 	refuse_prev = rf;
 	for (int t = 0; t < 6; t++) {
-		if (card->rec_armed_track == t || mlr_rec_track == t) continue;
+		/* An overdub that started has made its lane move: a later refusal
+		 * in the same arm leaves the track as that overdub left it. */
+		if ((card->rec_armed_track == t || mlr_rec_track == t) && mlr_od_track != t) continue;
 		const mlr_track_t *tr = &mlr_tracks[t];
-		lane_snap[t] = { tr->recorded_channel, mlr_lane_pan_pending[t], tr->pan, true, false };
+		lane_snap[t] ={ tr->recorded_channel, mlr_lane_pan_pending[t], tr->pan, true, false };
 	}
 }
 

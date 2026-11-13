@@ -1,0 +1,21 @@
+# An other-lane overdub that started moves the track's lane; the track stays
+# armed after it stops, and a later refused overdub (speed not 1x) leaves it
+# on that lane, not where it was before the arm.
+# replay: monkey -r runs/seed-6808.ops
+S 6808 300.000
+s 0 0
+R
+s 1 0
+k 0 6 1
+w 0.0611
+w 0.4067
+w 0.3275
+w 0.3707
+w 0.5509
+w 0.3509
+k 0 6 1
+k 0 6 0
+k 1 6 1
+k 1 6 1
+k 10 6 1
+s 0 0
