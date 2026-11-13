@@ -92,6 +92,11 @@ static inline void fs_hw_irq_restore(uint32_t s) { restore_interrupts(s); }
  * nothing in flash can run; the reset needs no code). */
 void mlr_crash_reboot(uint32_t kind, uint32_t a, uint32_t b) __attribute__((noreturn));  /* mlr.c */
 static inline void fs_hw_wedged(void) { mlr_crash_reboot(3u, 0u, 0u); }  /* MLR_CRASH_WEDGED */
+/* The other core is rebooting the card (mlr_crash_reboot): stop here, the
+ * chip idle or its erase suspended, so the bootrom can read flash after the
+ * reset (a chip still erasing reads garbage: the card stops in BOOTSEL). */
+extern volatile uint32_t mlr_crashing;  /* mlr.c */
+static inline void fs_hw_crash_park(void) { while (mlr_crashing) __asm volatile("nop"); }
 
 /* With XIP up and boot2's settings in place: look up the bootrom functions and
  * keep the SSI / pad settings to restore. */
@@ -242,6 +247,7 @@ static uint8_t FS_RAM(fs_sr)(uint8_t op)  /* 05h SR1, 35h SR2 */
 
 static void FS_RAM(fs_op)(uint8_t op)
 {
+	if (op == 0x06 || op == 0x7A) fs_hw_crash_park();  /* every erase / program starts with 06h; 7Ah resumes one */
 	fs_hw_xfer(&op, 1, NULL, 0, NULL, 0);
 }
 
@@ -294,11 +300,13 @@ static int FS_RAM(fs_drain)(uint32_t timeout_us)
 }
 
 /* XIP down, erase started: drain, then IDLE. On timeout, still wait the erase
- * out here (from RAM, interrupts off) and bring XIP back before returning the
- * error: the callers run from flash (mlr.c bge_fail is MLR_COLD_FUNC), and
- * returning with XIP down crashed core 1 on the card with a grid plugged in
+ * out here (from RAM, interrupts off) and bring XIP back before returning:
+ * the callers run from flash (mlr.c bge_fail is MLR_COLD_FUNC), and returning
+ * with XIP down crashed core 1 on the card with a grid plugged in
  * (2026-11-12: every take, interrupts off for good). The erase finished, so
- * the driver is IDLE; the caller treats the error as a failed erase. */
+ * it is DONE, only slow (counted in timeouts): an error here would turn the
+ * background erase off for the session (bge_fail), and a stereo take behind
+ * the erase can't keep up on plain 4 KB erases. */
 static int FS_RAM(fs_drain_complete)(void)
 {
 	uint32_t t = fs_now();
@@ -314,8 +322,7 @@ static int FS_RAM(fs_drain_complete)(void)
 		if (!(fs_sr(0x05) & FS_SR1_BUSY) && !(fs_sr(0x35) & FS_SR2_SUS)) break;
 		if (fs_now() - t0 > FS_WEDGED_US) fs_hw_wedged();
 	}
-	fs_complete();
-	return r;
+	return fs_complete();
 }
 
 static bool fs_range_ok(uint32_t off, uint32_t len)

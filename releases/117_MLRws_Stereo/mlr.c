@@ -1901,8 +1901,6 @@ void __not_in_flash_func(mlr_start_record_ch)(int track, uint32_t channels)
 	reset_track_audio_state(tr);
 	/* preserve reverse — only affects playback, recording always forward */
 
-	rec_track_idx       = track;
-	mlr_rec_track       = track;
 	rec_samples         = 0;
 	rec_bytes           = 0;
 	rec_slot            = mlr_spare_slot;
@@ -1919,6 +1917,14 @@ void __not_in_flash_func(mlr_start_record_ch)(int track, uint32_t channels)
 	rec_channels = (uint8_t)channels;
 	rec_bit_acc = 0;
 	rec_bit_count = 0;
+
+	/* Core 1 drains the ring once rec_track_idx is set: everything above
+	 * first (as od_try_begin does). Set before the ring and the flash
+	 * offset, core 1 could see the new w = 0 with the old r, program a
+	 * stale page at the old offset and leave r ahead of w. */
+	__dmb();
+	rec_track_idx       = track;
+	mlr_rec_track       = track;
 }
 
 /* Write one byte to the page ring (the caller checked there is room). */
@@ -5954,7 +5960,13 @@ static void __attribute__((noinline)) MLR_COLD_FUNC bge_end(void)
  * as not erased: it is checked again. */
 static void __attribute__((noinline)) MLR_COLD_FUNC bge_fail(int r)
 {
+#ifdef MLR_PERF_PROFILING
+	mlr_perf_c1_doing = 1;  /* (a blocking wait: shows in the drop / underrun context) */
+#endif
 	if (flash_sus_state() != FLASH_SUS_IDLE) flash_sus_finish();
+#ifdef MLR_PERF_PROFILING
+	mlr_perf_c1_doing = 0;
+#endif
 	bge_on = false;
 	bge_big = false;
 	bge_job = false;
@@ -6207,7 +6219,13 @@ static bool __attribute__((noinline)) MLR_COLD_FUNC pds_program(uint32_t off, co
 #if MLR_ERASE_SUSPEND
 	const uint8_t *flash = (const uint8_t *)(XIP_NOCACHE_NOALLOC_BASE + off);
 	for (int attempt = 0; attempt < 3; attempt++) {
+#ifdef MLR_PERF_PROFILING
+		mlr_perf_c1_doing = 2;
+#endif
 		int r = flash_sus_program_page(off, data);
+#ifdef MLR_PERF_PROFILING
+		mlr_perf_c1_doing = 0;
+#endif
 		if (memcmp(flash, data, MLR_PAGE_SIZE) == 0) {
 			bge_pds_pages++;
 			pds_seen = true;
@@ -7170,12 +7188,22 @@ static void bg_service(void)
 }
 
 #ifdef MLR_PERF_PROFILING
-/* Core 0 (rare): a record page dropped, the context for the rig. */
+/* Core 0 (rare): a record page dropped, the context for the rig. Kept for
+ * the latest episode (drops less than 200 ms apart), not only the first
+ * since the reset: an earlier, unrelated drop hid the context of the one
+ * that came with a verify failure (card monkey seed 25643). */
+static uint32_t perf_drop_last_us;
 static void __attribute__((noinline)) __not_in_flash_func(perf_note_rec_drop)(void)
 {
+	uint32_t now = time_us_32();
+	bool episode = !mlr_perf_drop_first_ms || now - perf_drop_last_us > 200000u;
+	perf_drop_last_us = now;
+	if (episode)
+		for (int i = 0; i < 5; i++) mlr_perf_drop_doing[i] = 0;
 	mlr_perf_drop_doing[mlr_perf_c1_doing < 5u ? mlr_perf_c1_doing : 0]++;
-	if (mlr_perf_drop_first_ms) return;
+	if (!episode) return;
 	mlr_perf_drop_first_ms = to_ms_since_boot(get_absolute_time()) - mlr_perf_reset_ms + 1u;
+	for (int i = 0; i < 3; i++) mlr_perf_drop_erase[i] = 0;
 #if MLR_ERASE_SUSPEND
 	if (bge_on) {
 		mlr_perf_drop_erase[0] = bge_len;
@@ -7690,13 +7718,29 @@ uint32_t __not_in_flash_func(mlr_perf_stereo_bench)(uint32_t mode)
 #include "hardware/structs/psm.h"
 #include "hardware/structs/sio.h"
 #include "hardware/structs/usb.h"
+#include "hardware/structs/timer.h"
+
+volatile uint32_t mlr_crashing = 0;
+
+/* A reset while the chip erases leaves the bootrom reading garbage, and the
+ * card stops in BOOTSEL. So the other core parks before its next erase or
+ * program (flash_sus.c fs_op, flash_guard.c) and this waits out an erase
+ * already running: a 64 KB block takes up to 2 s (W25Q128 max), one this
+ * core left running when it crashed included. A suspended erase is fine. */
+#define MLR_CRASH_FLASH_SETTLE_US 2500000u
 
 void __attribute__((noreturn)) __not_in_flash_func(mlr_crash_reboot)(uint32_t kind, uint32_t a, uint32_t b)
 {
+	mlr_crashing = 1u;
+	__dmb();
 	watchdog_hw->scratch[0] = MLR_CRASH_MAGIC | (kind & 0xFFu);
 	watchdog_hw->scratch[1] = a;
 	watchdog_hw->scratch[2] = sio_hw->cpuid;
 	watchdog_hw->scratch[3] = b;
+	if (kind != MLR_CRASH_WEDGED) {  /* (a wedged chip never finishes) */
+		uint32_t t0 = timer_hw->timerawl;
+		while (timer_hw->timerawl - t0 < MLR_CRASH_FLASH_SETTLE_US) __asm volatile("nop");
+	}
 	psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
 	watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
 	for (;;) __asm volatile("nop");

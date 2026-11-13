@@ -14,8 +14,11 @@
 void __real_flash_range_erase(uint32_t flash_offs, size_t count);
 void __real_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
 
+extern volatile uint32_t mlr_crashing;  /* mlr.c: the other core is rebooting the card */
+
 void __wrap_flash_range_erase(uint32_t flash_offs, size_t count)
 {
+	while (mlr_crashing) __asm volatile("nop");  /* the chip idle at the reset (mlr_reset_now) */
 	uint32_t irq = save_and_disable_interrupts();
 	__real_flash_range_erase(flash_offs, count);
 	restore_interrupts(irq);
@@ -23,6 +26,7 @@ void __wrap_flash_range_erase(uint32_t flash_offs, size_t count)
 
 void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count)
 {
+	while (mlr_crashing) __asm volatile("nop");
 	uint32_t irq = save_and_disable_interrupts();
 	__real_flash_range_program(flash_offs, data, count);
 	restore_interrupts(irq);

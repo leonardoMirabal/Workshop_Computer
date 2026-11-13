@@ -193,6 +193,29 @@ volatile uint32_t mlr_perf_rec_busy = 0;  /* REC_START commands refused: busy (s
 #endif
 static volatile uint32_t mlr_perf_c1_io_us, mlr_perf_c1_loop_us, mlr_perf_c1_iters,
                          mlr_perf_c1_io_max_us, mlr_perf_c1_min_us = 0xFFFFFFFFu, mlr_perf_c1_reset;
+/* Core 1's stack (2 KB in SCRATCH_X, the profiler buffer below it): painted
+ * at core 1's start, the untouched bytes at its bottom read back for the rig
+ * (0xED), so an overflow shows before it corrupts anything. */
+#ifndef MLR_SIM
+#define CORE1_STACK_PAINT 0x5AFE57ACu
+extern "C" uint32_t __StackOneBottom[];
+static void core1_stack_paint(void)
+{
+	uint32_t sp;
+	__asm volatile("mov %0, sp" : "=r"(sp));
+	for (uint32_t *p = __StackOneBottom; p < (uint32_t *)(sp - 64u); p++) *p = CORE1_STACK_PAINT;
+}
+static uint32_t core1_stack_free(void)
+{
+	const uint32_t *p = __StackOneBottom;
+	while (*p == CORE1_STACK_PAINT) p++;
+	return 4u * (uint32_t)(p - __StackOneBottom);
+}
+#else
+static void core1_stack_paint(void) {}
+static uint32_t core1_stack_free(void) { return 0; }  /* (no core 1 stack on the host) */
+#endif
+
 static void rig_reply(uint8_t hdr, const uint32_t *w, uint8_t n)
 {
 	uint8_t buf[2 + 4 * 48];
@@ -407,7 +430,7 @@ extern "C" void __attribute__((section(".flashdata.rig"))) MLR_PERF_SMALL monome
 		extern volatile uint32_t mlr_perf_ur_doing[5], mlr_perf_ur_od[4], mlr_perf_ur_first_ms;
 		extern volatile uint32_t mlr_perf_drop_first_ms, mlr_perf_drop_doing[5], mlr_perf_drop_erase[5];
 		extern volatile uint32_t mlr_perf_deadline_slices;
-		uint32_t w[22];
+		uint32_t w[26];
 		w[0] = mlr_perf_ur_first_ms;
 		for (int i = 0; i < 5; i++) w[1 + i] = mlr_perf_ur_doing[i];
 		for (int i = 0; i < 4; i++) w[6 + i] = mlr_perf_ur_od[i];
@@ -415,7 +438,17 @@ extern "C" void __attribute__((section(".flashdata.rig"))) MLR_PERF_SMALL monome
 		for (int i = 0; i < 5; i++) w[11 + i] = mlr_perf_drop_doing[i];
 		for (int i = 0; i < 5; i++) w[16 + i] = mlr_perf_drop_erase[i];
 		w[21] = mlr_perf_deadline_slices;
-		rig_reply(0xED, w, 22);
+#if MLR_ERASE_SUSPEND
+		/* the background erase driver: erases that took past their drain
+		 * timeout, chip errors, the longest finish call (a blocking wait) */
+		w[22] = flash_sus_get_stats()->timeouts;
+		w[23] = flash_sus_get_stats()->errors;
+		w[24] = flash_sus_get_stats()->call_max_us[5];
+#else
+		w[22] = w[23] = w[24] = 0;
+#endif
+		w[25] = core1_stack_free();
+		rig_reply(0xED, w, 26);
 	} break;
 	case 0xE8: {  /* ISR probes: max [8], then sum >> 4 [8] */
 		uint32_t w[2 * MLR_PERF_PROBES];
@@ -884,6 +917,9 @@ public:
 
 	static void MLR_CORE1_FLASH("core1_entry") core1_entry()
 	{
+#ifdef MLR_PERF_PROFILING
+		core1_stack_paint();
+#endif
 #if CC_CV_PWM_IRQ_CORE1
 		StartCVPWMIRQ();  /* CV sigma-delta: ~2 us per audio sample off core 0 */
 #endif

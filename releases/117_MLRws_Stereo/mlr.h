@@ -514,6 +514,7 @@ extern mlr_page_ring_t mlr_page_ring;
 #define MLR_CRASH_FAULT  2u
 #define MLR_CRASH_WEDGED 3u           /* flash chip never finished */
 void mlr_crash_reboot(uint32_t kind, uint32_t a, uint32_t b) __attribute__((noreturn));
+extern volatile uint32_t mlr_crashing;     /* set by mlr_crash_reboot: no new flash erase or program */
 extern volatile uint16_t mlr_master_level_raw; /* 0..4095 master level (grid/pattern/scene controlled) */
 extern volatile bool     mlr_master_override;   /* true = suppress pattern master events until loop wrap */
 

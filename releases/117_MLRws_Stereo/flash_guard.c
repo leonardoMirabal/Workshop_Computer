@@ -28,6 +28,19 @@ void __real_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t
 
 static uint32_t chip_bytes = MLR_FLASH_BYTES;
 
+#if defined(MLR_HAVE_FLASH_SUS) && defined(MLR_PERF_PROFILING)
+extern volatile uint8_t mlr_perf_c1_doing;  /* mlr.c: what core 1 is doing, for the rig */
+static void guard_finish(void)
+{
+	uint8_t d = mlr_perf_c1_doing;
+	mlr_perf_c1_doing = 1;  /* an erase in flight, waited out: a blocking wait */
+	flash_sus_finish();
+	mlr_perf_c1_doing = d;
+}
+#elif defined(MLR_HAVE_FLASH_SUS)
+static inline void guard_finish(void) { flash_sus_finish(); }
+#endif
+
 void mlr_flash_check_size(void)
 {
 	uint8_t tx[4] = { 0x9F, 0, 0, 0 }, rx[4] = { 0 };
@@ -47,8 +60,9 @@ void mlr_flash_check_size(void)
 void __wrap_flash_range_erase(uint32_t flash_offs, size_t count)
 {
 	if (flash_offs + count > chip_bytes) return;
+	while (mlr_crashing) __asm volatile("nop");  /* the other core is rebooting (mlr_crash_reboot) */
 #ifdef MLR_HAVE_FLASH_SUS
-	flash_sus_finish();
+	guard_finish();
 #endif
 	uint32_t irq = save_and_disable_interrupts();
 	__real_flash_range_erase(flash_offs, count);
@@ -58,8 +72,9 @@ void __wrap_flash_range_erase(uint32_t flash_offs, size_t count)
 void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count)
 {
 	if (flash_offs + count > chip_bytes) return;
+	while (mlr_crashing) __asm volatile("nop");  /* the other core is rebooting (mlr_crash_reboot) */
 #ifdef MLR_HAVE_FLASH_SUS
-	flash_sus_finish();
+	guard_finish();
 #endif
 	uint32_t irq = save_and_disable_interrupts();
 	__real_flash_range_program(flash_offs, data, count);

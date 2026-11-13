@@ -634,6 +634,8 @@ class Monkey:
                        drops_core1_idle_erase_program_seek_refill=list(ur[11:16]),
                        erase_at_first_drop=dict(len=ur[16], slices=ur[17], running_us=ur[18]),
                        core1_gap_us=ur[19], e4_us=ur[20], deadline_slices=ur[21])
+        if ur and len(ur) >= 26:
+            ctx.update(sus_timeouts=ur[22], sus_errors=ur[23], sus_finish_max_us=ur[24], core1_stack_free=ur[25])
         if c1:
             ctx.update(seek_underruns=list(c1["seek_underruns"]), core1_io_max_us=c1["io_max_us"],
                        core1_io_pct=round(c1["io_pct"], 1))

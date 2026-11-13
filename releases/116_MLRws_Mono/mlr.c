@@ -6020,9 +6020,22 @@ void CONV_FLASH_FUNC mlr_convert_legacy_tracks(mlr_convert_progress_fn progress)
  * watchdog (register writes only: nothing from flash). */
 #include "hardware/structs/watchdog.h"
 #include "hardware/structs/psm.h"
+#include "hardware/structs/timer.h"
+
+/* A reset while the chip erases leaves the bootrom reading garbage, and the
+ * card stops in BOOTSEL. So the other core parks before its next erase or
+ * program (flash_guard.c) and this waits out an erase already running: a
+ * 64 KB block takes up to 2 s (W25Q128 max), one this core left running
+ * when it crashed included. */
+#define MLR_CRASH_FLASH_SETTLE_US 2500000u
+volatile uint32_t mlr_crashing = 0;
 
 static void __attribute__((noreturn)) __not_in_flash_func(mlr_reset_now)(void)
 {
+	mlr_crashing = 1u;
+	__dmb();
+	uint32_t t0 = timer_hw->timerawl;
+	while (timer_hw->timerawl - t0 < MLR_CRASH_FLASH_SETTLE_US) __asm volatile("nop");
 	psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
 	watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
 	for (;;) __asm volatile("nop");

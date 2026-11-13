@@ -107,6 +107,7 @@ static void advance(uint32_t us) { c.t += us; chip_update(); }
 uint32_t fs_hw_now(void) { advance(1); return (uint32_t)c.t; }
 /* the card reboots here; the model notes it and lets the chip go on */
 void fs_hw_wedged(void) { c.wedged = true; c.stuck = false; }
+void fs_hw_crash_park(void) {}  /* (no other core here) */
 uint32_t fs_hw_irq_off(void) { uint32_t s = c.irq_on; c.irq_on = false; return s; }
 void fs_hw_irq_restore(uint32_t s) { c.irq_on = s != 0; }
 bool fs_hw_init(uint32_t *snap)
@@ -462,12 +463,14 @@ static void t_faults(void)
 	printf("    %d runs, %u suspends, run %u us\n", n, flash_sus_get_stats()->suspends, flash_sus_get_stats()->last_run_us);
 	end("no progress");
 
-	begin("fault: chip busy past the timeout -> E_TIMEOUT only once it is done, XIP and IRQ back on");
+	begin("fault: chip busy past the timeout -> DONE (slow, counted) once it is done, XIP and IRQ back on");
 	r = h_start(T_LO, 0);
 	c.stuck = true;
 	c.stuck_until = c.t + 3000000u;  /* well past the drain timeout */
+	uint32_t timeouts0 = flash_sus_get_stats()->timeouts;
 	r = h_finish();
-	CHECK(r == FLASH_SUS_E_TIMEOUT && flash_sus_state() == FLASH_SUS_IDLE && c.xip && c.irq_on &&
+	CHECK(flash_sus_get_stats()->timeouts == timeouts0 + 1u, "the slow erase not counted");
+	CHECK(r == FLASH_SUS_DONE && flash_sus_state() == FLASH_SUS_IDLE && c.xip && c.irq_on &&
 	      c.mode == C_IDLE && all_ff(T_LO, 4096u), "stuck: %d state %d xip %d irq %d", r, flash_sus_state(), c.xip, c.irq_on);
 	CHECK(c.t >= c.stuck_until, "returned before the chip was done");
 	c.stuck_until = 0;
