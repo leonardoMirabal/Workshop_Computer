@@ -58,6 +58,7 @@
 
 #include "ComputerCard.h"
 #include "MonomeGrid.h"
+#include "hardware/structs/watchdog.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "hardware/vreg.h"
@@ -541,11 +542,47 @@ enum class Mode {
 /* Card                                                               */
 /* ------------------------------------------------------------------ */
 
+/* The last crash (mlr.c mlr_crash_reboot), latched at boot from the watchdog
+ * scratch registers and cleared there. With MLR_CRASH_REPORT, Out 2 plays it
+ * three times after boot instead of the mix: 8 bits of 640 Hz (marker), then
+ * scratch[0..3], 32 bits each, LSB first (1000 Hz = 0, 1600 Hz = 1), then 8
+ * bits of silence; 50 ms a bit, square waves (tools/rig/crash_decode.py). */
+static uint32_t crash_rec_[4];
+static bool crash_pending_ = false;
+
+static void crash_latch()
+{
+	if ((watchdog_hw->scratch[0] & 0xFFFFFF00u) != MLR_CRASH_MAGIC) return;
+	for (int i = 0; i < 4; i++) crash_rec_[i] = watchdog_hw->scratch[i];
+	watchdog_hw->scratch[0] = 0;
+#if MLR_CRASH_REPORT
+	crash_pending_ = true;
+#endif
+}
+
+static int16_t __not_in_flash_func(crash_report_out)(int16_t normal)
+{
+	if (!crash_pending_) return normal;
+	static uint32_t n;
+	const uint32_t bit_len = MLR_SAMPLE_RATE_HZ / 20u, frame = 8u + 128u + 8u;
+	uint32_t slot = n / bit_len, ph = n % bit_len;
+	if (slot >= 3u * frame) { crash_pending_ = false; return normal; }
+	n++;
+	slot %= frame;
+	uint32_t period;
+	if (slot < 8u) period = MLR_SAMPLE_RATE_HZ / 640u;
+	else if (slot < 136u) period = ((crash_rec_[(slot - 8u) >> 5] >> ((slot - 8u) & 31u)) & 1u)
+	                               ? MLR_SAMPLE_RATE_HZ / 1600u : MLR_SAMPLE_RATE_HZ / 1000u;
+	else return 0;
+	return (ph % period) < period / 2u ? 1200 : -1200;
+}
+
 class MLRCard : public ComputerCard
 {
 public:
 	MLRCard()
 	{
+		crash_latch();
 		sleep_ms(150);
 		/* Switch held Down while the card powers up: swap the input mode
 		 * (applied after mlr_init() loads the saved one). Read straight from
@@ -853,9 +890,13 @@ public:
 		if (s_mode_ != Mode::HostMLR)
 			irq_set_enabled(USBCTRL_IRQ, true);  /* set up on core 0, served here */
 		switch (s_mode_) {
-		case Mode::HostMLR:
+		case Mode::HostMLR: {
 			board_init();
-			tusb_init();
+			/* the host role only: tusb_init() would bring up the device
+			 * stack on the same controller too, and its IRQ handler panics
+			 * on the host's interrupts (dcd_rp2040.c "Unhandled IRQ") */
+			static const tusb_rhport_init_t host_init = { TUSB_ROLE_HOST, TUSB_SPEED_FULL };
+			tusb_rhport_init(0, &host_init);
 			while (true) {
 				monome_ws_task();
 				mlr_io_task();
@@ -863,6 +904,7 @@ public:
 				service_grid_redraw_core1();
 			}
 			break;
+		}
 		case Mode::DeviceMLR:
 			/* board_init + tud_init already done in constructor */
 			while (true) {
@@ -1616,7 +1658,7 @@ public:
 		if (outR >  2047) outR =  2047;
 		if (outR < -2048) outR = -2048;
 		AudioOut1((int16_t)outL);
-		AudioOut2((int16_t)outR);
+		AudioOut2(crash_report_out((int16_t)outR));
 		PERF_UI_SECTION_END(5);
 #ifdef MLR_PERF_DETAIL
 		mlr_perf_probe(5);
@@ -2785,7 +2827,7 @@ private:
 		if (outR >  2047) outR =  2047;
 		if (outR < -2048) outR = -2048;
 		AudioOut1((int16_t)outL);
-		AudioOut2((int16_t)outR);
+		AudioOut2(crash_report_out((int16_t)outR));
 
 		if (mlr_consume_wrap_events()) {
 			gl_wrap_pulse_remaining_ = CUT_PULSE_TRIG_SAMPLES;

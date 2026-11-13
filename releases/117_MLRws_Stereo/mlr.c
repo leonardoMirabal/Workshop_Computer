@@ -7676,3 +7676,54 @@ uint32_t __not_in_flash_func(mlr_perf_stereo_bench)(uint32_t mode)
 	return (uint32_t)(((uint64_t)us * (clock_get_hz(clk_sys) / 1000000u) * 16u) / frames);
 }
 #endif
+
+#ifndef MLR_SIM
+/* A crash or a panic (TinyUSB's IRQ handlers panic on what they don't
+ * expect) used to leave that core spinning with interrupts blocked: on the
+ * card with a grid plugged in, core 1 died, the grid froze for good, and
+ * audio played on. Reboot instead, through the watchdog (register writes
+ * only: nothing from flash), and leave a record in the watchdog scratch
+ * registers, which survive the reboot: [0] MLR_CRASH_MAGIC | kind, [1] the
+ * panic message / the faulting PC, [2] the core, [3] USB interrupt status /
+ * the faulting LR. main.cpp reports it at the next boot. */
+#include "hardware/structs/watchdog.h"
+#include "hardware/structs/psm.h"
+#include "hardware/structs/sio.h"
+#include "hardware/structs/usb.h"
+
+void __attribute__((noreturn)) __not_in_flash_func(mlr_crash_reboot)(uint32_t kind, uint32_t a, uint32_t b)
+{
+	watchdog_hw->scratch[0] = MLR_CRASH_MAGIC | (kind & 0xFFu);
+	watchdog_hw->scratch[1] = a;
+	watchdog_hw->scratch[2] = sio_hw->cpuid;
+	watchdog_hw->scratch[3] = b;
+	psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
+	watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
+	for (;;) __asm volatile("nop");
+}
+
+void __attribute__((noreturn)) __not_in_flash_func(mlr_panic)(const char *fmt, ...)
+{
+	mlr_crash_reboot(MLR_CRASH_PANIC, (uint32_t)fmt, usb_hw->ints);
+}
+
+void __attribute__((used)) __not_in_flash_func(mlr_hardfault_c)(const uint32_t *sp)
+{
+	mlr_crash_reboot(MLR_CRASH_FAULT, sp[6], sp[5]);  /* stacked PC, LR */
+}
+
+void __attribute__((naked, used, section(".time_critical.isr_hf"))) isr_hardfault(void)
+{
+	__asm volatile(
+		"movs r0, #4\n"
+		"mov r1, lr\n"
+		"tst r0, r1\n"
+		"beq 1f\n"
+		"mrs r0, psp\n"
+		"b 2f\n"
+		"1: mrs r0, msp\n"
+		"2: ldr r1, =mlr_hardfault_c\n"
+		"bx r1\n"
+		".ltorg\n");
+}
+#endif

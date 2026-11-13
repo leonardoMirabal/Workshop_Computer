@@ -46,6 +46,7 @@
 #define FS_PROGRAM_WAIT_US 50000u  /* page program max 3 ms */
 #define FS_MAX_SUSPENDS    8192u   /* per erase; then finish without suspending */
 #define FS_DRAIN_MARGIN_US 200000u
+#define FS_WEDGED_US       5000000u  /* past the drain timeout: the chip is gone */
 
 static const uint32_t fs_size[3] = { 4096u, 32768u, 65536u };
 static const uint8_t fs_cmd[3] = { 0x20, 0x52, 0xD8 };
@@ -87,6 +88,10 @@ static struct {
 static inline uint32_t fs_hw_now(void) { return timer_hw->timerawl; }
 static inline uint32_t fs_hw_irq_off(void) { return save_and_disable_interrupts(); }
 static inline void fs_hw_irq_restore(uint32_t s) { restore_interrupts(s); }
+/* A chip that never finishes: reboot rather than freeze (XIP is down, so
+ * nothing in flash can run; the reset needs no code). */
+void mlr_crash_reboot(uint32_t kind, uint32_t a, uint32_t b) __attribute__((noreturn));  /* mlr.c */
+static inline void fs_hw_wedged(void) { mlr_crash_reboot(3u, 0u, 0u); }  /* MLR_CRASH_WEDGED */
 
 /* With XIP up and boot2's settings in place: look up the bootrom functions and
  * keep the SSI / pad settings to restore. */
@@ -288,8 +293,12 @@ static int FS_RAM(fs_drain)(uint32_t timeout_us)
 	return FLASH_SUS_E_TIMEOUT;  /* still suspended after 4 resumes */
 }
 
-/* XIP down, erase started: drain, then IDLE; on timeout stay RUNNING with XIP
- * and interrupts off (the chip can't be read while busy). */
+/* XIP down, erase started: drain, then IDLE. On timeout, still wait the erase
+ * out here (from RAM, interrupts off) and bring XIP back before returning the
+ * error: the callers run from flash (mlr.c bge_fail is MLR_COLD_FUNC), and
+ * returning with XIP down crashed core 1 on the card with a grid plugged in
+ * (2026-11-12: every take, interrupts off for good). The erase finished, so
+ * the driver is IDLE; the caller treats the error as a failed erase. */
 static int FS_RAM(fs_drain_complete)(void)
 {
 	uint32_t t = fs_now();
@@ -299,6 +308,13 @@ static int FS_RAM(fs_drain_complete)(void)
 	int r = fs_drain(fs_max_us[fs.kind] + FS_DRAIN_MARGIN_US);
 	if (r == FLASH_SUS_DONE) return fs_complete();
 	fs_stats.timeouts++;
+	uint32_t t0 = fs_now();
+	for (;;) {  /* it can't erase forever; past FS_WEDGED_US the card reboots */
+		if (fs_sr(0x35) & FS_SR2_SUS) fs_op(0x7A);
+		if (!(fs_sr(0x05) & FS_SR1_BUSY) && !(fs_sr(0x35) & FS_SR2_SUS)) break;
+		if (fs_now() - t0 > FS_WEDGED_US) fs_hw_wedged();
+	}
+	fs_complete();
 	return r;
 }
 

@@ -507,6 +507,13 @@ extern volatile int    mlr_rec_track;
 extern volatile bool   mlr_flushing;  /* true while header being written */
 extern volatile bool   mlr_copying;   /* true while async track copy owns flash */
 extern mlr_page_ring_t mlr_page_ring;
+/* mlr.c: a crash or panic reboots the card and leaves a record in the
+ * watchdog scratch registers (see mlr_crash_reboot) */
+#define MLR_CRASH_MAGIC  0x4D4C4300u  /* "MLC" */
+#define MLR_CRASH_PANIC  1u
+#define MLR_CRASH_FAULT  2u
+#define MLR_CRASH_WEDGED 3u           /* flash chip never finished */
+void mlr_crash_reboot(uint32_t kind, uint32_t a, uint32_t b) __attribute__((noreturn));
 extern volatile uint16_t mlr_master_level_raw; /* 0..4095 master level (grid/pattern/scene controlled) */
 extern volatile bool     mlr_master_override;   /* true = suppress pattern master events until loop wrap */
 

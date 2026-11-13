@@ -100,6 +100,7 @@ if(MLR_ERASE_SUSPEND OR MLR_PERF_PROFILING)
 	target_sources(${CARD_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/flash_sus.c)
 	target_compile_definitions(${CARD_NAME} PRIVATE MLR_HAVE_FLASH_SUS)  # flash_guard.c finishes an erase first
 endif()
+option(MLR_CRASH_REPORT "Test builds: Out 2 plays the last crash record for ~22 s after boot" OFF)
 option(MLR_PERF_DETAIL "Perf build: also time the mixer, filters and ISR sections (costs ~2 us per sample)" OFF)
 option(MONOME_WS_FORCE_8X8_MONOBRIGHT "Force modern mext grids to behave like an 8x8 binary monobright grid for testing" OFF)
 set(MLR_SAMPLE_RATE_HZ 32000 CACHE STRING "Audio sample rate in Hz (test builds; tracks are stored at this rate)")
@@ -122,6 +123,8 @@ target_compile_definitions(${CARD_NAME} PRIVATE
 	PICO_PRINTF_SUPPORT_EXPONENTIAL=0
 	# Nothing calls malloc (the map has it discarded): no heap, 2 KB of RAM.
 	PICO_HEAP_SIZE=0
+	# A panic reboots the card (mlr.c mlr_panic) instead of spinning silently.
+	PICO_PANIC_FUNCTION=mlr_panic
 	MLR_FIRMWARE_VERSION="${MLR_FIRMWARE_VERSION}"
 	PICO_FLASH_SIZE_BYTES=${MLR_FLASH_TOTAL_BYTES}
 	MLR_FLASH_BYTES=${MLR_FLASH_TOTAL_BYTES}u
@@ -130,6 +133,7 @@ target_compile_definitions(${CARD_NAME} PRIVATE
 	MLR_SECTOR_SIZE=${MLR_FLASH_SECTOR_BYTES}
 	$<$<BOOL:${MONOME_WS_FORCE_8X8_MONOBRIGHT}>:MONOME_WS_FORCE_8X8_MONOBRIGHT=1>
 	$<$<BOOL:${MLR_PERF_PROFILING}>:MLR_PERF_PROFILING>
+	MLR_CRASH_REPORT=$<BOOL:${MLR_CRASH_REPORT}>
 	$<$<AND:$<BOOL:${MLR_PERF_PROFILING}>,$<BOOL:${MLR_PERF_DETAIL}>>:MLR_PERF_DETAIL>
 	MLR_MONITOR_DEFAULT_MODE=${MLR_MONITOR_DEFAULT_MODE}
 	MLR_SAMPLE_RATE_HZ=${MLR_SAMPLE_RATE_HZ}u

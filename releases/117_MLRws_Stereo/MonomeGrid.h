@@ -291,7 +291,8 @@ private:
 	static void usb_core()
 	{
 		board_init();
-		tusb_init();
+		static const tusb_rhport_init_t host_init = { TUSB_ROLE_HOST, TUSB_SPEED_FULL };
+		tusb_rhport_init(0, &host_init);  /* the host role only (see main.cpp) */
 		while (true) {
 			monome_ws_task();
 		}

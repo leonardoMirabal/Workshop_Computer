@@ -44,7 +44,8 @@ static struct {
 	/* model parameters / faults */
 	uint32_t erase_us[3], sus_lat, prog_us;
 	int64_t resume_penalty;
-	bool ignore_suspend, stuck, foreign;  /* foreign: someone else resumed; XIP exit while busy is then expected */
+	bool ignore_suspend, stuck, foreign, wedged;
+	uint64_t stuck_until;  /* model time a stuck chip gets going again (0: never) */  /* foreign: someone else resumed; XIP exit while busy is then expected */
 	bool prog_sus;      /* the program in progress was issued in an erase suspend */
 	bool no_pds;        /* fault: write enable ignored during an erase suspend (no program there) */
 	bool pds_resumes;   /* fault: a program in a suspend resumes the erase when done */
@@ -63,6 +64,7 @@ static bool chip_busy(void) { return c.mode == C_ERASE || c.mode == C_SUSPENDING
 
 static void chip_update(void)
 {
+	if (c.stuck && c.stuck_until && c.t >= c.stuck_until) c.stuck = false;
 	if (c.mode == C_ERASE || c.mode == C_SUSPENDING) {
 		if (!c.stuck) c.er_left -= (int64_t)(c.t - c.er_last);
 		c.er_last = c.t;
@@ -103,6 +105,8 @@ static void advance(uint32_t us) { c.t += us; chip_update(); }
 /* ---- hardware layer for flash_sus.c ---- */
 
 uint32_t fs_hw_now(void) { advance(1); return (uint32_t)c.t; }
+/* the card reboots here; the model notes it and lets the chip go on */
+void fs_hw_wedged(void) { c.wedged = true; c.stuck = false; }
 uint32_t fs_hw_irq_off(void) { uint32_t s = c.irq_on; c.irq_on = false; return s; }
 void fs_hw_irq_restore(uint32_t s) { c.irq_on = s != 0; }
 bool fs_hw_init(uint32_t *snap)
@@ -458,16 +462,32 @@ static void t_faults(void)
 	printf("    %d runs, %u suspends, run %u us\n", n, flash_sus_get_stats()->suspends, flash_sus_get_stats()->last_run_us);
 	end("no progress");
 
-	begin("fault: chip stuck busy -> finish times out, XIP stays off; unstuck -> done");
+	begin("fault: chip busy past the timeout -> E_TIMEOUT only once it is done, XIP and IRQ back on");
 	r = h_start(T_LO, 0);
 	c.stuck = true;
+	c.stuck_until = c.t + 3000000u;  /* well past the drain timeout */
 	r = h_finish();
-	CHECK(r == FLASH_SUS_E_TIMEOUT && flash_sus_state() == FLASH_SUS_RUNNING && !c.xip && !c.irq_on,
-	      "stuck: %d state %d", r, flash_sus_state());
-	c.stuck = false;
+	CHECK(r == FLASH_SUS_E_TIMEOUT && flash_sus_state() == FLASH_SUS_IDLE && c.xip && c.irq_on &&
+	      c.mode == C_IDLE && all_ff(T_LO, 4096u), "stuck: %d state %d xip %d irq %d", r, flash_sus_state(), c.xip, c.irq_on);
+	CHECK(c.t >= c.stuck_until, "returned before the chip was done");
+	c.stuck_until = 0;
+	r = h_start(T_LO, 0);
 	r = h_finish();
-	CHECK(r == FLASH_SUS_DONE && all_ff(T_LO, 4096u), "unstuck: %d", r);
+	CHECK(r == FLASH_SUS_DONE && all_ff(T_LO, 4096u), "next erase: %d", r);
+	CHECK(!c.wedged, "rebooted for a chip that came back");
 	end("stuck");
+
+	begin("fault: chip never finishes -> reboot (no endless spin with XIP down)");
+	r = h_start(T_LO, 0);
+	c.stuck = true;
+	c.stuck_until = 0;
+	r = h_finish();
+	CHECK(c.wedged, "no reboot: %d state %d", r, flash_sus_state());
+	c.wedged = false;
+	r = h_start(T_LO, 0);
+	r = h_finish();
+	CHECK(r == FLASH_SUS_DONE && all_ff(T_LO, 4096u), "next erase: %d", r);
+	end("wedged");
 
 	begin("fault: no program in an erase suspend (write enable ignored) -> E_CHIP, still suspended");
 	r = h_start(T_LO, 1);
