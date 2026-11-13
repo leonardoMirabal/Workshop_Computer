@@ -21,6 +21,10 @@ static inline void sleep_us(uint64_t) {}
 static inline void busy_wait_us_32(uint32_t) {}
 static inline void board_init(void) {}
 static inline bool tusb_init(void) { return true; }
+typedef enum { TUSB_ROLE_INVALID, TUSB_ROLE_DEVICE, TUSB_ROLE_HOST } tusb_role_t;
+typedef enum { TUSB_SPEED_FULL } tusb_speed_t;
+typedef struct { tusb_role_t role; tusb_speed_t speed; } tusb_rhport_init_t;
+static inline bool tusb_rhport_init(int, const tusb_rhport_init_t *) { return true; }
 static inline bool tud_init(int) { return true; }
 static inline void tud_task(void) {}
 static inline void tuh_task(void) {}

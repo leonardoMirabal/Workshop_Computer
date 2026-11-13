@@ -6012,3 +6012,30 @@ void CONV_FLASH_FUNC mlr_convert_legacy_tracks(mlr_convert_progress_fn progress)
 {
 	(void)progress;
 }
+
+#ifndef MLR_SIM
+/* A crash or a panic (TinyUSB's IRQ handlers panic on what they don't
+ * expect) used to leave that core spinning with interrupts blocked: the grid
+ * froze for good while audio played on. Reboot instead, through the
+ * watchdog (register writes only: nothing from flash). */
+#include "hardware/structs/watchdog.h"
+#include "hardware/structs/psm.h"
+
+static void __attribute__((noreturn)) __not_in_flash_func(mlr_reset_now)(void)
+{
+	psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
+	watchdog_hw->ctrl = WATCHDOG_CTRL_TRIGGER_BITS;
+	for (;;) __asm volatile("nop");
+}
+
+void __attribute__((noreturn)) __not_in_flash_func(mlr_panic)(const char *fmt, ...)
+{
+	(void)fmt;
+	mlr_reset_now();
+}
+
+void __not_in_flash_func(isr_hardfault)(void)
+{
+	mlr_reset_now();
+}
+#endif

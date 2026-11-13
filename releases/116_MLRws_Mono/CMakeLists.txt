@@ -93,6 +93,8 @@ target_compile_definitions(${CARD_NAME} PRIVATE
 	# of RAM (copy_to_ram puts the printf code in RAM).
 	PICO_PRINTF_SUPPORT_FLOAT=0
 	PICO_PRINTF_SUPPORT_EXPONENTIAL=0
+	# A panic reboots the card (mlr.c mlr_panic) instead of spinning silently.
+	PICO_PANIC_FUNCTION=mlr_panic
 	MLR_FIRMWARE_VERSION="${MLR_FIRMWARE_VERSION}"
 	MLR_FIRMWARE_RESERVE=${MLR_FIRMWARE_RESERVE_BYTES}
 	MLR_TRACK_FLASH_SIZE=${MLR_TRACK_FLASH_SIZE_BYTES}

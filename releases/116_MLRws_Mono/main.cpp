@@ -685,9 +685,13 @@ public:
 		StartCVPWMIRQ();  /* CV sigma-delta: ~2 us per audio sample off core 0 */
 #endif
 		switch (s_mode_) {
-		case Mode::HostMLR:
+		case Mode::HostMLR: {
 			board_init();
-			tusb_init();
+			/* the host role only: tusb_init() would bring up the device
+			 * stack on the same controller too, and its IRQ handler panics
+			 * on the host's interrupts (dcd_rp2040.c "Unhandled IRQ") */
+			static const tusb_rhport_init_t host_init = { TUSB_ROLE_HOST, TUSB_SPEED_FULL };
+			tusb_rhport_init(0, &host_init);
 			while (true) {
 				monome_ws_task();
 				mlr_io_task();
@@ -695,6 +699,7 @@ public:
 				service_grid_redraw_core1();
 			}
 			break;
+		}
 		case Mode::DeviceMLR:
 			/* board_init + tud_init already done in constructor */
 			while (true) {
