@@ -226,13 +226,27 @@ static const char *ops_path;
 /* Failure                                                            */
 /* ------------------------------------------------------------------ */
 
+/* the shortest text that reads back as the same double: an ops file has to
+ * replay the run exactly (a wait 0.1 ms off moves every later sample) */
+static void dstr(double v, char *b, size_t n)
+{
+	for (int p = 4; p <= 17; p++) {
+		snprintf(b, n, "%.*g", p, v);
+		if (strtod(b, nullptr) == v) return;
+	}
+}
+
 static void op_str(const Op &o, char *b, size_t n)
 {
+	char x[32], y[32];
 	switch (o.c) {
 	case 'g': snprintf(b, n, "g %s", o.name); break;
-	case 'w': snprintf(b, n, "w %.4f", o.a[0]); break;
+	case 'w': dstr(o.a[0], x, sizeof x); snprintf(b, n, "w %s", x); break;
 	case 'R': snprintf(b, n, "R"); break;
-	case 'a': snprintf(b, n, "a %d %.1f %.3f", (int)o.a[0], o.a[1], o.a[2]); break;
+	case 'a':
+		dstr(o.a[1], x, sizeof x); dstr(o.a[2], y, sizeof y);
+		snprintf(b, n, "a %d %s %s", (int)o.a[0], x, y);
+		break;
 	case 'P': snprintf(b, n, "P %ld %ld", (long)o.a[0], (long)o.a[1]); break;
 	case 'r': snprintf(b, n, "r %d", (int)o.a[0]); break;
 	case 'k': case 'c': snprintf(b, n, "%c %d %d %d", o.c, (int)o.a[0], (int)o.a[1], (int)o.a[2]); break;
@@ -681,6 +695,10 @@ static uint32_t ur_prev, drops_prev, ovf_prev, retries_prev, fails_prev;
 static double t_flush0 = -1, t_save0 = -1, t_copy0 = -1, t_odfin0 = -1, t_rigwait0 = -1, t_listen0 = -1,
               t_pending0 = -1, t_spare0 = -1, t_ring0 = -1, t_frames = 0;
 static double t_seek0[6] = { -1, -1, -1, -1, -1, -1 }, t_fade0[6] = { -1, -1, -1, -1, -1, -1 };
+/* a seek or fade-out that ended at some sample since the last stuck check
+ * (they run each ms, 2 blocks: a fade that ends every few blocks, as on a
+ * loop shorter than the fade at 1/4x, can be up at every check) */
+static bool seek_gap[6], fade_gap[6];
 static long frames_prev;
 static double next_led, next_idle_check;
 static uint32_t led_sig_prev;
@@ -745,6 +763,12 @@ static void check_leds(void)
 
 static void running_checks(void)
 {
+	for (int t = 0; t < 6; t++) {
+		const mlr_track_t *tr = &mlr_tracks[t];
+		bool on = tr->has_content && tr->playing && !tr->stop_pending;
+		if (!on || !(tr->fill_seek_pending || tr->seek_handoff_pending)) seek_gap[t] = true;
+		if (!on || !tr->fade_out_active) fade_gap[t] = true;
+	}
 	uint32_t ur = 0;
 	for (int t = 0; t < 6; t++) ur += mlr_sim_pcm_underruns[t];
 	if (ur != ur_prev) {
@@ -841,10 +865,13 @@ static void stuck_checks(void)
 	for (int t = 0; t < 6; t++) {
 		const mlr_track_t *tr = &mlr_tracks[t];
 		bool on = tr->has_content && tr->playing && !tr->stop_pending;
-		timer(on && (tr->fill_seek_pending || tr->seek_handoff_pending), t_seek0[t], 2.0, "stuck-seek",
+		bool seek_up = on && (tr->fill_seek_pending || tr->seek_handoff_pending) && !seek_gap[t];
+		bool fade_up = on && tr->fade_out_active && !fade_gap[t];
+		seek_gap[t] = fade_gap[t] = false;
+		timer(seek_up, t_seek0[t], 2.0, "stuck-seek",
 		      t == 0 ? "track 1 seek pending" : t == 1 ? "track 2 seek pending" : t == 2 ? "track 3 seek pending" :
 		      t == 3 ? "track 4 seek pending" : t == 4 ? "track 5 seek pending" : "track 6 seek pending");
-		timer(on && tr->fade_out_active, t_fade0[t], 2.0, "stuck-fade",
+		timer(fade_up, t_fade0[t], 2.0, "stuck-fade",
 		      t == 0 ? "track 1 faded out while playing" : t == 1 ? "track 2 faded out while playing" :
 		      t == 2 ? "track 3 faded out while playing" : t == 3 ? "track 4 faded out while playing" :
 		      t == 4 ? "track 5 faded out while playing" : "track 6 faded out while playing");
@@ -1076,19 +1103,35 @@ static void exec(const Op &o)
 	}
 }
 
+/* one ops-file line (not a comment or the S header) */
+static bool parse_op(const char *line, Op *o)
+{
+	memset(o, 0, sizeof *o);
+	o->c = line[0];
+	if (o->c == 'g') {
+		char name[32] = "";
+		sscanf(line + 1, "%31s", name);
+		snprintf(o->name, sizeof o->name, "%s", name);
+	} else sscanf(line + 1, "%lf %lf %lf %lf", &o->a[0], &o->a[1], &o->a[2], &o->a[3]);
+	return o->c != 0;
+}
+
 /* generate mode: log the op, then run it */
 static void emit(const Op &o)
 {
 	if (sh->nops >= MAX_OPS) fail("ops", "too many ops");
-	sh->ops[sh->nops++] = o;
+	/* run the op as the file will give it back to a replay */
+	char b[96];
+	op_str(o, b, sizeof b);
+	Op q;
+	if (!parse_op(b, &q) || q.c != o.c || strcmp(q.name, o.name) != 0 || memcmp(q.a, o.a, sizeof q.a) != 0) fail("ops", "op \"%s\" does not read back as written", b);
+	sh->ops[sh->nops++] = q;
 	sh->rp = sh->nops;
 	if (ops_out) {
-		char b[64];
-		op_str(o, b, sizeof b);
 		fprintf(ops_out, "%s\n", b);
 		fflush(ops_out);
 	}
-	exec(o);
+	exec(q);
 }
 
 static Op mk(char c, double a = 0, double b = 0, double d = 0, double e = 0)
@@ -1445,7 +1488,15 @@ static void g_power()
 static void stop_all()
 {
 	if (sh->sw != 1) emit(mk('s', 1));
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0, waits = 0; i < 4 && waits < 600;) {
+		/* an overdub finishing its pass, no take running, nothing armed:
+		 * wait for it (a tap now arms the track for a new take once the
+		 * pass ends, and the next tap may come too late to stop it) */
+		if (mlr_rec_track < 0 && mlr_od_state != MLR_OD_IDLE && card->rec_armed_track < 0) {
+			W(0.5);
+			waits++;
+			continue;
+		}
 		int t = mlr_rec_track >= 0 ? mlr_rec_track : mlr_od_track >= 0 ? mlr_od_track : card->rec_armed_track;
 		if (t < 0) break;
 		goto_page(0);
@@ -1453,6 +1504,7 @@ static void stop_all()
 		if (dual() && i >= 2) col ^= 1;
 		tap(col, t + 1);
 		W(0.5);
+		i++;
 	}
 }
 static void g_reboot() { G("reboot"); release_all(); stop_all(); emit(mk('R')); }
@@ -1593,16 +1645,14 @@ static long load_ops(const char *path)
 	char line[256];
 	long n = 0;
 	while (fgets(line, sizeof line, f) && n < MAX_OPS) {
-		Op o; memset(&o, 0, sizeof o);
-		char name[32] = "";
+		Op o;
 		if (line[0] == '#' || line[0] == '\n') continue;
-		o.c = line[0];
-		if (o.c == 'g') { sscanf(line + 1, "%31s", name); snprintf(o.name, sizeof o.name, "%s", name); }
-		else if (o.c == 'S') {  /* header: seed duration */
+		if (line[0] == 'S') {  /* header: seed duration */
 			unsigned long long s; double d;
 			if (sscanf(line + 1, "%llu %lf", &s, &d) == 2) { sh->rng = s * 0x9E3779B97F4A7C15ull | 1; sh->seed = s; sh->dur = d; }
 			continue;
-		} else sscanf(line + 1, "%lf %lf %lf %lf", &o.a[0], &o.a[1], &o.a[2], &o.a[3]);
+		}
+		parse_op(line, &o);
 		sh->ops[n++] = o;
 	}
 	fclose(f);

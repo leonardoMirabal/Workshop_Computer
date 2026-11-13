@@ -101,6 +101,17 @@ These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), w
 
 Everything is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md) and [sample manager docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md).
 
+## Known limits
+
+- A stereo overdub has a budget: core 1 reads every playing track from
+  flash, writes the overdub and erases ahead of it. With roughly nine
+  stereo tracks' worth of playback on top (a track at 4x counts 4, a mono
+  one half, the overdub track 1), with patterns cutting, the overdub can
+  fall behind. It then ends where it got to and keeps what it wrote, and a
+  fast track can drop out for a few milliseconds.
+- Under that load a cut can wait a little over 20 ms in silence, and a
+  record-mode light on the grid can take more than 0.3 s to follow its key.
+
 ## Sample manager web app
 
 You are going to need source materials on your MLRws travels. It is totally possible to record your own sounds via the audio input(s) on the module but you may also want to upload samples from your (non-workshop) computer. For this there is a basic web app.

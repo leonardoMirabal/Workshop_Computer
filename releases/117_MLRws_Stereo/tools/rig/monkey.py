@@ -690,6 +690,19 @@ class Monkey:
             if c.get(name, 0) > self.base.get(name, 0):
                 raise Failure(f"{name}: {c[name] - self.base.get(name, 0)} since the start")
         if c.get("flash_verify_failures", 0) > self.base.get("flash_verify_failures", 0):
+            # the one card failure (seed 25643) came with page drops: keep
+            # what core 1 was doing and the mismatch before failing
+            if grew("rec_page_drops") > 0 or grew("od_overflows") > 0:
+                self.prev = c
+                self.underrun_context("record_drop")
+            vl = getattr(self.card, "verify_last", None)
+            try:
+                w = vl() if vl else None
+            except Exception:
+                w = None
+            if w:
+                self.log("verify_last", **w)
+                print(f"[{self.t():8.1f}s] verify last: {w}")
             raise Failure(f"flash verify failures: {c['flash_verify_failures']}")
         if grew("rec_page_drops") > 0 or grew("od_overflows") > 0:
             self.prev = c   # the context shows these counters as they are now
