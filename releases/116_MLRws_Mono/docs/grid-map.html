@@ -153,12 +153,12 @@ tr:last-child td{border-bottom:0}
 
       <div class="card"><h3>Filter (hold reverse, cols 2–6, 16-wide) <span class="badge">new</span></h3><div class="tbl"><table>
         <tr><th>Col</th><th>Cutoff</th></tr>
-        <tr><td class="n">2</td><td class="n">600 Hz</td></tr>
-        <tr><td class="n">3</td><td class="n">1.5 kHz</td></tr>
-        <tr><td class="n">4</td><td class="n">4 kHz</td></tr>
-        <tr><td class="n">5</td><td class="n">8 kHz (default on every track)</td></tr>
-        <tr><td class="n">6</td><td>open (no filtering)</td></tr>
-      </table></div><p class="note">4-pole ladder low-pass. Glides 500 ms per key, about 2 s from darkest to open. The 8 kHz default takes the top off the recording hiss (8–16 dB less above 10 kHz); pick open for full brightness.</p></div>
+        <tr><td class="n">2</td><td class="n">100 Hz (near closed)</td></tr>
+        <tr><td class="n">3</td><td class="n">400 Hz</td></tr>
+        <tr><td class="n">4</td><td class="n">1.5 kHz</td></tr>
+        <tr><td class="n">5</td><td class="n">5 kHz</td></tr>
+        <tr><td class="n">6</td><td>open (no filtering, default on every track)</td></tr>
+      </table></div><p class="note">3-pole ladder low-pass (−18 dB/octave). Glides 50 ms per key, about 0.2 s from darkest to open. While the reverse key is held, Knob Main sets the cutoff continuously (it picks the cutoff up first, so it never jumps). 5 kHz takes the top off the recording hiss.</p></div>
 
       <div class="card"><h3>Speed slots</h3><div class="tbl"><table>
         <tr><th>16-wide col</th><th>8×8 col</th><th>Speed</th><th>Interval</th></tr>
@@ -182,7 +182,7 @@ tr:last-child td{border-bottom:0}
 
       <div class="card"><h3>Knobs, switch and jacks</h3><div class="tbl"><table>
         <tr><th>Control</th><th>Role in grid mode</th></tr>
-        <tr><td>Knob Main</td><td>Master volume (last move wins against the grid bar)</td></tr>
+        <tr><td>Knob Main</td><td>Master volume, picked up (it changes nothing until it reaches the current level, so it never jumps); with a reverse key held, that row's filter cutoff</td></tr>
         <tr><td>Knob X</td><td>Input gain and monitor level. Also ±24 semitones on CV Out 1</td></tr>
         <tr><td>Knob Y</td><td>CV Out 2 release, 10 ms–3 s. Attack (0–1 s) with the switch held Down and nothing armed</td></tr>
         <tr><td>Switch</td><td>Up/Down starts an armed recording (Switch flow; also works in Direct). Middle stops a switch recording</td></tr>
@@ -244,7 +244,7 @@ tr:last-child td{border-bottom:0}
     del:{t:"DELETE (ALT)",g:"del",d:"Modifier for clearing and settings. See the DELETE table below.",
       li:["+ pattern / recall: clear it","+ arm key: clear the track's audio","+ REC page key: monitor on / off <span class='badge'>new</span>","Hold alone 5 s: reset REC parameters"]},
     none:{t:"Unused key",g:"none",d:"No function on this layout today.",li:[]},
-    master:{t:"Master volume bar",g:"master",d:"Bottom row. Fills right to left with the master level. Press to set it; Knob Main also sets it, and the last move wins.",li:[]},
+    master:{t:"Master volume bar",g:"master",d:"Bottom row. Fills right to left with the master level. Press to set it; Knob Main also sets it once it reaches the level (pickup, no jump).",li:[]},
     armA:{t:"Arm · lane 1",g:"arm",d:"Col 0. Arms the track on lane 1: it records In 1 + In 2 summed <span class='badge'>new</span> and plays (and monitors) on Out 1 only. When the track isn't armed, cols 0–1 show its pan.",
       li:["Direct flow (default) <span class='badge'>new</span>: track with audio → tap records (starts on release), tap again stops. Empty track → tap listens (double blink) and records when the input passes −45 dBFS.",
           "Switch flow: tap to arm (slow flash), then switch Up or Down to record, Middle to stop.",
@@ -257,7 +257,7 @@ tr:last-child td{border-bottom:0}
       li:["Direct flow (default): tap records or listens, as on 16-wide <span class='badge'>new</span>. Switch flow: tap to arm, switch to record.","DELETE + key: clear the track's audio."]},
     mix:{t:"Mixer · Filter · Progress",g:"mix",d:"Cols 2–6 have three roles on 16-wide grids.",
       li:["Normally: track level, ≈ +3 dB, 0 dB (default), −6 dB, −12 dB, silent.",
-          "While holding this row's reverse key: filter cutoff, 600 Hz, 1.5 kHz, 4 kHz, 8 kHz (default), open.",
+          "While holding this row's reverse key: filter cutoff, 100 Hz, 400 Hz, 1.5 kHz, 5 kHz, open (default).",
           "While the track records: a progress bar of the remaining time.",
           "In pan mode: part of the pan display."],
       v:["+3 dB","0 dB","−6 dB","−12 dB","silent"]},
@@ -376,7 +376,7 @@ tr:last-child td{border-bottom:0}
       h+='<dl class="kv"><dt>this key</dt><dd>'+sp+'</dd></dl>';
     }
     if(cell.k==="mix"){
-      h+='<dl class="kv"><dt>level</dt><dd>'+["≈ +3 dB","0 dB","−6 dB","−12 dB","silent"][cell.c-2]+'</dd><dt>filter (rev held)</dt><dd>'+["600 Hz","1.5 kHz","4 kHz","8 kHz (default)","open"][cell.c-2]+'</dd></dl>';
+      h+='<dl class="kv"><dt>level</dt><dd>'+["≈ +3 dB","0 dB","−6 dB","−12 dB","silent"][cell.c-2]+'</dd><dt>filter (rev held)</dt><dd>'+["100 Hz","400 Hz","1.5 kHz","5 kHz","open (default)"][cell.c-2]+'</dd></dl>';
     }
     panel.innerHTML=h;
   }

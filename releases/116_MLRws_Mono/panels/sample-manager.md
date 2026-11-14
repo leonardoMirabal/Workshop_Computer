@@ -37,7 +37,8 @@ For each of the six tracks the app shows:
 
 - A **Speed** dropdown. See [Record speed and length](#record-speed-and-length).
 - With firmware 1.2.1 or later, a **Pan** slider (L6 through C to R6) and a
-  **Filter** dropdown (250 Hz, 600 Hz, 1.5 kHz, 4 kHz, open). These set the
+  **Filter** dropdown (100 Hz, 400 Hz, 1.5 kHz, 5 kHz, open with firmware
+  1.3.4; 600 Hz to 8 kHz with 1.3.0–1.3.3; 250 Hz to 4 kHz with 1.2.1). These set the
   same per-track pan and low-pass filter as the grid's REC page, and **Preview**
   plays through them. Older firmware shows a **Channel** selector instead (see
   [Audio format](#audio-format)).

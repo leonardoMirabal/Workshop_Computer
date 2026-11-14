@@ -174,13 +174,19 @@ const LPF_LABELS_12 = ['250 Hz', '600 Hz', '1.5 kHz', '4 kHz', 'open'];
 const LPF_COEF_Q15_12 = [1062, 2441, 5539, 12165, 32768];
 const LPF_LABELS_13 = ['600 Hz', '1.5 kHz', '4 kHz', '8 kHz', 'open'];
 const LPF_COEF_Q15_13 = [2441, 5539, 12165, 20947, 32768];
-/* Firmware 2.0 (stereo cards): a 3-pole ladder, 100 Hz .. 5 kHz. */
+/* Firmware 2.0 and Mono 1.3.4: a 3-pole ladder, 100 Hz .. 5 kHz. */
 const LPF_LABELS_20 = ['100 Hz', '400 Hz', '1.5 kHz', '5 kHz', 'open'];
 const LPF_COEF_Q15_20 = [371, 1434, 4848, 13152, 32768];
+function firmwareAtLeast(maj, min, patch) {
+  const v = String(firmwareVersion || '').split('.').map(n => parseInt(n, 10) || 0);
+  for (const [have, want] of [[v[0] || 0, maj], [v[1] || 0, min], [v[2] || 0, patch]])
+    if (have !== want) return have > want;
+  return true;
+}
 function lpfTables() {
   if (cardFormat.codec === MLRC.CODEC_ADPCM4)
     return { labels: LPF_LABELS_12, coef: LPF_COEF_Q15_12, poles: 4 };
-  if (cardFormat.codec === MLRC.CODEC_PCM12 && cardFormat.maxChannels >= 2)
+  if (cardFormat.codec === MLRC.CODEC_PCM12 || firmwareAtLeast(1, 3, 4))
     return { labels: LPF_LABELS_20, coef: LPF_COEF_Q15_20, poles: 3 };
   return { labels: LPF_LABELS_13, coef: LPF_COEF_Q15_13, poles: 4 };
 }
@@ -193,7 +199,7 @@ function panLabel(pan) {
 }
 
 /* The card's ladder low-pass as an IIR filter at sample rate fs: N (4, or 3
- * on 2.0) TPT one-poles H1 = G(1+z^-1)/(1+(2G-1)z^-1) in a k = 1 loop, x2
+ * from 2.0 / Mono 1.3.4) TPT one-poles H1 = G(1+z^-1)/(1+(2G-1)z^-1) in a k = 1 loop, x2
  * makeup, so H = 2 H1^N / (1 + H1^N). The tanh drive is left out. Returns
  * null when the slot is open (or the cutoff is past Nyquist at fs). */
 function ladderIIRCoefficients(slot, fs) {

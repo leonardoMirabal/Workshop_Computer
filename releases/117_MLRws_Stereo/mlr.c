@@ -7705,6 +7705,11 @@ uint32_t __not_in_flash_func(mlr_perf_stereo_bench)(uint32_t mode)
 }
 #endif
 
+/* Set once a crash reboot is under way: the flash wrappers (flash_guard.c)
+ * and the erase driver park on it. Defined for host builds too, which link
+ * flash_guard.c. */
+volatile uint32_t mlr_crashing = 0;
+
 #ifndef MLR_SIM
 /* A crash or a panic (TinyUSB's IRQ handlers panic on what they don't
  * expect) used to leave that core spinning with interrupts blocked: on the
@@ -7719,8 +7724,6 @@ uint32_t __not_in_flash_func(mlr_perf_stereo_bench)(uint32_t mode)
 #include "hardware/structs/sio.h"
 #include "hardware/structs/usb.h"
 #include "hardware/structs/timer.h"
-
-volatile uint32_t mlr_crashing = 0;
 
 /* A reset while the chip erases leaves the bootrom reading garbage, and the
  * card stops in BOOTSEL. So the other core parks before its next erase or

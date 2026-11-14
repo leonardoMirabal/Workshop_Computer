@@ -15,7 +15,7 @@ right after boot), optionally reflashes through the rig bootloader, then runs
 the stages below and writes report.json + report.txt to
 tools/rig/runs/<time>-cardtest/.
 
-  cardtest.py --fw MLRws-Mono-2MB-1.3.3.uf2     # all stages; --fw: the UF2 on the card (version check)
+  cardtest.py --fw MLRws-Mono-2MB-1.3.4.uf2     # all stages; --fw: the UF2 on the card (version check)
   cardtest.py --flash a.uf2 --flash b.uf2       # same stages on each firmware in turn
   cardtest.py --only monitor,lanes              # connect always runs
   cardtest.py --monkey 10                       # add 10 minutes of monkey testing
