@@ -174,10 +174,15 @@ const LPF_LABELS_12 = ['250 Hz', '600 Hz', '1.5 kHz', '4 kHz', 'open'];
 const LPF_COEF_Q15_12 = [1062, 2441, 5539, 12165, 32768];
 const LPF_LABELS_13 = ['600 Hz', '1.5 kHz', '4 kHz', '8 kHz', 'open'];
 const LPF_COEF_Q15_13 = [2441, 5539, 12165, 20947, 32768];
+/* Firmware 2.0 (stereo cards): a 3-pole ladder, 100 Hz .. 5 kHz. */
+const LPF_LABELS_20 = ['100 Hz', '400 Hz', '1.5 kHz', '5 kHz', 'open'];
+const LPF_COEF_Q15_20 = [371, 1434, 4848, 13152, 32768];
 function lpfTables() {
-  return cardFormat.codec === MLRC.CODEC_ADPCM4
-    ? { labels: LPF_LABELS_12, coef: LPF_COEF_Q15_12 }
-    : { labels: LPF_LABELS_13, coef: LPF_COEF_Q15_13 };
+  if (cardFormat.codec === MLRC.CODEC_ADPCM4)
+    return { labels: LPF_LABELS_12, coef: LPF_COEF_Q15_12, poles: 4 };
+  if (cardFormat.codec === MLRC.CODEC_PCM12 && cardFormat.maxChannels >= 2)
+    return { labels: LPF_LABELS_20, coef: LPF_COEF_Q15_20, poles: 3 };
+  return { labels: LPF_LABELS_13, coef: LPF_COEF_Q15_13, poles: 4 };
 }
 function lpfLabel(slot) {
   return lpfTables().labels[slot];
@@ -187,23 +192,24 @@ function panLabel(pan) {
   return pan === 0 ? 'C' : (pan < 0 ? `L${-pan}` : `R${pan}`);
 }
 
-/* The card's ladder low-pass as an IIR filter at sample rate fs: four TPT
- * one-poles H1 = G(1+z^-1)/(1+(2G-1)z^-1) in a k = 1 loop, x2 makeup, so
- * H = 2 H1^4 / (1 + H1^4). The tanh drive is left out. Returns null when the
- * slot is open (or the cutoff is past Nyquist at fs). */
+/* The card's ladder low-pass as an IIR filter at sample rate fs: N (4, or 3
+ * on 2.0) TPT one-poles H1 = G(1+z^-1)/(1+(2G-1)z^-1) in a k = 1 loop, x2
+ * makeup, so H = 2 H1^N / (1 + H1^N). The tanh drive is left out. Returns
+ * null when the slot is open (or the cutoff is past Nyquist at fs). */
 function ladderIIRCoefficients(slot, fs) {
-  const G24 = lpfTables().coef[slot] / 32768;
+  const tables = lpfTables();
+  const G24 = tables.coef[slot] / 32768;
   if (slot >= MLR_LPF_OPEN || G24 >= 1) return null;
   const fc = Math.atan(G24 / (1 - G24)) * MLR_SAMPLE_RATE_CURRENT / Math.PI;
   if (fc >= 0.49 * fs) return null;
   const g = Math.tan(Math.PI * fc / fs);
   const G = g / (1 + g);
-  const a = 2 * G - 1, G4 = G ** 4;
-  const n = [1, 4, 6, 4, 1];
-  const d = [1, 4 * a, 6 * a ** 2, 4 * a ** 3, a ** 4];
+  const a = 2 * G - 1, GN = G ** tables.poles;
+  const n = tables.poles === 3 ? [1, 3, 3, 1] : [1, 4, 6, 4, 1];
+  const d = n.map((c, i) => c * a ** i);
   return {
-    feedforward: n.map(c => 2 * G4 * c),
-    feedback: d.map((c, i) => c + G4 * n[i]),
+    feedforward: n.map(c => 2 * GN * c),
+    feedback: d.map((c, i) => c + GN * n[i]),
   };
 }
 const reconnectDelayMs = 900;

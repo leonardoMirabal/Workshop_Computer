@@ -21,11 +21,11 @@
 
 /* Same tables as mlr.c (lpf_coef, lpf_tanh); tools/sim checks they match. */
 #if MLR_SAMPLE_RATE_HZ == 24000u
-const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 2441, 5539, 12165, 20947, 32768 };
+const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 371, 1434, 4848, 13152, 32768 };
 #elif MLR_SAMPLE_RATE_HZ == 28000u
-const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 2113, 4851, 10812, 18414, 32768 };
+const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 318, 1237, 4232, 11612, 32768 };
 #elif MLR_SAMPLE_RATE_HZ == 32000u
-const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 1864, 4316, 9750, 16571, 32768 };
+const uint16_t mb_lpf_coef[MB_LPF_SLOTS] = { 279, 1087, 3757, 10428, 32768 };
 #else
 #error "no filter table for this MLR_SAMPLE_RATE_HZ (24000, 28000 or 32000)"
 #endif
@@ -85,16 +85,15 @@ void MB_RAM_FUNC(mb_lpf_set_coef)(mb_track_t *t, uint16_t g)
 {
 	uint32_t g2 = ((uint32_t)g * g) >> 15;
 	uint32_t g3 = (g2 * g) >> 15;
-	uint32_t g4 = (g2 * g2) >> 15;
 	t->lpf_g = g;
-	t->lpf_g4 = (uint16_t)(g4 > 32768u ? 32768u : g4);
-	t->lpf_r = (uint16_t)((1u << 30) / (32768u + t->lpf_g4));
+	t->lpf_g3 = (uint16_t)(g3 > 32768u ? 32768u : g3);
+	t->lpf_r = (uint16_t)((1u << 30) / (32768u + t->lpf_g3));
 	uint32_t omg = 32768u - g, r = t->lpf_r;
-	t->lpf_g4r = (uint16_t)(((uint32_t)t->lpf_g4 * r) >> 15);
-	t->lpf_c[3] = (uint16_t)((omg * r) >> 15);
-	t->lpf_c[2] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
-	t->lpf_c[1] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
-	t->lpf_c[0] = (uint16_t)((((omg * g3) >> 15) * r) >> 15);
+	t->lpf_g3r = (uint16_t)(((uint32_t)t->lpf_g3 * r) >> 15);
+	t->lpf_c[2] = (uint16_t)((omg * r) >> 15);
+	t->lpf_c[1] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
+	t->lpf_c[0] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
+	t->lpf_c[3] = 0;  /* 3-pole: no fourth stage */
 }
 
 /* ------------------------------------------------------------------ */
@@ -114,12 +113,13 @@ MB_INLINE int32_t lpf_mul(int32_t d, int32_t g)
  * 2^19: each stage's output and new state then lie between its input (the
  * input stage is < 2^19) and its state, so nothing grows and the output
  * stays under 2^16. */
+#define LPF_POLES    3          /* -18 dB/oct; lpf_s[][3] and lpf_c[3] unused */
 #define LPF_S_SMALL  (1 << 20)
 #define LPF_S_MAX    ((1 << 23) - 1)
 
 MB_INLINE int lpf_states_small(const int32_t *st)
 {
-	for (int k = 0; k < 4; k++)
+	for (int k = 0; k < LPF_POLES; k++)
 		if ((uint32_t)(st[k] + LPF_S_SMALL) >= 2u * LPF_S_SMALL) return 0;
 	return 1;
 }
@@ -127,7 +127,7 @@ MB_INLINE int lpf_states_small(const int32_t *st)
 MB_INLINE int lpf_block_plain(const mb_track_t *t, const int32_t *st)
 {
 	if (t->lpf_g > 16384u) return 0;
-	for (int k = 0; k < 4; k++)
+	for (int k = 0; k < LPF_POLES; k++)
 		if ((uint32_t)(st[k] + (1 << 19)) >= (1u << 20)) return 0;
 	return 1;
 }
@@ -164,13 +164,12 @@ MB_INLINE int32_t lpf_drive(int32_t xin)
 static int32_t ladder_frame_guarded(int32_t *st, const mb_track_t *t, int32_t s)
 {
 	int32_t g = (int32_t)t->lpf_g;
-	int32_t y4 = ((s * (int32_t)t->lpf_g4r) >> 15) +
+	int32_t y3 = ((s * (int32_t)t->lpf_g3r) >> 15) +
 	             lpf_mulq(st[0] >> 4, t->lpf_c[0]) +
 	             lpf_mulq(st[1] >> 4, t->lpf_c[1]) +
-	             lpf_mulq(st[2] >> 4, t->lpf_c[2]) +
-	             lpf_mulq(st[3] >> 4, t->lpf_c[3]);
-	int32_t in = lpf_drive(s - y4);
-	for (int k = 0; k < 4; k++) {
+	             lpf_mulq(st[2] >> 4, t->lpf_c[2]);
+	int32_t in = lpf_drive(s - y3);
+	for (int k = 0; k < LPF_POLES; k++) {
 		int32_t v = lpf_mul(in - st[k], g);
 		int32_t y = v + st[k];
 		int32_t n = y + v;
@@ -186,13 +185,12 @@ MB_INLINE int32_t ladder_frame(int32_t *st, const mb_track_t *t, int32_t s)
 {
 	if (!lpf_states_small(st)) return ladder_frame_guarded(st, t, s);
 	int32_t g = (int32_t)t->lpf_g;
-	int32_t y4 = ((s * (int32_t)t->lpf_g4r) >> 15) +
+	int32_t y3 = ((s * (int32_t)t->lpf_g3r) >> 15) +
 	             (((st[0] >> 4) * (int32_t)t->lpf_c[0]) >> 15) +
 	             (((st[1] >> 4) * (int32_t)t->lpf_c[1]) >> 15) +
-	             (((st[2] >> 4) * (int32_t)t->lpf_c[2]) >> 15) +
-	             (((st[3] >> 4) * (int32_t)t->lpf_c[3]) >> 15);
-	int32_t in = lpf_drive(s - y4);
-	for (int k = 0; k < 4; k++) {
+	             (((st[2] >> 4) * (int32_t)t->lpf_c[2]) >> 15);
+	int32_t in = lpf_drive(s - y3);
+	for (int k = 0; k < LPF_POLES; k++) {
 		int32_t v = lpf_mul(in - st[k], g);
 		int32_t y = v + st[k];
 		st[k] = y + v;
@@ -461,29 +459,27 @@ MB_INLINE void ladder_block(const mb_track_t *t, int32_t *st, const int32_t *in,
 		ladder_block_checked(t, st, in, n, mA, gA, shA, mB, gB, shB, both);
 		return;
 	}
-	const int32_t g = t->lpf_g, g4r = t->lpf_g4r;
-	const int32_t c0 = t->lpf_c[0], c1 = t->lpf_c[1], c2 = t->lpf_c[2], c3 = t->lpf_c[3];
-	int32_t s0 = st[0], s1 = st[1], s2 = st[2], s3 = st[3];
+	const int32_t g = t->lpf_g, g3r = t->lpf_g3r;
+	const int32_t c0 = t->lpf_c[0], c1 = t->lpf_c[1], c2 = t->lpf_c[2];
+	int32_t s0 = st[0], s1 = st[1], s2 = st[2];
 	const int32_t *end = in + n;
 	do {  /* n >= 1 */
 		int32_t s = *in++;
 		/* summed one term at a time: GCC then keeps it in one register */
-		int32_t y4 = (s * g4r) >> 15;
-		y4 += ((s0 >> 4) * c0) >> 15;
-		y4 += ((s1 >> 4) * c1) >> 15;
-		y4 += ((s2 >> 4) * c2) >> 15;
-		y4 += ((s3 >> 4) * c3) >> 15;
-		int32_t u = lpf_drive(s - y4);
+		int32_t y3 = (s * g3r) >> 15;
+		y3 += ((s0 >> 4) * c0) >> 15;
+		y3 += ((s1 >> 4) * c1) >> 15;
+		y3 += ((s2 >> 4) * c2) >> 15;
+		int32_t u = lpf_drive(s - y3);
 		int32_t v, y;
 		v = lpf_mul(u - s0, g); y = v + s0; s0 = y + v; u = y;
 		v = lpf_mul(u - s1, g); y = v + s1; s1 = y + v; u = y;
 		v = lpf_mul(u - s2, g); y = v + s2; s2 = y + v; u = y;
-		v = lpf_mul(u - s3, g); y = v + s3; s3 = y + v; u = y;
 		u >>= 3;
 		*mA++ += (u * gA) >> shA;
 		if (both) *mB++ += (u * gB) >> shB;
 	} while (in != end);
-	st[0] = s0; st[1] = s1; st[2] = s2; st[3] = s3;
+	st[0] = s0; st[1] = s1; st[2] = s2;
 }
 
 MB_INLINE void gain_block(const int32_t *in, uint32_t n, int32_t *mA, int32_t gA, uint32_t shA,

@@ -56,6 +56,7 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
   - Tracks keep their own format: a stereo track plays in stereo in either mode.
 - **Seven flash slots: six tracks and a spare.** A new recording (or a copy) is written into the erased spare slot, and only when it's complete does it replace the track's audio. The old slot then becomes the spare and is erased in the background (with erase suspend) while playback carries on. If the power goes out mid-recording, the track comes back with its previous audio. A new take waits until the spare is erased; the arm key flickers fast meanwhile, as while the last take is written.
 - **Overdub passes land in the spare slot too**, so a power loss during an overdub keeps the last complete pass. **An overdub records every loop**, mono and stereo, as in 1.3.x: the next pass starts at the loop point right after the last one, while the card erases the flash it is about to write in big blocks with erase suspend.
+- **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value.
 - **Built for the 16 MB program card** (see [Firmware and track lengths](#firmware-and-track-lengths)).
 - **A grid plugged straight into the Computer no longer freezes.** In grid mode (USB host) the card now starts only the USB host stack. Before, the device stack started on the same port too, and its interrupt handler could stop core 1 for good: the grid went dark while audio played on.
 - **A crash reboots the card instead of freezing it.** If the firmware ever crashes, the Computer restarts within about four seconds and keeps a record of what happened for debugging. It first lets any flash erase in progress finish, so it never comes back up in the USB bootloader instead.
@@ -71,6 +72,7 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 - Recordings and overdub passes are crash-safe: a take replaces a track only once it is all in flash.
 - Stereo input mode (new default): one arm key per track, col 1 sets the balance on 16-wide grids, no hop. Dual mono mode keeps pan mode, the hop and A+B; its arm keys pick the input (1.3.x: both inputs summed, the arm keys pick the output).
 - Overdubs record every loop, mono and stereo, as before.
+- Filter: a 3-pole ladder (−18 dB/octave; 1.3.x: 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (1.3.x: 600 Hz to 8 kHz), so the darkest slot nearly closes the track. The cutoff glides 50 ms per key (1.3.x: 500 ms).
 - Gridless mode with both inputs plugged records a stereo track in stereo input mode (A+B in dual mono mode, as in 1.3.x).
 - The bundled sample manager handles 1.3.x and 2.0 cards. The hosted web app doesn't support 1.3.x or 2.0 yet.
 
@@ -94,7 +96,7 @@ These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), w
 - Settings save themselves to the card a few seconds after you change them.
 - Fixes for 2021-era grids.
 - Per-track pan. Hold both arm keys on a REC page row to place a track anywhere between Audio Out 1 and 2, or tap the other side's arm key to hop a hard-panned track across. Pan moves glide.
-- Per-track low-pass filter, a 4-pole ladder in the Moog style. Hold a track's reverse key and use the mixer keys to pick the cutoff. It glides too, and you can hold several rows at once.
+- Per-track low-pass filter, a 4-pole ladder in the Moog style (2.0: 3-pole). Hold a track's reverse key and use the mixer keys to pick the cutoff. It glides too, and you can hold several rows at once.
 - CV In 1 offsets pan and CV In 2 sets the filter cutoff (or rotates the whole recording, if you prefer). Each one can follow the last track you touched or any set of tracks you choose.
 - Gridless mode plays every track with the pan and filter you last set on the grid.
 - The sample manager gets pan and filter controls, previews them, and has a new settings box for the CV inputs.

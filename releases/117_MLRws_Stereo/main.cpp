@@ -103,6 +103,8 @@ extern "C" {
  * gate_pulse advances at the LED refresh rate, ~60 Hz). */
 #define GROUP_CYCLE_TICKS             16    /* two blink pulses per group */
 #define KNOB_HARD_TAKEOVER_THRESHOLD 80  /* ADC counts (0..4095) — must exceed ADC noise floor */
+#define KNOB_PICKUP_WINDOW           48  /* Knob Main picks a value up within this many counts */
+#define KNOB_FILTER_DEADBAND         8   /* Knob Main moves smaller than this leave the cutoff */
 #define GRIDLESS_REC_HOLD_SAMPLES (MLR_SAMPLE_RATE_HZ * 2u)  /* 2 seconds */
 #define RECORD_REARM_DELAY_SAMPLES (MLR_SAMPLE_RATE_HZ / 2u) /* 0.5 seconds */
 #define FORCE_8X8_GRID_LAYOUT 0  /* for testing: force compact grid layout regardless of detected width */
@@ -715,9 +717,10 @@ public:
 		rec_limit_latched = false;
 		prev_rec_track  = -1;
 		mlr_master_level_raw = (uint16_t)KnobVal(Knob::Main);
-		master_knob_arm_raw_ = (int)mlr_master_level_raw;
-		master_knob_last_raw_ = (int)mlr_master_level_raw;
-		master_knob_takeover_armed_ = false;
+		main_knob_last_raw_ = (int)mlr_master_level_raw;
+		main_knob_wrote_ = (int)mlr_master_level_raw;
+		main_knob_filter_ = false;
+		main_knob_attached_ = true;
 
 		s_mode_ = mode_;
 
@@ -1583,27 +1586,7 @@ public:
 		mlr_perf_probe(2);
 #endif
 		PERF_UI_SECTION_START(5);
-		int knob_main_raw = KnobVal(Knob::Main);
-		if (master_knob_last_raw_ < 0) master_knob_last_raw_ = knob_main_raw;
-		if (!master_knob_takeover_armed_) {
-			if (knob_main_raw != master_knob_last_raw_) {
-				mlr_master_level_raw = (uint16_t)knob_main_raw;
-				master_knob_arm_raw_ = knob_main_raw;
-				mlr_master_override = true;  /* knob moved, suppress pattern master */
-				note_master_level_changed();
-			}
-		} else {
-			int diff = knob_main_raw - master_knob_arm_raw_;
-			if (diff < 0) diff = -diff;
-			if (diff > KNOB_HARD_TAKEOVER_THRESHOLD) {
-				master_knob_takeover_armed_ = false;
-				mlr_master_level_raw = (uint16_t)knob_main_raw;
-				master_knob_arm_raw_ = knob_main_raw;
-				mlr_master_override = true;  /* knob takeover, suppress pattern master */
-				note_master_level_changed();
-			}
-		}
-		master_knob_last_raw_ = knob_main_raw;
+		service_main_knob();
 
 		uint8_t master_level = (uint8_t)(mlr_master_level_raw >> 4);
 		int16_t mix_r;
@@ -1893,9 +1876,12 @@ private:
 	 * card object (on main's stack) doesn't grow by 960 B. */
 	inline static uint32_t preroll_[PREROLL_SAMPLES] = {};
 	uint32_t   rec_auto_stop_samples_ = MLR_MAX_SAMPLES; /* overwrite records stop at previous length */
-	int        master_knob_arm_raw_ = -1;
-	int        master_knob_last_raw_ = -1;
-	bool       master_knob_takeover_armed_ = false;
+	/* Knob Main pickup (service_main_knob) */
+	int        main_knob_last_raw_ = -1;   /* knob reading last tick */
+	int        main_knob_wrote_ = -1;      /* the value as last seen or set, knob scale */
+	int8_t     main_knob_side_ = 0;        /* detached: which side of the value the knob is on */
+	bool       main_knob_attached_ = false;
+	bool       main_knob_filter_ = false;  /* reverse keys held: the knob sets their cutoff */
 	uint32_t   rec_start_lockout_samples_ = 0;
 	bool       cv_attack_switch_down_prev_ = false;
 	bool       was_flushing_ = false; /* edge detect for flush completion */
@@ -3207,10 +3193,8 @@ private:
 		if (raw > 4095u) raw = 4095u;
 		mlr_master_level_raw = raw;
 		note_master_level_changed();
-		master_knob_arm_raw_ = KnobVal(Knob::Main);
-		master_knob_last_raw_ = master_knob_arm_raw_;
-		master_knob_takeover_armed_ = true;
 		mlr_master_override = true;  /* suppress pattern master events */
+		/* Knob Main picks the new level up (service_main_knob) */
 
 		dispatch_event(MLR_EVT_MASTER, (uint8_t)(raw >> 8), (int8_t)(raw & 0xFF), 0);
 	}
@@ -3926,7 +3910,8 @@ private:
 
 	void __not_in_flash("group_set_lpf") group_set_lpf(int t, int slot)
 	{
-		if (mlr_tracks[t].lpf_slot == slot) return;
+		/* (the knob can leave a track between keys: still set the key) */
+		if (mlr_tracks[t].lpf_slot == slot && mlr_tracks[t].lpf_target == ((uint32_t)slot << 20)) return;
 		mlr_set_lpf(t, slot);
 		dispatch_event(MLR_EVT_LPF, (uint8_t)t, (int8_t)slot, 0);
 		note_settings_changed();
@@ -3954,6 +3939,87 @@ private:
 			mask &= (uint8_t)~(1u << t);
 		}
 		lpf_hold_mask_ = mask;
+	}
+
+	/* Knob Main: the master volume, or, while reverse keys are held on the
+	 * REC page, those rows' cutoff (left = darkest, right = open, continuous;
+	 * not CV In 2's filter targets while it is plugged). Pickup: the knob
+	 * changes a value only once it has reached it (come within
+	 * KNOB_PICKUP_WINDOW or crossed it), so neither the volume nor the
+	 * cutoff ever jumps, also after the grid, a pattern or a recall moved it
+	 * or the knob was off doing the other job. */
+	uint8_t knob_filter_mask()
+	{
+		uint8_t mask = lpf_hold_mask_;
+		if (mask && mlr_cv2_mode == MLR_CV2_MODE_FILTER && cv_in_connected(1))
+			mask &= (uint8_t)~cv_target_mask(mlr_cv2_target);
+		return mask;
+	}
+
+	static int lpf_pos_to_knob(uint32_t pos)
+	{
+		return (int)(((pos >> 8) * 4095u) / ((uint32_t)MLR_LPF_OPEN << 12));
+	}
+
+	void __not_in_flash("service_main_knob") service_main_knob()
+	{
+		int knob = KnobVal(Knob::Main);
+		uint8_t fmask = knob_filter_mask();
+		bool filter = fmask != 0;
+		int first = 0;
+		while (filter && !(fmask & (1u << first))) first++;
+		if (filter != main_knob_filter_) {  /* other job: pick its value up first */
+			main_knob_filter_ = filter;
+			main_knob_attached_ = false;
+			main_knob_side_ = 0;
+		}
+		int value = filter ? lpf_pos_to_knob(mlr_tracks[first].lpf_target)
+		                   : (int)mlr_master_level_raw;
+		if (value != main_knob_wrote_) {
+			/* moved by something else (attached), or the value moved past a
+			 * resting knob (detached): neither counts as the knob reaching it */
+			main_knob_attached_ = false;
+			main_knob_side_ = 0;
+			main_knob_wrote_ = value;
+		}
+		if (!main_knob_attached_) {
+			int d = knob - value;
+			int8_t side = d > 0 ? 1 : (d < 0 ? -1 : 0);
+			if ((d < 0 ? -d : d) <= KNOB_PICKUP_WINDOW || (main_knob_side_ && side != main_knob_side_)) {
+				main_knob_attached_ = true;
+				main_knob_wrote_ = value;
+				main_knob_last_raw_ = -1;  /* take the knob's reading now */
+			} else {
+				main_knob_side_ = side;
+			}
+		}
+		/* the cutoff follows real moves only: ADC noise would keep re-solving
+		 * the filter and mark a reverse tap as a cutoff edit */
+		int moved = main_knob_last_raw_ < 0 ? 4095 : knob - main_knob_last_raw_;
+		if (moved < 0) moved = -moved;
+		if (main_knob_attached_ && moved > (filter ? KNOB_FILTER_DEADBAND : 0)) {
+			if (filter) {
+				uint8_t slot0 = mlr_tracks[first].lpf_slot;
+				uint32_t pos = (((uint32_t)knob * ((uint32_t)MLR_LPF_OPEN << 12)) / 4095u) << 8;  /* 0 .. MLR_LPF_OPEN << 20 */
+				mlr_set_lpf_pos_mask(fmask, pos);
+				main_knob_wrote_ = lpf_pos_to_knob(mlr_tracks[first].lpf_target);
+				lpf_edited_mask_ |= fmask;  /* the hold set a cutoff: no reverse toggle */
+				/* saves and patterns keep the nearest key */
+				if (mlr_tracks[first].lpf_slot != slot0) {
+					for (int t = 0; t < MLR_NUM_TRACKS; t++)
+						if (fmask & (1u << t))
+							dispatch_event(MLR_EVT_LPF, (uint8_t)t, (int8_t)mlr_tracks[t].lpf_slot, 0);
+					note_settings_changed();
+				}
+			} else {
+				mlr_master_level_raw = (uint16_t)knob;
+				main_knob_wrote_ = knob;
+				mlr_master_override = true;  /* knob moved, suppress pattern master */
+				note_master_level_changed();
+			}
+		}
+		if (!filter || main_knob_last_raw_ < 0 || moved > KNOB_FILTER_DEADBAND)
+			main_knob_last_raw_ = knob;
 	}
 
 	/* Stereo, 16-wide: a row's balance hold (col 1) ends when its key is

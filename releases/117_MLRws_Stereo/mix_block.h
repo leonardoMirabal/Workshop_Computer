@@ -8,7 +8,7 @@
  *          linear interpolation (Q8, rounded) between the last consumed
  *          frame and the next one, volume glide (+-4 per frame) and volume
  *          (Q8);
- *   route: filter glide (one coefficient set per frame), the 4-pole ladder
+ *   route: filter glide (one coefficient set per frame), the 3-pole ladder
  *          low-pass per channel (same arithmetic as mlr.c's
  *          mix_track_route), balance glide and gain slew, then
  *          mixL += L * gl >> 15, mixR += R * gr >> 15 (a mono track sends its
@@ -73,7 +73,7 @@ typedef struct mb_track {
 	uint16_t vol_target;
 
 	/* ladder filter, as mlr_track_t; set with mb_lpf_set_coef() */
-	uint16_t lpf_g, lpf_g4, lpf_r, lpf_g4r, lpf_c[4];
+	uint16_t lpf_g, lpf_g3, lpf_r, lpf_g3r, lpf_c[4];
 	uint32_t lpf_pos, lpf_target, lpf_step;  /* slot << 20, glide per frame */
 	int32_t  lpf_s[2][4];   /* states per channel, Q4 */
 

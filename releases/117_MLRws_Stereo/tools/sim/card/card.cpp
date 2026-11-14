@@ -1003,6 +1003,57 @@ static void quality_rig()
 	check(loud(l3), "t3's 1 kHz take plays: %.1f dB", l3);
 }
 
+/* Knob Main pickup: the master volume and, with a reverse key held, that
+ * row's cutoff follow the knob only once it reaches them, so neither jumps
+ * after the grid moved the volume or the knob did the other job. */
+static void knob_main(int v) { card->sim.knobs[ComputerCard::Main] = v; idle(0.02); }
+static void knob_pickup()
+{
+	boot();
+	ui_known(false);
+	const int MASTER_Y = 7;
+	knob_main(2000);
+	check(mlr_master_level_raw == 2000, "knob sets the master (%u)", mlr_master_level_raw);
+	tap(15, MASTER_Y); idle(0.1);   /* grid: master to 0 */
+	check(mlr_master_level_raw == 0, "grid row sets the master (%u)", mlr_master_level_raw);
+	knob_main(2100);
+	check(mlr_master_level_raw == 0, "knob away from it: no jump (%u)", mlr_master_level_raw);
+	knob_main(30);
+	check(mlr_master_level_raw == 30, "knob reaches it: picked up (%u)", mlr_master_level_raw);
+	knob_main(500);
+	check(mlr_master_level_raw == 500, "then follows (%u)", mlr_master_level_raw);
+
+	mlr_track_t *tr = &mlr_tracks[0];
+	uint32_t open = (uint32_t)MLR_LPF_OPEN << 20;
+	key(7, 1, true); idle(0.1);     /* hold track 1's reverse key */
+	knob_main(1000);
+	check(tr->lpf_target == open && mlr_master_level_raw == 500,
+	      "held, knob away from the cutoff: nothing moves (lpf %u, master %u)", tr->lpf_target >> 12, mlr_master_level_raw);
+	knob_main(4095);
+	knob_main(2048);
+	check(tr->lpf_target >= open / 2 - 4096 && tr->lpf_target <= open / 2 + 4096 && tr->lpf_slot == 2 && mlr_master_level_raw == 500,
+	      "held, picked up: knob sets the cutoff (lpf %u slot %u, master %u)", tr->lpf_target >> 12, tr->lpf_slot, mlr_master_level_raw);
+	knob_main(0);
+	check(tr->lpf_target == 0 && tr->lpf_slot == 0, "knob left: darkest (lpf %u)", tr->lpf_target >> 12);
+	key(7, 1, false); idle(0.1);
+	check(!mlr_get_reverse(0), "a hold that set the cutoff doesn't toggle reverse");
+	check(tr->lpf_target == 0, "release keeps the cutoff");
+	knob_main(100);
+	check(mlr_master_level_raw == 500, "released, knob below the master: no jump (%u)", mlr_master_level_raw);
+	knob_main(700);
+	check(mlr_master_level_raw == 700, "knob crosses the master: picked up (%u)", mlr_master_level_raw);
+	key(7, 1, true); idle(0.1);
+	tap(4, 1); idle(0.1);           /* key 1.5 kHz while holding */
+	check(tr->lpf_target == 2u << 20, "cutoff key while holding (lpf %u)", tr->lpf_target >> 12);
+	knob_main(1500);
+	check(tr->lpf_target == 2u << 20, "after a key the knob waits for it again (lpf %u)", tr->lpf_target >> 12);
+	knob_main(3000);
+	check(tr->lpf_target == 3000u * 16384u / 4095u << 8, "knob crosses it: follows (lpf %u)", tr->lpf_target >> 12);
+	key(7, 1, false); idle(0.1);
+	knob_main(3100);
+	check(mlr_master_level_raw == 700, "master still waits for the knob (%u)", mlr_master_level_raw);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -1020,6 +1071,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "odreplacekey")) odreplacekey();
 	else if (!strcmp(s, "defaults_cmd")) defaults_cmd();
 	else if (!strcmp(s, "quality_rig")) quality_rig();
+	else if (!strcmp(s, "knob_pickup")) knob_pickup();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

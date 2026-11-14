@@ -30,7 +30,7 @@
 
 #define RATE 32000
 #define FADE_SAMPLES (RATE / 400)
-#define LPF_GLIDE_SAMPLES (RATE / 2)
+#define LPF_GLIDE_SAMPLES (RATE / 20)
 #define PAN_GLIDE_SAMPLES (RATE / 10)
 #define PAN_STEPS 6
 #define RING_FRAMES 1024u
@@ -47,7 +47,7 @@ static uint32_t rnd_n(uint32_t n) { return rnd() % n; }
 /* Reference: mlr.c's per-sample engine, copied as written             */
 /* ------------------------------------------------------------------ */
 
-static const uint16_t lpf_coef[5] = { 1864, 4316, 9750, 16571, 32768 };
+static const uint16_t lpf_coef[5] = { 279, 1087, 3757, 10428, 32768 };
 static const int16_t lpf_tanh[129] = {
 	0, 512, 1024, 1535, 2045, 2555, 3063, 3570, 4075, 4578, 5079, 5577,
 	6073, 6566, 7056, 7542, 8025, 8505, 8980, 9452, 9919, 10382, 10840, 11294,
@@ -70,7 +70,7 @@ typedef struct {
 	uint16_t speed_frac, speed_accum;
 	int16_t last_pcm[2];
 	uint16_t volume_frac, volume_target;
-	uint16_t lpf_g, lpf_g4, lpf_r, lpf_g4r, lpf_c[4];
+	uint16_t lpf_g, lpf_g3, lpf_r, lpf_g3r, lpf_c[4];
 	uint32_t lpf_pos, lpf_target, lpf_step;
 	int32_t lpf_s[2][4];
 	uint16_t pan_gl, pan_gr, pan_gl_cur, pan_gr_cur;
@@ -104,7 +104,7 @@ static inline int32_t lpf_mul(int32_t d, int32_t g)
 #define LPF_S_MAX    ((1 << 23) - 1)
 static int lpf_states_small(const int32_t *st)
 {
-	for (int k = 0; k < 4; k++)
+	for (int k = 0; k < 3; k++)
 		if ((uint32_t)(st[k] + LPF_S_SMALL) >= 2u * LPF_S_SMALL) return 0;
 	return 1;
 }
@@ -122,16 +122,15 @@ static void lpf_set_coef(ref_t *tr, uint16_t g)
 {
 	uint32_t g2 = ((uint32_t)g * g) >> 15;
 	uint32_t g3 = (g2 * g) >> 15;
-	uint32_t g4 = (g2 * g2) >> 15;
 	tr->lpf_g = g;
-	tr->lpf_g4 = (uint16_t)(g4 > 32768u ? 32768u : g4);
-	tr->lpf_r = (uint16_t)((1u << 30) / (32768u + tr->lpf_g4));
+	tr->lpf_g3 = (uint16_t)(g3 > 32768u ? 32768u : g3);
+	tr->lpf_r = (uint16_t)((1u << 30) / (32768u + tr->lpf_g3));
 	uint32_t omg = 32768u - g, r = tr->lpf_r;
-	tr->lpf_g4r = (uint16_t)(((uint32_t)tr->lpf_g4 * r) >> 15);
-	tr->lpf_c[3] = (uint16_t)((omg * r) >> 15);
-	tr->lpf_c[2] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
-	tr->lpf_c[1] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
-	tr->lpf_c[0] = (uint16_t)((((omg * g3) >> 15) * r) >> 15);
+	tr->lpf_g3r = (uint16_t)(((uint32_t)tr->lpf_g3 * r) >> 15);
+	tr->lpf_c[2] = (uint16_t)((omg * r) >> 15);
+	tr->lpf_c[1] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
+	tr->lpf_c[0] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
+	tr->lpf_c[3] = 0;  /* 3-pole: no fourth stage */
 }
 
 static inline uint16_t lpf_coef_at(uint32_t pos)
@@ -179,16 +178,15 @@ static int32_t ref_ladder(ref_t *tr, int32_t *lpf_s, int32_t s)
 	} else {
 		int guarded = !lpf_states_small(lpf_s);
 		int32_t g = (int32_t)G;
-		int32_t y4 = guarded
-			? ((s * (int32_t)tr->lpf_g4r) >> 15) +
+		int32_t y3 = guarded
+			? ((s * (int32_t)tr->lpf_g3r) >> 15) +
 			  lpf_mulq(lpf_s[0] >> 4, tr->lpf_c[0]) + lpf_mulq(lpf_s[1] >> 4, tr->lpf_c[1]) +
-			  lpf_mulq(lpf_s[2] >> 4, tr->lpf_c[2]) + lpf_mulq(lpf_s[3] >> 4, tr->lpf_c[3])
-			: ((s * (int32_t)tr->lpf_g4r) >> 15) +
+			  lpf_mulq(lpf_s[2] >> 4, tr->lpf_c[2])
+			: ((s * (int32_t)tr->lpf_g3r) >> 15) +
 		             (((lpf_s[0] >> 4) * (int32_t)tr->lpf_c[0]) >> 15) +
 		             (((lpf_s[1] >> 4) * (int32_t)tr->lpf_c[1]) >> 15) +
-		             (((lpf_s[2] >> 4) * (int32_t)tr->lpf_c[2]) >> 15) +
-		             (((lpf_s[3] >> 4) * (int32_t)tr->lpf_c[3]) >> 15);
-		int32_t xin = s - y4;
+		             (((lpf_s[2] >> 4) * (int32_t)tr->lpf_c[2]) >> 15);
+		int32_t xin = s - y3;
 		uint32_t m = (uint32_t)(xin < 0 ? -xin : xin);
 		int32_t x;
 		if (m >= 65536u) {
@@ -198,7 +196,7 @@ static int32_t ref_ladder(ref_t *tr, int32_t *lpf_s, int32_t s)
 			x = lpf_tanh[i] + (((lpf_tanh[i + 1] - lpf_tanh[i]) * (int32_t)f) >> 9);
 		}
 		int32_t in = (xin < 0 ? -x : x) * 16;
-		for (int k = 0; k < 4; k++) {
+		for (int k = 0; k < 3; k++) {
 			int32_t v = lpf_mul(in - lpf_s[k], g);
 			int32_t y = v + lpf_s[k];
 			lpf_s[k] = y + v;

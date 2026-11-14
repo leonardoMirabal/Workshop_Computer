@@ -6,7 +6,7 @@ Everything here works the same whether the grid is plugged straight into the Com
 
 ## Hardware in and out
 
-In grid mode the interface on the Computer itself is intentionally minimal. Tracks are stored as 12-bit PCM at 32 kHz, mono or stereo (see [Input mode](#input-mode-stereo-or-dual-mono)). A mono track can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2**, a stereo track has a [balance](#balance-stereo-mode) instead, and every track runs through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume.
+In grid mode the interface on the Computer itself is intentionally minimal. Tracks are stored as 12-bit PCM at 32 kHz, mono or stereo (see [Input mode](#input-mode-stereo-or-dual-mono)). A mono track can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2**, a stereo track has a [balance](#balance-stereo-mode) instead, and every track runs through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume, and the [filter](#filter) knob while you hold a reverse key.
 
 **Audio In 1 / Audio In 2** are the record sources. What a recording takes from them depends on the [input mode](#input-mode-stereo-or-dual-mono): in **stereo** mode (the default) Audio In 1 to the left and Audio In 2 to the right of a stereo track, in **dual mono** mode the input picked with the arm keys (see [Record arm and output](#record-arm-and-output)).
 
@@ -139,7 +139,7 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). Volume control is "last-write-wins" so updating main volume via grid will take precedence over the main knob control until the main knob's next change.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter).
 
 ## CUT page: playhead cutting and loop-a-section
 
@@ -232,11 +232,12 @@ Tap to flip playback direction. LED is bright when reverse is on. On 16-wide gri
 
 ### Filter
 
-On 16-wide grids every track has its own 4-pole low-pass filter, modelled on the classic Moog ladder with a gentle fixed resonance (a slight lift just below the cutoff).
+On 16-wide grids every track has its own 3-pole (−18 dB/octave) low-pass filter, modelled on the classic Moog ladder with a gentle fixed resonance (a slight lift just below the cutoff).
 
-- **Hold the reverse key** (col 7) on a track row. The mixer keys (cols 2–6) on that row turn into the filter: from left to right **600 Hz, 1.5 kHz, 4 kHz, 8 kHz, and open** (no filtering). Every track starts **open** (full bandwidth); with 12-bit PCM there is no codec hiss to filter away, so the filter is purely a sound choice. The bright key shows the current cutoff, sliding between keys as it moves.
+- **Hold the reverse key** (col 7) on a track row. The mixer keys (cols 2–6) on that row turn into the filter: from left to right **100 Hz, 400 Hz, 1.5 kHz, 5 kHz, and open** (no filtering). At 100 Hz the track is nearly silent: only sub-bass is left. Every track starts **open** (full bandwidth); with 12-bit PCM there is no codec hiss to filter away, so the filter is purely a sound choice. The bright key shows the current cutoff, sliding between keys as it moves.
 - **While holding**, press one of those keys to set the cutoff. Release the reverse key and the mixer keys go back to setting the level.
-- **Glide**: on a playing track the cutoff glides at 500 ms per key, so a sweep from the darkest setting to open takes about 2 seconds. Stopped tracks jump straight there.
+- **Knob Main as the filter knob**: while you hold the reverse key, Knob Main sets the cutoff continuously, darkest fully left, open fully right, and leaves the master volume alone. It picks the cutoff up first: nothing changes until you turn the knob to the current cutoff (or past it), so the filter never jumps. Holding several rows, the knob picks up the topmost one and sets them all together. Saves and patterns keep the nearest key. When you let go, the knob picks the master volume up again the same way.
+- **Glide**: on a playing track the cutoff glides at 50 ms per key, so a sweep from the darkest setting to open takes about 0.2 seconds. Stopped tracks jump straight there.
 - You can hold the reverse keys on **several rows at once** to watch or set several filters together.
 
 The filter is saved, recorded into patterns, and captured by recalls. With [CV In 2](#cv-inputs) in filter mode, the CV sets the cutoff of its target tracks directly and their filter keys are ignored while it's plugged in.
