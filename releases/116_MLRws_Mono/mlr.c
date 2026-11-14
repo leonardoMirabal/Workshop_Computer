@@ -1188,15 +1188,16 @@ void __not_in_flash_func(mlr_set_pan)(int track, int pan)
 }
 
 /* Ladder stage coefficients, Q15 (G = g / (1 + g), g = tan(pi * fc / Fs)),
- * chosen so the whole resonant (k = 1) ladder is -3 dB at 600 Hz, 1.5 kHz,
- * 4 kHz and 8 kHz, peaking +2.3 dB just below; then open (passthrough).
+ * chosen so the whole resonant (k = 1) 3-pole ladder is -3 dB at 100 Hz,
+ * 400 Hz, 1.5 kHz and 5 kHz, peaking +0.7 dB just below; then open
+ * (passthrough).
  * One table per supported sample rate (solved numerically, same targets). */
 #if MLR_SAMPLE_RATE_HZ == 24000u
-static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 2441, 5539, 12165, 20947, 32768 };
+static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 371, 1434, 4848, 13152, 32768 };
 #elif MLR_SAMPLE_RATE_HZ == 28000u
-static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 2113, 4851, 10812, 18414, 32768 };
+static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 318, 1237, 4232, 11612, 32768 };
 #elif MLR_SAMPLE_RATE_HZ == 32000u
-static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 1864, 4316, 9750, 16571, 32768 };
+static const uint16_t lpf_coef[MLR_LPF_SLOTS] = { 279, 1087, 3757, 10428, 32768 };
 #else
 #error "no filter table for this MLR_SAMPLE_RATE_HZ (24000, 28000 or 32000)"
 #endif
@@ -1233,12 +1234,13 @@ static inline int32_t __not_in_flash_func(lpf_mul)(int32_t d, int32_t g)
  * written for: bit for bit the same wherever nothing overflowed before.
  * Either way the output can reach 2^16 there, so a pan gain multiplies it
  * exactly (lpf_pan_mul). */
+#define LPF_POLES    3          /* -18 dB/oct; lpf_s[3] and lpf_c[3] unused */
 #define LPF_S_SMALL  (1 << 20)
 #define LPF_S_MAX    ((1 << 23) - 1)
 
 static inline bool __not_in_flash_func(lpf_states_small)(const int32_t *st)
 {
-	for (int k = 0; k < 4; k++)
+	for (int k = 0; k < LPF_POLES; k++)
 		if ((uint32_t)(st[k] + LPF_S_SMALL) >= 2u * LPF_S_SMALL) return false;
 	return true;
 }
@@ -1258,23 +1260,22 @@ static inline int32_t __not_in_flash_func(lpf_pan_mul)(int32_t s, int32_t g)
 	return (uint32_t)(s + 65536) < 131072u ? (s * g) >> 15 : lpf_mulq(s, g);
 }
 
-/* Cache G and the zero-delay feedback terms: G^4 and 1 / (1 + G^4), Q15. */
+/* Cache G and the zero-delay feedback terms: G^3 and 1 / (1 + G^3), Q15. */
 static inline void __not_in_flash_func(lpf_set_coef)(mlr_track_t *tr, uint16_t g)
 {
 	uint32_t g2 = ((uint32_t)g * g) >> 15;
 	uint32_t g3 = (g2 * g) >> 15;
-	uint32_t g4 = (g2 * g2) >> 15;
 	tr->lpf_g = g;
-	tr->lpf_g4 = (uint16_t)(g4 > 32768u ? 32768u : g4);
-	tr->lpf_r = (uint16_t)((1u << 30) / (32768u + tr->lpf_g4));
-	/* y4 = (G^4 u + S) / (1 + G^4) with S = sum (1-G) G^(3-k) s_k: fold the
-	 * divide into per-state coefficients so a sample costs 5 multiplies. */
+	tr->lpf_g3 = (uint16_t)(g3 > 32768u ? 32768u : g3);
+	tr->lpf_r = (uint16_t)((1u << 30) / (32768u + tr->lpf_g3));
+	/* y3 = (G^3 u + S) / (1 + G^3) with S = sum (1-G) G^(2-k) s_k: fold the
+	 * divide into per-state coefficients so a sample costs 4 multiplies. */
 	uint32_t omg = 32768u - g, r = tr->lpf_r;
-	tr->lpf_g4r = (uint16_t)(((uint32_t)tr->lpf_g4 * r) >> 15);
-	tr->lpf_c[3] = (uint16_t)((omg * r) >> 15);
-	tr->lpf_c[2] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
-	tr->lpf_c[1] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
-	tr->lpf_c[0] = (uint16_t)((((omg * g3) >> 15) * r) >> 15);
+	tr->lpf_g3r = (uint16_t)(((uint32_t)tr->lpf_g3 * r) >> 15);
+	tr->lpf_c[2] = (uint16_t)((omg * r) >> 15);
+	tr->lpf_c[1] = (uint16_t)((((omg * g) >> 15) * r) >> 15);
+	tr->lpf_c[0] = (uint16_t)((((omg * g2) >> 15) * r) >> 15);
+	tr->lpf_c[3] = 0;  /* 3-pole: no fourth stage */
 }
 
 void __not_in_flash_func(mlr_set_lpf)(int track, int slot)
@@ -1291,13 +1292,13 @@ void __not_in_flash_func(mlr_set_lpf)(int track, int slot)
 		lpf_set_coef(tr, lpf_coef[slot]);
 		return;
 	}
-	/* constant speed: one key per MLR_LPF_GLIDE_SAMPLES (500 ms per step) */
+	/* constant speed: one key per MLR_LPF_GLIDE_SAMPLES (50 ms per step) */
 	tr->lpf_step = (1u << 20) / MLR_LPF_GLIDE_SAMPLES;
 }
 
 /* Coefficient at a fractional cutoff position (slot << 20): linear between
- * the two neighbouring slots, which are roughly an octave apart. The fine
- * scale keeps every 500 ms glide within ~0.5% of its length. */
+ * the two neighbouring slots, which are one to two octaves apart. The fine
+ * scale keeps every 50 ms glide within ~0.5% of its length. */
 static inline uint16_t __not_in_flash_func(lpf_coef_at)(uint32_t pos)
 {
 	uint32_t i = pos >> 20;
@@ -1340,9 +1341,9 @@ void __not_in_flash_func(mlr_set_lpf_pos_mask)(uint8_t mask, uint32_t pos)
 			src = tr;
 		} else {
 			tr->lpf_g = src->lpf_g;
-			tr->lpf_g4 = src->lpf_g4;
+			tr->lpf_g3 = src->lpf_g3;
 			tr->lpf_r = src->lpf_r;
-			tr->lpf_g4r = src->lpf_g4r;
+			tr->lpf_g3r = src->lpf_g3r;
 			memcpy(tr->lpf_c, src->lpf_c, sizeof(tr->lpf_c));
 		}
 	}
@@ -2240,12 +2241,11 @@ static inline uint16_t pan_slew(uint16_t cur, uint16_t target)
 static int32_t __attribute__((noinline)) __not_in_flash_func(lpf_ladder_guarded)(mlr_track_t *tr, int32_t s)
 {
 	int32_t g = (int32_t)tr->lpf_g;
-	int32_t y4 = ((s * (int32_t)tr->lpf_g4r) >> 15) +
+	int32_t y3 = ((s * (int32_t)tr->lpf_g3r) >> 15) +
 	             lpf_mulq(tr->lpf_s[0] >> 4, tr->lpf_c[0]) +
 	             lpf_mulq(tr->lpf_s[1] >> 4, tr->lpf_c[1]) +
-	             lpf_mulq(tr->lpf_s[2] >> 4, tr->lpf_c[2]) +
-	             lpf_mulq(tr->lpf_s[3] >> 4, tr->lpf_c[3]);
-	int32_t xin = s - y4;
+	             lpf_mulq(tr->lpf_s[2] >> 4, tr->lpf_c[2]);
+	int32_t xin = s - y3;
 	uint32_t m = (uint32_t)(xin < 0 ? -xin : xin);
 	int32_t x;
 	if (m >= 65536u) {
@@ -2255,7 +2255,7 @@ static int32_t __attribute__((noinline)) __not_in_flash_func(lpf_ladder_guarded)
 		x = lpf_tanh[i] + (((lpf_tanh[i + 1] - lpf_tanh[i]) * (int32_t)f) >> 9);
 	}
 	int32_t in = (xin < 0 ? -x : x) * 16;
-	for (int k = 0; k < 4; k++) {
+	for (int k = 0; k < LPF_POLES; k++) {
 		int32_t v = lpf_mul(in - tr->lpf_s[k], g);
 		int32_t y = v + tr->lpf_s[k];
 		int32_t st = y + v;
@@ -2275,9 +2275,9 @@ static inline void __not_in_flash_func(mix_track_route)(mlr_track_t *tr, int32_t
 		return;
 	}
 
-	/* 4-pole ladder low-pass (Moog style, resonance 0): tanh input stage, then
-	 * four TPT one-pole stages. The cutoff position glides to its target at one
-	 * key per 500 ms, in key positions so the sweep is even by ear; open = exact
+	/* 3-pole ladder low-pass (Moog style, k = 1): tanh input stage, then
+	 * three TPT one-pole stages. The cutoff position glides to its target at one
+	 * key per 50 ms, in key positions so the sweep is even by ear; open = exact
 	 * passthrough, no saturation. */
 	if (tr->lpf_pos != tr->lpf_target) {
 		uint32_t pos = tr->lpf_pos, target = tr->lpf_target, step = tr->lpf_step;
@@ -2297,22 +2297,21 @@ static inline void __not_in_flash_func(mix_track_route)(mlr_track_t *tr, int32_t
 		s = lpf_ladder_guarded(tr, s);
 	} else {
 		/* Zero-delay feedback, k = 1. Each TPT stage is y = G*x + (1-G)*s, so
-		 * the ladder output is y4 = G^4*x + S, where S is what the states
-		 * alone contribute. With x = u - y4 the loop solves exactly:
-		 * y4 = (G^4*u + S) / (1 + G^4), with the divide folded into lpf_g4r and
-		 * lpf_c[] (lpf_set_coef). States are Q4 (1/16 sample). y4 only feeds
+		 * the ladder output is y3 = G^3*x + S, where S is what the states
+		 * alone contribute. With x = u - y3 the loop solves exactly:
+		 * y3 = (G^3*u + S) / (1 + G^3), with the divide folded into lpf_g3r and
+		 * lpf_c[] (lpf_set_coef). States are Q4 (1/16 sample). y3 only feeds
 		 * xin, which is whole samples, so it is worked out in whole samples:
 		 * one multiply per term (|state| < 2^15 and coefficients < 2^15, so
 		 * no overflow). */
 		int32_t g = (int32_t)G;
-		int32_t y4 = ((s * (int32_t)tr->lpf_g4r) >> 15) +
+		int32_t y3 = ((s * (int32_t)tr->lpf_g3r) >> 15) +
 		             (((tr->lpf_s[0] >> 4) * (int32_t)tr->lpf_c[0]) >> 15) +
 		             (((tr->lpf_s[1] >> 4) * (int32_t)tr->lpf_c[1]) >> 15) +
-		             (((tr->lpf_s[2] >> 4) * (int32_t)tr->lpf_c[2]) >> 15) +
-		             (((tr->lpf_s[3] >> 4) * (int32_t)tr->lpf_c[3]) >> 15);
+		             (((tr->lpf_s[2] >> 4) * (int32_t)tr->lpf_c[2]) >> 15);
 
 		/* input stage: tanh on the fed-back input, unity small-signal gain */
-		int32_t xin = s - y4;
+		int32_t xin = s - y3;
 		uint32_t m = (uint32_t)(xin < 0 ? -xin : xin);
 		int32_t x;
 		if (m >= 65536u) {
@@ -2323,7 +2322,7 @@ static inline void __not_in_flash_func(mix_track_route)(mlr_track_t *tr, int32_t
 		}
 		int32_t in = (xin < 0 ? -x : x) * 16;
 		/* TPT one-pole: v = G*(in - s); y = v + s; s = y + v */
-		for (int k = 0; k < 4; k++) {
+		for (int k = 0; k < LPF_POLES; k++) {
 			int32_t v = lpf_mul(in - tr->lpf_s[k], g);
 			int32_t y = v + tr->lpf_s[k];
 			tr->lpf_s[k] = y + v;

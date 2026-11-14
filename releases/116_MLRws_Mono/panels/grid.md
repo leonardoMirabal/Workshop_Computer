@@ -6,7 +6,7 @@ Everything here works the same whether the grid is plugged straight into the Com
 
 ## Hardware in and out
 
-In grid mode the interface on the Computer itself is intentionally minimal. Tracks are recorded as mono ADPCM, and each one can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2** and run through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume.
+In grid mode the interface on the Computer itself is intentionally minimal. Tracks are recorded as mono ADPCM, and each one can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2** and run through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume, and the [filter](#filter) knob while you hold a reverse key.
 
 **Audio In 1 / Audio In 2** are the record sources: every grid recording takes Audio In 1 and Audio In 2 summed into the mono track. A track's arm key picks which output it plays on (see [Record arm and output](#record-arm-and-output)).
 
@@ -109,7 +109,7 @@ Overwriting a recall requires that you clear the old one by holding the delete k
 
 The delete key is used to clear data from various places in MLRws. Hold it down and then press a pattern or recall to clear it. Hold it down and press the record-arm button for any track with audio on it and that audio will be cleared.
 
-Hold the delete key by itself for 5 seconds to reset the current REC page parameters to defaults. The delete key flashes three times quickly to confirm. This resets current speed, reverse, loop, mixer level, gate mode, track groups, and active recall state, puts every track's pan back hard to its output side, sets every filter back to 8 kHz, and clears held CV pan offsets and rotations, then saves those defaults to flash. Currently playing patterns are stopped so they do not immediately re-apply old automation. It does **not** reset master volume, or delete audio, patterns, or saved recall slots.
+Hold the delete key by itself for 5 seconds to reset the current REC page parameters to defaults. The delete key flashes three times quickly to confirm. This resets current speed, reverse, loop, mixer level, gate mode, track groups, and active recall state, puts every track's pan back hard to its output side, sets every filter back to open, and clears held CV pan offsets and rotations, then saves those defaults to flash. Currently playing patterns are stopped so they do not immediately re-apply old automation. It does **not** reset master volume, or delete audio, patterns, or saved recall slots.
 
 ### Input monitor
 
@@ -128,7 +128,7 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). Volume control is "last-write-wins" so updating main volume via grid will take precedence over the main knob control until the main knob's next change.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter).
 
 ## CUT page: playhead cutting and loop-a-section
 
@@ -204,11 +204,12 @@ Tap to flip playback direction. LED is bright when reverse is on. On 16-wide gri
 
 ### Filter
 
-On 16-wide grids every track has its own 4-pole low-pass filter, modelled on the classic Moog ladder with a gentle fixed resonance (a slight lift just below the cutoff).
+On 16-wide grids every track has its own 3-pole (−18 dB/octave) low-pass filter, modelled on the classic Moog ladder with a gentle fixed resonance (a slight lift just below the cutoff).
 
-- **Hold the reverse key** (col 7) on a track row. The mixer keys (cols 2–6) on that row turn into the filter: from left to right **600 Hz, 1.5 kHz, 4 kHz, 8 kHz, and open** (no filtering). Every track starts at **8 kHz**, which takes the top off the ADPCM hiss; pick open for the full bandwidth. The bright key shows the current cutoff, sliding between keys as it moves.
+- **Hold the reverse key** (col 7) on a track row. The mixer keys (cols 2–6) on that row turn into the filter: from left to right **100 Hz, 400 Hz, 1.5 kHz, 5 kHz, and open** (no filtering). At 100 Hz the track is nearly silent: only sub-bass is left. Every track starts **open** (full bandwidth); 5 kHz takes the top off the ADPCM hiss. The bright key shows the current cutoff, sliding between keys as it moves.
 - **While holding**, press one of those keys to set the cutoff. Release the reverse key and the mixer keys go back to setting the level.
-- **Glide**: on a playing track the cutoff glides at 500 ms per key, so a sweep from the darkest setting to open takes about 2 seconds. Stopped tracks jump straight there.
+- **Knob Main as the filter knob**: while you hold the reverse key, Knob Main sets the cutoff continuously, darkest fully left, open fully right, and leaves the master volume alone. It picks the cutoff up first: nothing changes until you turn the knob to the current cutoff (or past it), so the filter never jumps. Holding several rows, the knob picks up the topmost one and sets them all together. Saves and patterns keep the nearest key. When you let go, the knob picks the master volume up again the same way.
+- **Glide**: on a playing track the cutoff glides at 50 ms per key, so a sweep from the darkest setting to open takes about 0.2 seconds. Stopped tracks jump straight there.
 - You can hold the reverse keys on **several rows at once** to watch or set several filters together.
 
 The filter is saved, recorded into patterns, and captured by recalls. With [CV In 2](#cv-inputs) in filter mode, the CV sets the cutoff of its target tracks directly and their filter keys are ignored while it's plugged in.

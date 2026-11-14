@@ -447,6 +447,55 @@ static void trackstage()
 	}
 }
 
+/* Knob Main pickup: the master volume and, with a reverse key held, that
+ * row's cutoff follow the knob only once it reaches them, so neither jumps
+ * after the grid moved the volume or the knob did the other job. */
+static void knob_main(int v) { card->sim.knobs[ComputerCard::Main] = v; idle(0.02); }
+static void kcheck(const char *what, bool ok)
+{
+	printf("%s %s (master %u, t1 lpf %u slot %u)\n", ok ? "PASS" : "FAIL", what,
+	       mlr_master_level_raw, (unsigned)(mlr_tracks[0].lpf_target >> 12), mlr_tracks[0].lpf_slot);
+	if (!ok) bad = 1;
+}
+static void knob_pickup()
+{
+	idle(1.0);
+	const int MASTER_Y = 7;
+	mlr_track_t *tr = &mlr_tracks[0];
+	uint32_t open = (uint32_t)MLR_LPF_OPEN << 20;
+	kcheck("tracks start open", tr->lpf_target == open);
+	knob_main(2000);
+	kcheck("knob sets the master", mlr_master_level_raw == 2000);
+	tap(15, MASTER_Y); idle(0.1);
+	kcheck("grid row sets the master", mlr_master_level_raw == 0);
+	knob_main(2100);
+	kcheck("knob away from it: no jump", mlr_master_level_raw == 0);
+	knob_main(30);
+	kcheck("knob reaches it: picked up", mlr_master_level_raw == 30);
+	knob_main(500);
+	kcheck("then follows", mlr_master_level_raw == 500);
+	key(7, 1, true); idle(0.1);
+	knob_main(1000);
+	kcheck("held, knob away from the cutoff: nothing moves", tr->lpf_target == open && mlr_master_level_raw == 500);
+	knob_main(4095);
+	knob_main(0);
+	kcheck("held, picked up: knob left = darkest", tr->lpf_target == 0 && tr->lpf_slot == 0 && mlr_master_level_raw == 500);
+	key(7, 1, false); idle(0.1);
+	kcheck("a hold that set the cutoff doesn't toggle reverse", !mlr_get_reverse(0));
+	knob_main(100);
+	kcheck("released, knob below the master: no jump", mlr_master_level_raw == 500);
+	knob_main(700);
+	kcheck("knob crosses the master: picked up", mlr_master_level_raw == 700);
+	key(7, 1, true); idle(0.1);
+	tap(4, 1); idle(0.1);
+	kcheck("cutoff key while holding", tr->lpf_target == 2u << 20);
+	knob_main(1500);
+	kcheck("after a key the knob waits for it again", tr->lpf_target == 2u << 20);
+	knob_main(3000);
+	kcheck("knob crosses it: follows", tr->lpf_target == (3000u * 16384u / 4095u) << 8);
+	key(7, 1, false); idle(0.1);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -461,6 +510,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(argv[1], "odreplacekey")) odreplacekey();
 	else if (!strcmp(argv[1], "lanestage")) lanestage();
 	else if (!strcmp(argv[1], "trackstage")) trackstage();
+	else if (!strcmp(argv[1], "knob_pickup")) knob_pickup();
 	else { fprintf(stderr, "unknown scenario %s\n", argv[1]); return 1; }
 	printf("%s\n", bad ? "FAIL" : "ok");
 	return bad ? 3 : 0;

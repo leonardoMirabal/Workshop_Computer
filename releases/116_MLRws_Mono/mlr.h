@@ -149,17 +149,17 @@ static inline uint8_t mlr_channel_clamp(uint8_t ch)
 #define MLR_EVT_PAN          21   /* per-track pan: param_a = -MLR_PAN_STEPS..+MLR_PAN_STEPS */
 #define MLR_EVT_LPF          22   /* per-track low-pass: param_a = 0..MLR_LPF_SLOTS-1 */
 
-/* Per-track 4-pole ladder low-pass, Moog style with a little fixed resonance
- * (feedback k = 1, ~+2.3 dB peak at every setting) (grid modes):
- * 5 slots on the REC mixer keys, 0 = darkest (-3 dB at 600 Hz), 1.5 kHz,
- * 4 kHz, 8 kHz, MLR_LPF_OPEN = fully open (bypassed). Tracks default to
- * 8 kHz (MLR_LPF_DEFAULT), which takes the top off the ADPCM hiss. */
+/* Per-track 3-pole (-18 dB/oct) ladder low-pass, Moog style with a little
+ * fixed resonance (feedback k = 1, ~+0.7 dB peak at every setting) (grid
+ * modes): 5 slots on the REC mixer keys, 0 = darkest (-3 dB at 100 Hz, near
+ * closed), 400 Hz, 1.5 kHz, 5 kHz, MLR_LPF_OPEN = fully open (bypassed).
+ * Tracks default to open (MLR_LPF_DEFAULT), as in MLRws Stereo. */
 #define MLR_LPF_SLOTS          5
 #define MLR_LPF_OPEN           (MLR_LPF_SLOTS - 1)
 #ifndef MLR_LPF_DEFAULT
-#define MLR_LPF_DEFAULT        3
+#define MLR_LPF_DEFAULT        MLR_LPF_OPEN
 #endif
-#define MLR_LPF_GLIDE_SAMPLES  (MLR_SAMPLE_RATE_HZ / 2u)  /* cutoff glides one key per 500 ms */
+#define MLR_LPF_GLIDE_SAMPLES  (MLR_SAMPLE_RATE_HZ / 20u) /* cutoff glides one key per 50 ms */
 #define MLR_PAN_GLIDE_SAMPLES  (MLR_SAMPLE_RATE_HZ / 10u)  /* pan glides one step per 100 ms */
 
 /* Per-track pan (grid modes): -MLR_PAN_STEPS = hard Out 1, 0 = centre,
@@ -314,14 +314,14 @@ typedef struct {
 	int16_t        interp_prev[MLR_NUM_CHANNELS]; /* previous sample for interp */
 	int16_t        last_out[MLR_NUM_CHANNELS];   /* last post-volume output sample */
 	uint16_t       lpf_g;                /* per-stage TPT coefficient at lpf_pos, Q15 (32768 = open) */
-	uint16_t       lpf_g4r;              /* G^4 / (1 + G^4), Q15 */
-	uint16_t       lpf_c[4];             /* (1-G) G^(3-k) / (1 + G^4), Q15: state k's share of y4 */
+	uint16_t       lpf_g3r;              /* G^3 / (1 + G^3), Q15 */
+	uint16_t       lpf_c[4];             /* (1-G) G^(2-k) / (1 + G^3), Q15: state k's share of y3 (c[3] = 0) */
 	uint16_t       pan_gl, pan_gr;       /* target gains, Q15 (32768 = unity) */
 	uint16_t       pan_gl_cur, pan_gr_cur; /* slewed gains used by the mixer */
 	uint16_t          seek_xfade_pos;
 	uint32_t       playhead;           /* current sample in track */
 	volatile uint32_t lpf_pos;           /* cutoff position, slot << 20 (0 = darkest .. 4 << 20 = open);
-	                                      * glides to lpf_target at one key per 500 ms; read by the grid display */
+	                                      * glides to lpf_target at one key per 50 ms; read by the grid display */
 	uint32_t       lpf_target, lpf_step; /* destination (slot << 20) and per-sample step */
 	int32_t        lpf_s[4];             /* ladder stage states, Q4 (1/16-sample precision) */
 	int32_t        pan_pos;              /* base pan as heard, pan << 20 once the glide lands */
@@ -404,7 +404,7 @@ typedef struct {
 	bool           lane_pan_pending;     /* RAM-only: a lane picked on the track's audio; its
 	                                      * next overdub moves it to that lane's side */
 	uint8_t        lpf_slot;             /* 0..MLR_LPF_OPEN (scene) */
-	uint16_t       lpf_g4, lpf_r;        /* G^4 and 1 / (1 + G^4), Q15: zero-delay feedback solve */
+	uint16_t       lpf_g3, lpf_r;        /* G^3 and 1 / (1 + G^3), Q15: zero-delay feedback solve */
 	bool           cv1_pitch_enabled;    /* true = cut keys on this row update CV1 pitch. */
 	bool           channel_user_chosen;  /* RAM-only: true once the user has explicitly picked
 	                                      * a channel on the grid; suppresses auto-detect override */
