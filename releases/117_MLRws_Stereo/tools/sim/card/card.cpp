@@ -1196,9 +1196,9 @@ static void clock_out()
 	tap(15, Y); idle(0.05);
 	check(mlr_clock_on && mlr_master_level_raw == m0, "tap: clock on, master stays (%u)", mlr_master_level_raw);
 	int p1 = pulse_edges(0, 4.0, nullptr), p2 = 0;
-	check(p1 >= 7 && p1 <= 9, "120 BPM: Pulse Out 1 about 8 pulses in 4 s (%d)", p1);
+	check(p1 >= 31 && p1 <= 33, "120 BPM, 4 PPQN: Pulse Out 1 32 pulses in 4 s (%d)", p1);
 	pulse_edges(1, 4.0, &p2);
-	check(p2 >= 3 && p2 <= 5, "half speed: Pulse Out 2 about 4 pulses in 4 s (%d)", p2);
+	check(p2 >= 15 && p2 <= 17, "half: Pulse Out 2 16 pulses in 4 s (%d)", p2);
 	/* hold + knob: pickup, then sets the tempo */
 	knob_main(3000);  /* above the tempo's spot (the master follows) */
 	m0 = mlr_master_level_raw;
@@ -1207,10 +1207,12 @@ static void clock_out()
 	check(sim_grid_led[1][3] == 15 && sim_grid_led[1][2] == 0 && sim_grid_led[1][6] == 15 &&
 	      sim_grid_led[3][10] == 15 && sim_grid_led[3][11] == 0 && sim_grid_led[3][12] == 15,
 	      "held: the grid shows the tempo");
+	check(mlr_clock_bpm == 120, "held, knob still: the tempo stays (%u)", mlr_clock_bpm);
 	knob_main(3500);
-	check(mlr_clock_bpm == 120 && mlr_master_level_raw == m0, "knob away from the tempo: nothing moves (%u)", mlr_clock_bpm);
-	int at = (120 - 40) * 4095 / 200;
-	knob_main(at); knob_main(4095);
+	check(mlr_clock_bpm == 211 && mlr_master_level_raw == m0, "knob moves: the tempo jumps to it, no pickup (%u)", mlr_clock_bpm);
+	knob_main(4095);
+	{ int e = 0; pulse_edges(0, 1.0, &e);
+	  check(e >= 15 && e <= 17, "240 BPM: 16 pulses in 1 s (%d)", e); }
 	check(mlr_clock_bpm == 240 && mlr_master_level_raw == m0, "picked up: knob right = 240 BPM (%u, master %u)", mlr_clock_bpm, mlr_master_level_raw);
 	knob_main(0);
 	check(mlr_clock_bpm == 40, "knob left = 40 BPM (%u)", mlr_clock_bpm);
@@ -1219,7 +1221,7 @@ static void clock_out()
 	key(15, Y, false); idle(0.1);
 	check(mlr_clock_on, "a hold that set the tempo doesn't stop the clock");
 	pulse_edges(0, 3.0, &p1);
-	check(p1 >= 6 && p1 <= 8, "140 BPM: about 7 pulses in 3 s (%d)", p1);
+	check(p1 >= 27 && p1 <= 29, "140 BPM: 28 pulses in 3 s (%d)", p1);
 	knob_main(2200);
 	check(mlr_master_level_raw == m0, "released: master waits for the knob (%u)", mlr_master_level_raw);
 	mlr_scene_save_start(); idle(1.5);

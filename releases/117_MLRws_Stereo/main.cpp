@@ -135,8 +135,10 @@ extern "C" {
 /* Clock (mlr_clock_on): the last master-row key, tapped (shorter than
  * this, the tempo untouched), starts / stops it. */
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
-#define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses */
-/* phase step per sample per BPM, Q8: 2^32 / (60 * rate) << 8 */
+#define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each (Pulse Out 2: half, 8ths) */
+#define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses (62.5 ms apart at 240 BPM) */
+/* phase step per sample per BPM, Q8: 2^32 / (60 * rate) << 8 (one wrap
+ * per beat; times CLOCK_PPQN for one per pulse, < 2^32 at 240 BPM) */
 #define CLOCK_INC_PER_BPM_Q8   ((uint32_t)((1ull << 40) / (60ull * MLR_SAMPLE_RATE_HZ)))
 
 /* The record re-arm delay left (rec_start_lockout_samples_), as core 0 last
@@ -2025,8 +2027,8 @@ private:
 	volatile bool clock_hold_ = false;   /* the clock key (last master-row key) is held */
 	bool       clock_tempo_edited_ = false;  /* this hold's knob set the tempo: no toggle */
 	uint32_t   clock_hold_samples_ = 0;  /* how long the clock key has been held */
-	uint32_t   clock_phase_ = 0;         /* beat phase, wraps once per beat */
-	uint32_t   clock_beat_ = 0;          /* beats since the clock started */
+	uint32_t   clock_phase_ = 0;         /* pulse phase, wraps once per Pulse Out 1 pulse */
+	uint32_t   clock_beat_ = 0;          /* Pulse Out 1 pulses since the clock started */
 	uint32_t   clock_p1_ = 0, clock_p2_ = 0;  /* Pulse Out 1 / 2 pulse countdowns */
 	bool       clock_led2_latch_ = false;  /* a half-speed pulse since the last LED frame */
 	inline static Mode s_mode_ = Mode::HostMLR;
@@ -3258,7 +3260,7 @@ private:
 		if (!released && grid.held((uint8_t)col, (uint8_t)row)) return;
 		if (released && !clock_tempo_edited_ && clock_hold_samples_ < CLOCK_TAP_SAMPLES) {
 			if (!mlr_clock_on) {
-				clock_beat_ = 0xFFFFFFFFu;  /* the first beat fires at once, on both outputs */
+				clock_beat_ = 0xFFFFFFFFu;  /* the first pulse fires at once, on both outputs */
 				clock_phase_ = 0u - clock_inc();
 			}
 			mlr_clock_on = mlr_clock_on ? 0u : 1u;
@@ -3269,22 +3271,22 @@ private:
 
 	static uint32_t clock_inc()
 	{
-		return ((uint32_t)mlr_clock_bpm * CLOCK_INC_PER_BPM_Q8) >> 8;
+		return ((uint32_t)mlr_clock_bpm * CLOCK_PPQN * CLOCK_INC_PER_BPM_Q8) >> 8;
 	}
 
-	/* Every sample while the clock runs: Pulse Out 1 every beat, Pulse
-	 * Out 2 every second beat. */
+	/* Every sample while the clock runs: Pulse Out 1 at CLOCK_PPQN (4
+	 * pulses per beat, 16ths), Pulse Out 2 at half that (8ths). LEDs 5 and 6 flash on
+	 * every beat and every second beat (a pulse each would keep them lit). */
 	void __not_in_flash("service_clock") service_clock()
 	{
 		uint32_t p = clock_phase_ + clock_inc();
 		if (p < clock_phase_) {
 			clock_beat_++;
 			clock_p1_ = CLOCK_PULSE_SAMPLES;
-			pulse1_led_latch_ = true;
-			if (!(clock_beat_ & 1u)) {
-				clock_p2_ = CLOCK_PULSE_SAMPLES;
-				clock_led2_latch_ = true;
-			}
+			if (!(clock_beat_ & 1u)) clock_p2_ = CLOCK_PULSE_SAMPLES;
+			uint32_t in_bar = clock_beat_ % (2u * CLOCK_PPQN);
+			if (in_bar % CLOCK_PPQN == 0) pulse1_led_latch_ = true;
+			if (in_bar == 0) clock_led2_latch_ = true;
 		}
 		clock_phase_ = p;
 		PulseOut1(clock_p1_ > 0);
@@ -4044,7 +4046,8 @@ private:
 	 * not CV In 2's filter targets while it is plugged); while balance keys
 	 * are held (stereo, col 1), those rows' level (left = silent, right =
 	 * +3 dB, continuous); while the clock key is held, the tempo (left =
-	 * MLR_CLOCK_BPM_MIN, right = MLR_CLOCK_BPM_MAX). Pickup: the knob changes a value only once it has
+	 * MLR_CLOCK_BPM_MIN, right = MLR_CLOCK_BPM_MAX; no pickup, it jumps to
+	 * the knob as soon as the knob moves). Pickup, for the rest: the knob changes a value only once it has
 	 * reached it (come within KNOB_PICKUP_WINDOW or crossed it), so nothing
 	 * ever jumps, also after the grid, a pattern or a recall moved it or the
 	 * knob was off doing another job. */
@@ -4109,7 +4112,14 @@ private:
 			main_knob_job_ = job;
 			main_knob_attached_ = false;
 			main_knob_side_ = 0;
-			if (hold) {
+			if (job == KNOB_JOB_TEMPO) {
+				/* the tempo jumps to the knob on its first real move (no
+				 * pickup: the one value that may jump) */
+				main_knob_hold_wrote_ = false;
+				main_knob_attached_ = true;
+				main_knob_wrote_ = bpm_to_knob(mlr_clock_bpm);
+				main_knob_last_raw_ = knob;
+			} else if (hold) {
 				main_knob_hold_wrote_ = false;
 			} else if (!main_knob_hold_wrote_ && (int)mlr_master_level_raw == main_knob_master_) {
 				/* back from a hold that set nothing, the volume untouched
@@ -5183,9 +5193,9 @@ private:
 			grid.frameLedUnchecked(col, row, g);
 		}
 		/* the last key is the clock key: while the clock runs it flashes
-		 * on the beat */
+		 * on the beat (the first quarter of each) */
 		if (mlr_clock_on)
-			grid.frameLedUnchecked(gw - 1, row, clock_phase_ < 0x40000000u ? 15 : 3);
+			grid.frameLedUnchecked(gw - 1, row, clock_beat_ % CLOCK_PPQN < CLOCK_PPQN / 4u ? 15 : 3);
 		if (clock_hold_) draw_clock_tempo();
 	}
 

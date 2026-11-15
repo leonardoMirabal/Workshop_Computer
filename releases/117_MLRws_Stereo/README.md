@@ -50,7 +50,7 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
 - **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value. While you turn it, a pattern's or recall's volume step doesn't take the volume away.
 - **Knob Main is the track level knob while you hold a balance key** (col 1, stereo mode, 16-wide grids): any level from silent to +3 dB, not just the five mixer slots, with the same pickup. The exact level is saved, and goes into patterns and recalls.
 - **Mono takes key** (row 0 col 13, stereo mode, 16-wide grids): lit = new recordings sum Audio In 1 and Audio In 2 into one mono channel, played at the centre, twice as long as a stereo take; dim = stereo, as before. Saved.
-- **Clock out**: tap the last key of the grid's bottom row to start or stop a clock: Pulse Out 1 pulses every beat, Pulse Out 2 every second beat. Hold the key to see the tempo on the grid, and turn Knob Main to set it (40–240 BPM). That key no longer sets the volume to silent. Saved.
+- **Clock out**: tap the last key of the grid's bottom row to start or stop a clock: Pulse Out 1 gives 16th notes (4 pulses per beat), Pulse Out 2 8th notes. Hold the key to see the tempo on the grid, and turn Knob Main to set it (40–240 BPM; it jumps to the knob). That key no longer sets the volume to silent. Saved.
 
 ### 2.0.0
 
