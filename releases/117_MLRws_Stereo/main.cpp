@@ -135,6 +135,7 @@ extern "C" {
  * than this that changed nothing toggles the setting; longer only shows
  * its name and value. */
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
+#define KNOB_PER_BPM           32    /* clock held: Knob Main travel per BPM (relative) */
 #define SETTINGS_SHOW_SAMPLES  (MLR_SAMPLE_RATE_HZ * 3u)  /* a toggled setting's new value shows this long */
 #define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each */
 #define CLOCK_BAR_PULSES       (4u * CLOCK_PPQN)  /* 4/4: synced takes are whole bars */
@@ -1884,6 +1885,7 @@ private:
 	int        main_knob_wrote_ = -1;      /* the value as last seen or set, knob scale */
 	int8_t     main_knob_side_ = 0;        /* detached: which side of the value the knob is on */
 	bool       main_knob_attached_ = false;
+	int32_t    tempo_knob_acc_ = 0;      /* tempo job: knob travel not yet a whole BPM */
 	uint8_t    main_knob_job_ = 0;         /* KNOB_JOB_*: master, held rows' cutoff or level */
 	bool       main_knob_hold_wrote_ = false;  /* the knob set something during this hold */
 	uint8_t    main_knob_level_rows_ = 0;  /* rows whose level the knob set in this balance hold */
@@ -4323,12 +4325,13 @@ private:
 			main_knob_attached_ = false;
 			main_knob_side_ = 0;
 			if (job == KNOB_JOB_TEMPO) {
-				/* the tempo jumps to the knob on its first real move (no
-				 * pickup: the one value that may jump) */
+				/* the tempo moves with the knob from where it is (relative:
+				 * no pickup, no jump) */
 				main_knob_hold_wrote_ = false;
 				main_knob_attached_ = true;
 				main_knob_wrote_ = bpm_to_knob(mlr_clock_bpm);
 				main_knob_last_raw_ = knob;
+				tempo_knob_acc_ = 0;
 			} else if (hold) {
 				main_knob_hold_wrote_ = false;
 			} else if (!main_knob_hold_wrote_ && (int)mlr_master_level_raw == main_knob_master_) {
@@ -4413,8 +4416,17 @@ private:
 				main_knob_hold_wrote_ = true;
 				main_knob_level_rows_ |= rows;
 			} else if (job == KNOB_JOB_TEMPO && !mlr_clock_ext) {  /* external: the pulses set it */
-				uint8_t bpm = (uint8_t)(MLR_CLOCK_BPM_MIN +
-					((uint32_t)knob * (MLR_CLOCK_BPM_MAX - MLR_CLOCK_BPM_MIN) + 2047u) / 4095u);
+				/* relative: one BPM per KNOB_PER_BPM of travel, from the
+				 * tempo as it is (a full turn is about 128 BPM) */
+				if (main_knob_last_raw_ >= 0) tempo_knob_acc_ += knob - main_knob_last_raw_;
+				int steps = tempo_knob_acc_ / KNOB_PER_BPM;
+				tempo_knob_acc_ -= steps * KNOB_PER_BPM;
+				int b = (int)mlr_clock_bpm + steps;
+				if (b < (int)MLR_CLOCK_BPM_MIN || b > (int)MLR_CLOCK_BPM_MAX) {
+					b = b < (int)MLR_CLOCK_BPM_MIN ? (int)MLR_CLOCK_BPM_MIN : (int)MLR_CLOCK_BPM_MAX;
+					tempo_knob_acc_ = 0;  /* at the end: turning back moves it at once */
+				}
+				uint8_t bpm = (uint8_t)b;
 				main_knob_wrote_ = bpm_to_knob(bpm);
 				main_knob_hold_wrote_ = true;
 				set_hold_edited_ = true;  /* the hold set the tempo: no outputs toggle */

@@ -161,7 +161,7 @@ static double now_s() { return sim_now_ns / 1e9; }
 static void key(int x, int y, bool down) { sim_grid_key(x, y, down ? 1 : 0); }
 static void tap(int x, int y, double hold = 0.03) { key(x, y, true); idle(hold); key(x, y, false); }
 
-static const int DEL_X = 14, DEL_Y = 0;
+static const int DEL_X = 15, DEL_Y = 0;
 static void hold_delete_tap(int x, int y)
 {
 	key(DEL_X, DEL_Y, true); idle(0.15);
@@ -1211,21 +1211,19 @@ static void clock_out()
 	      sim_grid_led[3][10] == 15 && sim_grid_led[3][11] == 0 && sim_grid_led[3][12] == 15,
 	      "held: the grid shows the tempo");
 	check(mlr_clock_bpm == 120, "held, knob still: the tempo stays (%u)", mlr_clock_bpm);
-	knob_main(3500);
-	check(mlr_clock_bpm == 211 && mlr_master_level_raw == m0, "knob moves: the tempo jumps to it, no pickup (%u)", mlr_clock_bpm);
+	knob_main(3640);
+	check(mlr_clock_bpm == 140 && mlr_master_level_raw == m0, "relative: 640 of travel = +20 BPM from 120 (%u)", mlr_clock_bpm);
 	knob_main(4095);
-	{ int e = 0; pulse_edges(0, 1.0, &e);
-	  check(e >= 15 && e <= 17, "240 BPM: 16 pulses in 1 s (%d)", e); }
-	check(mlr_clock_bpm == 240 && mlr_master_level_raw == m0, "picked up: knob right = 240 BPM (%u, master %u)", mlr_clock_bpm, mlr_master_level_raw);
+	check(mlr_clock_bpm == 154, "+455 = +14 (%u)", mlr_clock_bpm);
 	knob_main(0);
-	check(mlr_clock_bpm == 40, "knob left = 40 BPM (%u)", mlr_clock_bpm);
-	knob_main(2048);
-	check(mlr_clock_bpm == 140, "middle = 140 BPM (%u)", mlr_clock_bpm);
+	check(mlr_clock_bpm == 40 && mlr_master_level_raw == m0, "a full turn down: stops at 40 (%u, master %u)", mlr_clock_bpm, mlr_master_level_raw);
+	knob_main(3200);
+	check(mlr_clock_bpm == 140, "back up from the end at once: +100 (%u)", mlr_clock_bpm);
 	key(15, Y, false); idle(0.1);
 	check(mlr_clock_on, "a hold that set the tempo doesn't stop the clock");
 	pulse_edges(0, 3.0, &p1);
 	check(p1 >= 27 && p1 <= 29, "140 BPM: 28 pulses in 3 s (%d)", p1);
-	knob_main(2200);
+	knob_main(3600);  /* (the knob rests above the master: no crossing) */
 	check(mlr_master_level_raw == m0, "released: master waits for the knob (%u)", mlr_master_level_raw);
 	mlr_scene_save_start(); idle(1.5);
 	mlr_clock_bpm = 90; mlr_clock_on = 0;
