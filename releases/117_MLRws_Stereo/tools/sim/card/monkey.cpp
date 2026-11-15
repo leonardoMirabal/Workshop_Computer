@@ -760,7 +760,7 @@ static void check_leds(void)
 	if (bot[COL_MONITOR] != want)
 		fail("led", "monitor key %u, monitor %u (want %d)", bot[COL_MONITOR], mlr_monitor_mode, want);
 	/* row 0's old settings columns stay dark */
-	static const int dark0[] = { 2, 3, 8, 13, 15 };
+	static const int dark0[] = { 2, 3, 8, 13, 14 };
 	for (int c : dark0)
 		if (row[c] != 0) fail("led", "row 0 col %d lit %u (want dark)", c, row[c]);
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
@@ -1221,7 +1221,7 @@ static int rr(int a, int b) { return a + rn(b - a + 1); }
 static double uf(double a, double b) { return a + (b - a) * (double)(rnd() >> 11) / 9007199254740992.0; }
 static bool chance(double p) { return uf(0, 1) < p; }
 
-static const int COL_REC_PAGE = 0, COL_CUT_PAGE = 1, COL_DELETE = 14;
+static const int COL_REC_PAGE = 0, COL_CUT_PAGE = 1, COL_DELETE = 15;
 static const int COL_ARM = 0, COL_ARM2 = 1, COL_REV = 7, COL_PLAY = 15;
 static int gpage = -1;               /* the page the generator thinks is up (-1 unknown) */
 static bool held[16][8];

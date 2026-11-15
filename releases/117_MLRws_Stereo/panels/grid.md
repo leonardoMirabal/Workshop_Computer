@@ -69,7 +69,7 @@ The keys at each of the four grid edges have common functionality no matter whic
 
 ![Row 0 chrome](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/117_MLRws_Stereo/docs/images/chrome.jpg)
 
-The top row has the original MLRws layout. On 16-wide grids: col 0 REC page, col 1 CUT page, cols 4–7 Pattern 1–4, cols 9–12 Recall 1–4, col 14 DELETE. Cols 2, 3, 8, 13 and 15 are dark and do nothing. On 8x8 grids: col 0 REC, col 1 CUT, cols 3–6 Pattern 1–4, col 7 DELETE, and col 2 is dark. Every setting added since then sits on the bottom row, to the right of the volume keys (see [Settings keys](#settings-keys-bottom-row)).
+The top row has the original MLRws layout. On 16-wide grids: col 0 REC page, col 1 CUT page, cols 4–7 Pattern 1–4, cols 9–12 Recall 1–4, col 15 DELETE (col 14 in 1.2.1). Cols 2, 3, 8, 13 and 14 are dark and do nothing. On 8x8 grids: col 0 REC, col 1 CUT, cols 3–6 Pattern 1–4, col 7 DELETE, and col 2 is dark. Every setting added since then sits on the bottom row, to the right of the volume keys (see [Settings keys](#settings-keys-bottom-row)).
 
 ### Settings keys (bottom row)
 
@@ -86,7 +86,7 @@ The settings keys sit at the right end of the bottom row, on both pages:
 
 The rest of the row is the [main volume](#grid-based-main-volume-control): cols 0–9 on 16-wide grids, cols 0–3 on 8x8. The takes key is dark and does nothing in dual mono mode.
 
-- **Tap** a settings key (release it within half a second) to toggle the setting. The new value then shows on the grid for about a second and a half.
+- **Tap** a settings key (release it within half a second) to toggle the setting. The new value then shows on the grid for 3 seconds.
 - **Hold** a settings key to see the setting's name and value, written across the track rows (scrolling left when it's longer than the grid): for example `SYNC ON`, `MONITOR OFF`, `REC OVERDUB`, `FLOW DIRECT`, `TAKES MONO` or `CLOCK EXT`. A longer hold only shows it; nothing changes. Holding the clock key shows the tempo instead (see [Clock](#clock)).
 
 

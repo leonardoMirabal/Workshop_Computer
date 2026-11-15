@@ -1344,7 +1344,7 @@ static void ext_clock()
  * 14 SYNC, 13 MONITOR, 12 REC MODE, 11 FLOW, 10 TAKES; cols 0-9 the
  * master. A tap (released within 0.5 s) toggles; a longer hold only shows
  * the name and value over rows 1-5; CLOCK held + SYNC tapped = internal /
- * external clock. Row 0 cols 2, 3, 8, 13, 15 are dark and do nothing. */
+ * external clock. Row 0 cols 2, 3, 8, 13, 14 are dark and do nothing. */
 struct Setting { const char *name; int col; uint32_t (*get)(); };
 static uint32_t st_clock() { return mlr_clock_on != 0; }
 static uint32_t st_sync() { return mlr_clock_sync != 0; }
@@ -1391,7 +1391,7 @@ static void settings_row()
 		check(sim_grid_led[Y][12] == want, "%s: record mode key %u (want %d)", when, sim_grid_led[Y][12], want);
 		want = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3;
 		check(sim_grid_led[Y][13] == want, "%s: monitor key %u (want %d)", when, sim_grid_led[Y][13], want);
-		const int dark[] = { 2, 3, 8, 13, 15 };
+		const int dark[] = { 2, 3, 8, 13, 14 };
 		for (int c : dark) check(sim_grid_led[0][c] == 0, "%s: row 0 col %d dark (%u)", when, c, sim_grid_led[0][c]);
 	};
 	leds_ok("start");
@@ -1427,9 +1427,9 @@ static void settings_row()
 	idle(1.5);
 	/* row 0's old settings columns do nothing */
 	uint32_t a1 = st_all();
-	const int old[] = { 2, 3, 8, 13, 15 };
+	const int old[] = { 2, 3, 8, 13, 14 };
 	for (int c : old) { tap(c, 0); idle(0.3); }
-	check(st_all() == a1, "row 0 cols 2, 3, 8, 13, 15: no setting changes (%02x -> %02x)", a1, st_all());
+	check(st_all() == a1, "row 0 cols 2, 3, 8, 13, 14: no setting changes (%02x -> %02x)", a1, st_all());
 	/* the master keys: col 0 loudest, col 9 silent, no setting changes */
 	tap(9, Y); idle(0.1);
 	check(mlr_master_level_raw == 0 && st_all() == a1, "col 9: master silent (%u)", mlr_master_level_raw);

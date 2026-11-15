@@ -13,13 +13,13 @@
  * Col 14 → Col 7, and omits the recall block and the record-mode key):
  *   Col 0     = REC page (DELETE + REC: monitor on / off)
  *   Col 1     = CUT page
- *   (Cols 2, 3, 8, 13 and 15 dark: as in 1.2.1; the settings added since
+ *   (Cols 2, 3, 8, 13 and 14 dark; the settings added since 1.2.1
  *   are on the bottom row's right end, see draw_bottom_vu_row)
  *   Cols 4–7  = Pattern 1–4 (timed motion recorders)
  *   Cols 9–12 = Recall 1–4 (instant snapshot slots, 16-wide only)
  *   Col 13    = new takes mono / stereo (lit = mono: In 1 + In 2 summed,
  *               centred, twice the length; stereo mode, 16-wide only)
- *   Col 14    = ALT modifier
+ *   Col 15    = ALT modifier (DELETE; col 14 in 1.2.1)
  *
  * Input mode (saved; swap it by holding the switch Down at power-up):
  *   Stereo (default): one arm key (col 0); on 16-wide, hold col 1 and
@@ -135,7 +135,7 @@ extern "C" {
  * than this that changed nothing toggles the setting; longer only shows
  * its name and value. */
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
-#define SETTINGS_SHOW_SAMPLES  (MLR_SAMPLE_RATE_HZ * 3u / 2u)  /* a toggled setting's new value shows this long */
+#define SETTINGS_SHOW_SAMPLES  (MLR_SAMPLE_RATE_HZ * 3u)  /* a toggled setting's new value shows this long */
 #define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each */
 #define CLOCK_BAR_PULSES       (4u * CLOCK_PPQN)  /* 4/4: synced takes are whole bars */
 #define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses (62.5 ms apart at 240 BPM) */
@@ -2098,7 +2098,7 @@ private:
 	/** Play/stop/gate column (rightmost on grid). */
 	int play_col() const { return small_grid_ ? 7 : 15; }
 	/** ALT/delete column on row 0. */
-	int alt_col() const { return small_grid_ ? 7 : 14; }
+	int alt_col() const { return small_grid_ ? 7 : 15; }  /* DELETE: the top-right key */
 	/** Number of CUT scrub columns. CUT track rows use the full grid width. */
 	int cut_cols() const { return grid_width(); }
 	/** First cut column index on the grid. */
@@ -5415,7 +5415,8 @@ private:
 	}
 
 	/* A settings key's name and value as 3x5 text over the track rows,
-	 * scrolling left (after half a second) when wider than the grid. */
+	 * scrolling left (after 0.8 s, about 6 columns a second) when wider
+	 * than the grid. */
 	void __not_in_flash("draw_setting_text") draw_setting_text(uint8_t k)
 	{
 		const char *t;
@@ -5448,7 +5449,7 @@ private:
 		if (w > gw) {
 			uint32_t ms = set_text_ticks_ / 3u;  /* UI ticks at 3 kHz */
 			period = w + 4;
-			off = ms < 500u ? 0 : (int)(((ms - 500u) / 90u) % (uint32_t)period);  /* ~11 columns a second */
+			off = ms < 800u ? 0 : (int)(((ms - 800u) / 160u) % (uint32_t)period);
 		}
 		for (int copy = 0; copy < (period ? 2 : 1); copy++) {
 			int x0 = copy * period - off;
