@@ -13,14 +13,13 @@
  * Col 14 → Col 7, and omits the recall block and the record-mode key):
  *   Col 0     = REC page (DELETE + REC: monitor on / off)
  *   Col 1     = CUT page
- *   Col 2     = record flow (lit = Direct, dim = Switch; both grid sizes)
- *   Col 3     = record mode (lit = Overdub, dim = Replace; 16-wide only)
+ *   (Cols 2, 3, 8, 13 and 15 dark: as in 1.2.1; the settings added since
+ *   are on the bottom row's right end, see draw_bottom_vu_row)
  *   Cols 4–7  = Pattern 1–4 (timed motion recorders)
  *   Cols 9–12 = Recall 1–4 (instant snapshot slots, 16-wide only)
  *   Col 13    = new takes mono / stereo (lit = mono: In 1 + In 2 summed,
  *               centred, twice the length; stereo mode, 16-wide only)
  *   Col 14    = ALT modifier
- *   Col 15    = input monitor on / off (lit = on; 16-wide only)
  *
  * Input mode (saved; swap it by holding the switch Down at power-up):
  *   Stereo (default): one arm key (col 0); on 16-wide, hold col 1 and
@@ -132,9 +131,11 @@ extern "C" {
 #define CV_SPLICE_FULL_SCALE   1707     /* CV In counts at +5 V (+/-2048 ~ +/-6 V) */
 #define CV_PAN_FULL_SCALE      1707     /* +/-5 V on CV In 1 = the full L-R width of pan */
 #define LPF_TAP_SAMPLES        (MLR_SAMPLE_RATE_HZ * 3u / 10u)  /* reverse key: shorter = tap (toggle reverse) */
-/* Clock outputs (mlr_clock_on): the last master-row key, tapped
- * (shorter than this, the tempo untouched), turns them on / off. */
+/* Bottom-row settings keys (clock, sync, monitor, ...): a press shorter
+ * than this that changed nothing toggles the setting; longer only shows
+ * its name and value. */
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
+#define SETTINGS_SHOW_SAMPLES  (MLR_SAMPLE_RATE_HZ * 3u / 2u)  /* a toggled setting's new value shows this long */
 #define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each */
 #define CLOCK_BAR_PULSES       (4u * CLOCK_PPQN)  /* 4/4: synced takes are whole bars */
 #define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses (62.5 ms apart at 240 BPM) */
@@ -1104,7 +1105,7 @@ public:
 		PERF_UI_SECTION_START(0);
 		if (run_ui_control) {
 			grid.poll(GRID_POLL_MAX_EVENTS);
-			process_clock_hold();
+			process_settings_hold();
 			mlr_pattern_sync_bpm = sync_active() ? (uint8_t)clock_bpm_now() : 0;
 			if (!mlr_flushing) {
 				process_delete_reset_hold();
@@ -1395,40 +1396,11 @@ public:
 			int col = grid.lastX();
 			bool alt_held = delete_action_held();
 			int pcs = pat_col_start();
-			if ((col == 0 && alt_held) || (col == 15 && !small_grid_)) {
-				/* Col 15 (16-wide) or DELETE + REC: input monitor on <-> off.
-				 * No page switch, and no mlr_* event, so patterns never record it. */
-				mlr_monitor_mode = (mlr_monitor_mode == MLR_MON_OFF) ? MLR_MON_ALWAYS : MLR_MON_OFF;
-				monitor_flash_samples_remaining_ = MONITOR_FLASH_SAMPLES;
-				note_settings_changed();
+			if (col == 0 && alt_held) {
+				/* DELETE + REC: input monitor on <-> off (also the bottom
+				 * row's monitor key). No page switch. */
+				toggle_setting(SK_MON);
 				page_switched = true;  /* consume the key, like page navigation */
-			}
-			else if (col == 2) {
-				/* Record flow: Switch (arm + switch) <-> Direct (tap records).
-				 * A take or a listening arm in progress carries on. */
-				mlr_rec_flow = (mlr_rec_flow == MLR_REC_FLOW_DIRECT)
-					? MLR_REC_FLOW_SWITCH : MLR_REC_FLOW_DIRECT;
-				direct_start_pending_ = false;
-				note_settings_changed();
-				page_switched = true;
-			}
-			else if (col == 13 && !small_grid_ && stereo_input()) {
-				/* Takes: stereo <-> mono (In 1 + In 2 summed). Applies to the
-				 * next take, and to an armed track's coming one; a take in
-				 * progress carries on. No mlr_* event. */
-				mlr_take_mono = (mlr_take_mono == MLR_TAKE_MONO) ? MLR_TAKE_STEREO : MLR_TAKE_MONO;
-				if (arm_plan_track_ >= 0) plan_stereo_take(arm_plan_track_);
-				note_settings_changed();
-				page_switched = true;
-			}
-			else if (col == 3 && !small_grid_) {
-				/* Record mode: Replace <-> Overdub (16-wide; on 8x8 col 3 is
-				 * Pattern 1). Applies to the next take; one in progress carries
-				 * on. No mlr_* event, so patterns never record it. */
-				mlr_rec_overdub = (mlr_rec_overdub == MLR_REC_OVERDUB)
-					? MLR_REC_REPLACE : MLR_REC_OVERDUB;
-				note_settings_changed();
-				page_switched = true;
 			}
 			else if (col == 0) {
 				bool leaving_cut = (play_page == PAGE_CUT);
@@ -2030,10 +2002,15 @@ private:
 	volatile uint8_t bal_hold_mask_ = 0;   /* REC page, stereo 16-wide: balance keys (col 1) held */
 	uint32_t   lpf_hold_samples_[MLR_NUM_TRACKS] = {};  /* how long each reverse key has been held */
 	volatile bool clock_hold_ = false;   /* the clock key (last master-row key) is held */
-	bool       clock_tempo_edited_ = false;  /* this hold's knob set the tempo: no toggle */
-	uint32_t   clock_hold_samples_ = 0;  /* how long the clock key has been held */
+	uint8_t    set_hold_key_ = 0;        /* SK_*: the settings key held (bottom row) */
+	bool       set_hold_edited_ = false; /* this hold changed something: no toggle on release */
+	uint32_t   set_hold_samples_ = 0;    /* how long it has been held */
+	uint8_t    set_show_key_ = 0;        /* SK_*: the setting just toggled, shown ... */
+	uint32_t   set_show_samples_ = 0;    /* ... for this much longer */
+	uint32_t   set_text_ticks_ = 0;      /* UI ticks since the text appeared (scrolling) */
 	uint32_t   clock_count_ = 0;         /* samples to the next Pulse Out 1 pulse */
 	uint32_t   clock_ext_since_ = CLOCK_EXT_LOST_SAMPLES;  /* external: samples since Pulse In 1's last pulse */
+	bool       clock_ext_reset_ = false; /* external: Pulse In 2's reset sent, its bar not begun */
 	uint32_t   clock_ext_period_ = 0;    /* external: samples between its last two pulses (0 = unknown) */
 	uint8_t    play_pending_mask_ = 0;   /* sync: play/stop taps waiting for the next beat */
 	uint32_t   clock_beat_ = 0xFFFFFFFFu;          /* Pulse Out 1 pulses (16ths) since the clock started */
@@ -3240,35 +3217,33 @@ private:
 		int col = grid.lastX();
 		if (col < 0) col = 0;
 		if (col > max_col) col = max_col;
-		if (col == max_col) {
-			/* the clock key: a tap turns the clock outputs on / off, a
-			 * hold shows the tempo and lets Knob Main set it
-			 * (process_clock_hold) */
-			clock_hold_samples_ = 0;
-			clock_tempo_edited_ = false;
-			clock_hold_ = true;
-			return;
-		}
-		if (col == max_col - 1) {
-			/* the sync key: sync on / off; with the clock key held,
-			 * internal / external clock (Pulse In 1 clock, Pulse In 2
-			 * reset) */
-			if (clock_hold_) {
+		uint8_t k = settings_key_at(col);
+		if (k == SK_TAKES && !stereo_input()) return;  /* dual mono: dark, nothing */
+		if (k != SK_NONE) {
+			if (k == SK_SYNC && set_hold_key_ == SK_CLOCK) {
+				/* clock held + sync: internal <-> external clock (Pulse
+				 * In 1 clock, Pulse In 2 reset) */
 				mlr_clock_ext = mlr_clock_ext ? 0u : 1u;
 				clock_ext_since_ = CLOCK_EXT_LOST_SAMPLES;
 				clock_ext_period_ = 0;
 				clock_beat_ = 0xFFFFFFFFu;
 				clock_count_ = 0;
-				clock_tempo_edited_ = true;  /* no outputs toggle on the clock key's release */
-			} else {
-				mlr_clock_sync = mlr_clock_sync ? 0u : 1u;
+				set_hold_edited_ = true;  /* no outputs toggle on the clock key's release */
+				note_settings_changed();
+				return;
 			}
-			note_settings_changed();
+			/* a settings key: held, its name and value show; a tap
+			 * toggles it (process_settings_hold) */
+			set_hold_key_ = k;
+			set_hold_samples_ = 0;
+			set_hold_edited_ = false;
+			set_text_ticks_ = 0;
+			clock_hold_ = k == SK_CLOCK;
 			return;
 		}
 
-		/* the volume keys: cols 0 .. max_col - 2, loud left, silent right */
-		int vol_max = max_col - 2;
+		/* the volume keys: cols 0 .. vol_cols() - 1, loud left, silent right */
+		int vol_max = vol_cols() - 1;
 		int inv = vol_max - col;
 		uint16_t raw = (uint16_t)(((uint32_t)inv * 4095u + (uint32_t)(vol_max / 2)) / (uint32_t)vol_max);
 		if (raw > 4095u) raw = 4095u;
@@ -3282,18 +3257,35 @@ private:
 		dispatch_event(MLR_EVT_MASTER, (uint8_t)(raw >> 8), (int8_t)(raw & 0xFF), 0);
 	}
 
-	/* The clock key's hold ends when it is released, or found up (a missed
-	 * key-up); a short one that set no tempo starts / stops the clock. */
-	void __not_in_flash("process_clock_hold") process_clock_hold()
+	/* The bottom row's right end: the settings keys, right to left clock,
+	 * sync, monitor, record mode, flow, takes (8x8: clock, sync, monitor,
+	 * flow); the volume keys fill the rest. */
+	enum { SK_NONE, SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES };
+
+	int settings_keys() const { return small_grid_ ? 4 : 6; }
+	int vol_cols() const { return (small_grid_ ? 8 : 16) - settings_keys(); }
+
+	uint8_t settings_key_at(int col) const
 	{
-		if (!clock_hold_) return;
-		int row = MLR_NUM_TRACKS + 1;
-		int col = small_grid_ ? 7 : 15;
-		if (clock_hold_samples_ < CLOCK_TAP_SAMPLES)
-			clock_hold_samples_ += MAIN_CTRL_DIV;
-		bool released = grid.keyUp() && grid.lastX() == col && grid.lastY() == row;
-		if (!released && grid.held((uint8_t)col, (uint8_t)row)) return;
-		if (released && !clock_tempo_edited_ && clock_hold_samples_ < CLOCK_TAP_SAMPLES) {
+		static const uint8_t k16[6] = { SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES };
+		static const uint8_t k8[4] = { SK_CLOCK, SK_SYNC, SK_MON, SK_FLOW };
+		int r = (small_grid_ ? 7 : 15) - col;
+		if (r < 0 || r >= settings_keys()) return SK_NONE;
+		return small_grid_ ? k8[r] : k16[r];
+	}
+
+	int settings_key_col(uint8_t k) const
+	{
+		for (int c = vol_cols(); c < (small_grid_ ? 8 : 16); c++)
+			if (settings_key_at(c) == k) return c;
+		return -1;
+	}
+
+	/* A settings key's tap. None is a pattern event. */
+	void __not_in_flash("toggle_setting") toggle_setting(uint8_t k)
+	{
+		switch (k) {
+		case SK_CLOCK:
 			if (!mlr_clock_on) {
 				/* outputs on: the bar restarts with a reset (internal: at
 				 * once; external: on Pulse In 1's next pulse) */
@@ -3301,8 +3293,57 @@ private:
 				clock_count_ = 0;
 			}
 			mlr_clock_on = mlr_clock_on ? 0u : 1u;
-			note_settings_changed();
+			break;
+		case SK_SYNC:
+			mlr_clock_sync = mlr_clock_sync ? 0u : 1u;
+			break;
+		case SK_MON:
+			mlr_monitor_mode = (mlr_monitor_mode == MLR_MON_OFF) ? MLR_MON_ALWAYS : MLR_MON_OFF;
+			monitor_flash_samples_remaining_ = MONITOR_FLASH_SAMPLES;
+			break;
+		case SK_MODE:
+			/* applies to the next take; one in progress carries on */
+			mlr_rec_overdub = (mlr_rec_overdub == MLR_REC_OVERDUB) ? MLR_REC_REPLACE : MLR_REC_OVERDUB;
+			break;
+		case SK_FLOW:
+			/* a take or a listening arm in progress carries on */
+			mlr_rec_flow = (mlr_rec_flow == MLR_REC_FLOW_DIRECT) ? MLR_REC_FLOW_SWITCH : MLR_REC_FLOW_DIRECT;
+			direct_start_pending_ = false;
+			break;
+		case SK_TAKES:
+			/* the next take, and an armed track's coming one */
+			mlr_take_mono = (mlr_take_mono == MLR_TAKE_MONO) ? MLR_TAKE_STEREO : MLR_TAKE_MONO;
+			if (arm_plan_track_ >= 0) plan_stereo_take(arm_plan_track_);
+			break;
+		default:
+			return;
 		}
+		note_settings_changed();
+	}
+
+	/* A settings key's hold ends when it is released, or found up (a
+	 * missed key-up); a short one that changed nothing toggles the setting,
+	 * whose new value then shows for SETTINGS_SHOW_SAMPLES. */
+	void __not_in_flash("process_settings_hold") process_settings_hold()
+	{
+		if (set_hold_key_ != SK_NONE || set_show_samples_) set_text_ticks_++;
+		if (set_show_samples_)
+			set_show_samples_ = set_show_samples_ > MAIN_CTRL_DIV ? set_show_samples_ - MAIN_CTRL_DIV : 0;
+		uint8_t k = set_hold_key_;
+		if (k == SK_NONE) return;
+		int row = MLR_NUM_TRACKS + 1;
+		int col = settings_key_col(k);
+		if (set_hold_samples_ < CLOCK_TAP_SAMPLES)
+			set_hold_samples_ += MAIN_CTRL_DIV;
+		bool released = grid.keyUp() && grid.lastX() == col && grid.lastY() == row;
+		if (!released && col >= 0 && grid.held((uint8_t)col, (uint8_t)row)) return;
+		if (released && !set_hold_edited_ && set_hold_samples_ < CLOCK_TAP_SAMPLES) {
+			toggle_setting(k);
+			set_show_key_ = k;
+			set_show_samples_ = SETTINGS_SHOW_SAMPLES;
+			set_text_ticks_ = 0;
+		}
+		set_hold_key_ = SK_NONE;
 		clock_hold_ = false;
 	}
 
@@ -3335,7 +3376,12 @@ private:
 		bool tick;
 		if (mlr_clock_ext) {
 			if (clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES) clock_ext_since_++;
-			if (PulseIn2RisingEdge()) clock_beat_ = 0xFFFFFFFFu;
+			if (PulseIn2RisingEdge()) {  /* the reset: copied to Pulse Out 2 at once */
+				clock_beat_ = 0xFFFFFFFFu;
+				clock_p2_ = CLOCK_PULSE_SAMPLES;
+				clock_ext_reset_ = true;
+				if (mlr_clock_on) clock_led2_latch_ = true;
+			}
 			tick = PulseIn1RisingEdge();
 			if (tick) {
 				clock_ext_period_ = clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES ? clock_ext_since_ : 0;
@@ -3353,8 +3399,11 @@ private:
 			if (clock_beat_ % CLOCK_PPQN == 0 && mlr_clock_on) pulse1_led_latch_ = true;
 			if (clock_beat_ % CLOCK_BAR_PULSES == 0) clock_bar_edge_ = true;
 			if (clock_beat_ == 0) {
-				clock_p2_ = CLOCK_PULSE_SAMPLES;
-				if (mlr_clock_on) clock_led2_latch_ = true;
+				if (!clock_ext_reset_) {  /* (an external reset already sent it) */
+					clock_p2_ = CLOCK_PULSE_SAMPLES;
+					if (mlr_clock_on) clock_led2_latch_ = true;
+				}
+				clock_ext_reset_ = false;
 				for (int t = 0; t < MLR_NUM_TRACKS; t++)
 					if (mlr_tracks[t].playing)
 						mlr_cut(t, mlr_tracks[t].loop_active ? mlr_tracks[t].loop_col_start : 0);
@@ -4368,7 +4417,7 @@ private:
 					((uint32_t)knob * (MLR_CLOCK_BPM_MAX - MLR_CLOCK_BPM_MIN) + 2047u) / 4095u);
 				main_knob_wrote_ = bpm_to_knob(bpm);
 				main_knob_hold_wrote_ = true;
-				clock_tempo_edited_ = true;  /* the hold set the tempo: no start / stop */
+				set_hold_edited_ = true;  /* the hold set the tempo: no outputs toggle */
 				if (bpm != mlr_clock_bpm) {
 					mlr_clock_bpm = bpm;
 					note_settings_changed();
@@ -5314,20 +5363,6 @@ private:
 		}
 		grid.frameLedUnchecked(ac, 0, alt_bright);
 
-		/* Record flow: lit = Direct, dim = Switch */
-		grid.frameLedUnchecked(2, 0, mlr_rec_flow == MLR_REC_FLOW_DIRECT ? 12 : 3);
-		/* Record mode (16-wide): lit = Overdub, dim = Replace */
-		if (!small_grid_)
-			grid.frameLedUnchecked(3, 0, mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3);
-
-		/* Takes key (16-wide, stereo mode): lit = mono, dim = stereo */
-		if (!small_grid_ && stereo_input())
-			grid.frameLedUnchecked(13, 0, mlr_take_mono == MLR_TAKE_MONO ? 12 : 3);
-
-		/* Monitor key (16-wide): lit = on, dim = off */
-		if (!small_grid_)
-			grid.frameLedUnchecked(15, 0, mlr_monitor_mode != MLR_MON_OFF ? 12 : 3);
-
 		/* REC key: monitor confirmation over the page brightness */
 		if (monitor_flash_samples_remaining_ > 0) {
 			uint32_t elapsed = MONITOR_FLASH_SAMPLES - monitor_flash_samples_remaining_;
@@ -5350,7 +5385,7 @@ private:
 
 		/* Master volume from latched master value (0..4095) as gradient bar right->left.
 		 * Full scale reaches col 0. */
-		int vw = gw - 2;  /* the volume keys; then the sync and clock keys */
+		int vw = vol_cols();  /* the volume keys; then the settings keys */
 		uint32_t master_raw = (uint32_t)mlr_master_level_raw;
 		uint32_t master_segs = ((master_raw * (uint32_t)vw) + 4094u) / 4095u;  /* ceil */
 		if (master_segs > (uint32_t)vw) master_segs = (uint32_t)vw;
@@ -5359,13 +5394,76 @@ private:
 			uint8_t g = (uint8_t)(2u + (i * 10u) / (uint32_t)(vw - 1));  /* smooth 2..12 ramp */
 			grid.frameLedUnchecked(col, row, g);
 		}
-		/* sync key: dim = off, lit = on, flashing on the beat while the
-		 * clock runs (an external one stopped: steady) */
+		/* settings keys: lit = on, dim = off; clock (outputs) and sync
+		 * flash on the beat (an external clock stopped: steady) */
 		bool beat = clock_running() && clock_beat_ % CLOCK_PPQN == 0;
-		grid.frameLedUnchecked(gw - 2, row, !mlr_clock_sync ? 3 : beat ? 15 : 8);
-		/* clock key: dim = outputs off, flashing on the beat = on */
-		grid.frameLedUnchecked(gw - 1, row, mlr_clock_on && beat ? 15 : mlr_clock_on ? 6 : 3);
+		for (int c = vw; c < gw; c++) {
+			uint8_t lvl = 0;
+			switch (settings_key_at(c)) {
+			case SK_CLOCK: lvl = mlr_clock_on ? (beat ? 15 : 6) : 3; break;
+			case SK_SYNC:  lvl = mlr_clock_sync ? (beat ? 15 : 8) : 3; break;
+			case SK_MON:   lvl = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3; break;
+			case SK_MODE:  lvl = mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3; break;
+			case SK_FLOW:  lvl = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? 12 : 3; break;
+			case SK_TAKES: lvl = !stereo_input() ? 0 : mlr_take_mono == MLR_TAKE_MONO ? 12 : 3; break;
+			}
+			grid.frameLedUnchecked(c, row, lvl);
+		}
 		if (clock_hold_) draw_clock_tempo();
+		else if (set_hold_key_ != SK_NONE) draw_setting_text(set_hold_key_);
+		else if (set_show_samples_) draw_setting_text(set_show_key_);
+	}
+
+	/* A settings key's name and value as 3x5 text over the track rows,
+	 * scrolling left (after half a second) when wider than the grid. */
+	void __not_in_flash("draw_setting_text") draw_setting_text(uint8_t k)
+	{
+		const char *t;
+		switch (k) {
+		case SK_CLOCK: t = mlr_clock_ext ? (mlr_clock_on ? "CLOCK EXT ON" : "CLOCK EXT OFF")
+		                                 : (mlr_clock_on ? "CLOCK ON" : "CLOCK OFF"); break;
+		case SK_SYNC:  t = mlr_clock_sync ? "SYNC ON" : "SYNC OFF"; break;
+		case SK_MON:   t = mlr_monitor_mode != MLR_MON_OFF ? "MONITOR ON" : "MONITOR OFF"; break;
+		case SK_MODE:  t = mlr_rec_overdub == MLR_REC_OVERDUB ? "REC OVERDUB" : "REC REPLACE"; break;
+		case SK_FLOW:  t = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? "FLOW DIRECT" : "FLOW SWITCH"; break;
+		case SK_TAKES: t = mlr_take_mono == MLR_TAKE_MONO ? "TAKES MONO" : "TAKES STEREO"; break;
+		default: return;
+		}
+		draw_text(t);
+	}
+
+	void __not_in_flash("draw_text") draw_text(const char *t)
+	{
+		static const uint16_t kLetter[26] = {  /* 3x5, row-major, bit 14 = top left */
+			0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A, 0x5BAD, 0x4927, 0x5FED,
+			0x6B6D, 0x2B6A, 0x6BA4, 0x2B73, 0x6BAD, 0x388E, 0x7492, 0x5B6F, 0x5B6A, 0x5BFD, 0x5AAD, 0x5A92, 0x72A7 };
+		static const uint16_t kDigit[10] = {
+			0x7B6F, 0x2492, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF };
+		int gw = small_grid_ ? 8 : 16;
+		for (int r = 1; r <= MLR_NUM_TRACKS; r++)
+			for (int c = 0; c < gw; c++) grid.frameLedUnchecked(c, r, 0);
+		int n = (int)strlen(t);
+		int w = n * 4 - 1;
+		int off = 0, period = 0;
+		if (w > gw) {
+			uint32_t ms = set_text_ticks_ / 3u;  /* UI ticks at 3 kHz */
+			period = w + 4;
+			off = ms < 500u ? 0 : (int)(((ms - 500u) / 90u) % (uint32_t)period);  /* ~11 columns a second */
+		}
+		for (int copy = 0; copy < (period ? 2 : 1); copy++) {
+			int x0 = copy * period - off;
+			for (int i = 0; i < n; i++, x0 += 4) {
+				char ch = t[i];
+				uint16_t g = (ch >= 'A' && ch <= 'Z') ? kLetter[ch - 'A'] : (ch >= '0' && ch <= '9') ? kDigit[ch - '0'] : 0;
+				if (!g || x0 > gw - 1 || x0 + 2 < 0) continue;
+				for (int y = 0; y < 5; y++)
+					for (int x = 0; x < 3; x++) {
+						int cx = x0 + x;
+						if (cx >= 0 && cx < gw && (g & (1u << (14 - (y * 3 + x)))))
+							grid.frameLedUnchecked(cx, 1 + y, 12);
+					}
+			}
+		}
 	}
 
 	/* The clock key held: the tempo in 3x5 digits over the track rows

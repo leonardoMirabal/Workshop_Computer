@@ -145,7 +145,7 @@ starts**:
   its right, played on Audio Out 1 and Audio Out 2 through its balance. It
   holds half as much time as a mono track. With
   [mono takes](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#takes-mono-or-stereo-stereo-mode)
-  turned on (set on a grid, row 0 col 13): A+B, as in dual mono mode below.
+  turned on (set on a grid, bottom row col 10): A+B, as in dual mono mode below.
 - Both plugged, dual mono mode → captures Audio In 1 + Audio In 2 summed
   (A+B). The track plays at full level on both Audio Out 1 and Audio Out 2,
   and pan is ignored for it. Each input goes in at unity, so turn Knob X down

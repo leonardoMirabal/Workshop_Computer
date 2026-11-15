@@ -30,7 +30,7 @@ For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 trigger
 
 MLRws has two input modes. The mode is saved with your other settings, and **stereo** is the default.
 
-- **Stereo**: one arm key per track (col 0). On 16-wide grids col 1 is the track's [balance](#balance-stereo-mode) key. A recording makes a stereo track: Audio In 1 is its left channel and Audio In 2 its right, and it plays them on Audio Out 1 and Audio Out 2 (balance centred). With only one input plugged when you arm the track, the recording is mono from that input instead, at the centre. A stereo track holds half as much time as a mono one. To record mono with both inputs plugged, turn on [mono takes](#takes-mono-or-stereo-stereo-mode) (row 0 col 13).
+- **Stereo**: one arm key per track (col 0). On 16-wide grids col 1 is the track's [balance](#balance-stereo-mode) key. A recording makes a stereo track: Audio In 1 is its left channel and Audio In 2 its right, and it plays them on Audio Out 1 and Audio Out 2 (balance centred). With only one input plugged when you arm the track, the recording is mono from that input instead, at the centre. A stereo track holds half as much time as a mono one. To record mono with both inputs plugged, turn on [mono takes](#takes-mono-or-stereo-stereo-mode) (bottom row, col 10).
 - **Dual mono**: each recording is mono from one input, picked with the arm keys: on 16-wide grids col 0 records Audio In 1 and col 1 records Audio In 2 (both keys: the two summed, A+B). [Pan](#pan) works as in earlier versions, with pan mode on both arm keys.
 
 **Changing the mode**: hold the switch **Down** while the Computer powers up. The mode swaps and is saved, so later power-ups keep it. Power up with the switch in the middle to keep the saved mode.
@@ -59,7 +59,7 @@ Pulse Out 1 and Pulse Out 2 follow output-enabled cut/gate activity as described
 
 ## Track layout
 
-Central to the grid layout on both pages is that the middle six rows of the grid are organized into horizontal tracks, one row per track for tracks 1–6 (top to bottom). The top row is reserved for navigation/patterns/recalls and the bottom row is the master-volume gradient bar.
+Central to the grid layout on both pages is that the middle six rows of the grid are organized into horizontal tracks, one row per track for tracks 1–6 (top to bottom). The top row is reserved for navigation/patterns/recalls and the bottom row holds the master-volume gradient bar and the [settings keys](#settings-keys-bottom-row).
 
 ![Track layout](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/117_MLRws_Stereo/docs/images/tracks.jpg)
 
@@ -69,6 +69,26 @@ The keys at each of the four grid edges have common functionality no matter whic
 
 ![Row 0 chrome](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/117_MLRws_Stereo/docs/images/chrome.jpg)
 
+The top row has the original MLRws layout. On 16-wide grids: col 0 REC page, col 1 CUT page, cols 4–7 Pattern 1–4, cols 9–12 Recall 1–4, col 14 DELETE. Cols 2, 3, 8, 13 and 15 are dark and do nothing. On 8x8 grids: col 0 REC, col 1 CUT, cols 3–6 Pattern 1–4, col 7 DELETE, and col 2 is dark. Every setting added since then sits on the bottom row, to the right of the volume keys (see [Settings keys](#settings-keys-bottom-row)).
+
+### Settings keys (bottom row)
+
+The settings keys sit at the right end of the bottom row, on both pages:
+
+| Key | 16-wide | 8x8 | Lit | Dim |
+|---|---|---|---|---|
+| [Clock](#clock) | col 15 | col 7 | outputs on (flashes on the beat) | outputs off |
+| [Sync](#sync) | col 14 | col 6 | sync on (flashes on the beat) | sync off |
+| [Monitor](#input-monitor) | col 13 | col 5 | monitor on | monitor off |
+| [Record mode](#record-mode) | col 12 | none | Overdub | Replace |
+| [Record flow](#record-flow) | col 11 | col 4 | Direct | Switch |
+| [Takes](#takes-mono-or-stereo-stereo-mode) | col 10 | none | mono | stereo |
+
+The rest of the row is the [main volume](#grid-based-main-volume-control): cols 0–9 on 16-wide grids, cols 0–3 on 8x8. The takes key is dark and does nothing in dual mono mode.
+
+- **Tap** a settings key (release it within half a second) to toggle the setting. The new value then shows on the grid for about a second and a half.
+- **Hold** a settings key to see the setting's name and value, written across the track rows (scrolling left when it's longer than the grid): for example `SYNC ON`, `MONITOR OFF`, `REC OVERDUB`, `FLOW DIRECT`, `TAKES MONO` or `CLOCK EXT`. A longer hold only shows it; nothing changes. Holding the clock key shows the tempo instead (see [Clock](#clock)).
+
 
 ### Page selection
 
@@ -76,15 +96,15 @@ The two grid keys at the top left of the grid control which page is selected bet
 
 ### Record flow
 
-The third key in the top row (col 2, on 16-wide and 8x8 grids) chooses how recording works. **Lit = Direct flow** (the default): a tap on a track's arm key records, as on mlr/mlre for norns. **Dim = Switch flow**: arm a track, then move the switch to record (as in earlier versions). See [Recording](#recording). The setting works on both pages, is saved with your other settings, and patterns and recalls never change it.
+The record flow key (bottom row, col 11; col 4 on 8x8) chooses how recording works. **Lit = Direct flow** (the default): a tap on a track's arm key records, as on mlr/mlre for norns. **Dim = Switch flow**: arm a track, then move the switch to record (as in earlier versions). See [Recording](#recording). Tap it to toggle; hold it to see the setting (see [Settings keys](#settings-keys-bottom-row)). The setting works on both pages, is saved with your other settings, and patterns and recalls never change it.
 
 ### Record mode
 
-The fourth key in the top row (col 3, **16-wide grids only**) chooses what a recording does to a track that already has audio. **Dim = Replace**: the new recording replaces it (as in earlier versions), except in dual mono mode when you arm a mono track with the arm key of the other output (the side it doesn't play on): that recording is an overdub that moves the track to that side, as in Overdub mode. **Lit = Overdub**: the input is layered onto the track while it plays. See [Overdub](#overdub). One press toggles it, on either page. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. On 8x8 grids col 3 is Pattern 1, so there's no key for it and recording always replaces.
+The record mode key (bottom row, col 12, **16-wide grids only**) chooses what a recording does to a track that already has audio. **Dim = Replace**: the new recording replaces it (as in earlier versions), except in dual mono mode when you arm a mono track with the arm key of the other output (the side it doesn't play on): that recording is an overdub that moves the track to that side, as in Overdub mode. **Lit = Overdub**: the input is layered onto the track while it plays. See [Overdub](#overdub). A tap toggles it, on either page. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. On 8x8 grids there's no key for it and recording always replaces.
 
 ### Takes: mono or stereo (stereo mode)
 
-Col 13 of the top row (**16-wide grids, stereo mode only**) chooses what a new recording makes when both inputs are plugged (or neither). **Dim = stereo** (the default): Audio In 1 is the left channel, Audio In 2 the right. **Lit = mono**: Audio In 1 and Audio In 2 are summed into one channel, which plays at the centre on both outputs (pan and balance are ignored, like A+B in dual mono mode) and holds twice as long as a stereo recording. With exactly one input plugged a recording is mono from that input either way. One press toggles it, on either page; it also changes the recording of a track that's armed and waiting. A recording in progress, and overdubs (which keep the track's format), don't change. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) follows it too. In dual mono mode the key is dark and does nothing.
+The takes key (bottom row, col 10, **16-wide grids, stereo mode only**) chooses what a new recording makes when both inputs are plugged (or neither). **Dim = stereo** (the default): Audio In 1 is the left channel, Audio In 2 the right. **Lit = mono**: Audio In 1 and Audio In 2 are summed into one channel, which plays at the centre on both outputs (pan and balance are ignored, like A+B in dual mono mode) and holds twice as long as a stereo recording. With exactly one input plugged a recording is mono from that input either way. A tap toggles it, on either page; it also changes the recording of a track that's armed and waiting. A recording in progress, and overdubs (which keep the track's format), don't change. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) follows it too. In dual mono mode the key is dark and does nothing.
 
 ### Pattern looper
 
@@ -135,7 +155,7 @@ MLRws can mix the input into the outputs so you can hear what you record. **Knob
 - **On** (the default): the input, at all times. While nothing is armed or recording it plays Audio In 1 and Audio In 2 summed on both outputs. While a track is armed or recording it plays what the track records (in dual mono mode, the picked input; for a stereo recording, Audio In 1 and Audio In 2 through the track's balance) and follows that track's level and output, and the change fades over in about a millisecond, so it doesn't click.
 - **Off**: nothing from the inputs reaches the outputs. Knob X still sets the record gain, and recording, Direct auto-start and playback work as usual.
 
-On 16-wide grids the last key of the top row (col 15) turns the monitor on and off; it's lit while the monitor is on. On any grid, hold DELETE and press the REC page key (top left) to do the same. The page doesn't change. The REC key confirms the new setting: three quick flashes = on, one long flash = off. The setting is saved with your other settings. Settings saved by earlier firmware in Armed or Always mode load as on. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) monitors only while it records; off silences it there too.
+Tap the monitor key (bottom row, col 13; col 5 on 8x8) to turn the monitor on and off; it's lit while the monitor is on. On any grid, you can also hold DELETE and press the REC page key (top left) to do the same. The page doesn't change. The REC key confirms the new setting: three quick flashes = on, one long flash = off. The setting is saved with your other settings. Settings saved by earlier firmware in Armed or Always mode load as on. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) monitors only while it records; off silences it there too.
 
 The card has no analog through-path. The monitor is the input after the card has digitized it at 32 kHz, so it doesn't sound quite like the source. To hear the untouched source, split it before the card with a mult or a stackable cable, send one copy to Audio In and the other to your mixer, and turn the monitor off.
 
@@ -145,7 +165,7 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume. The last two keys of the bottom row are the [sync and clock](#clock) keys, not volume keys: the volume keys are cols 0–13 (cols 0–5 on 8x8), loudest left, silent on the right.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume. The right end of the bottom row holds the [settings keys](#settings-keys-bottom-row), not volume keys: the volume keys are cols 0–9 (cols 0–3 on 8x8), loudest on the left. Col 9 (col 3 on 8x8) is silent.
 
 ### Clock
 
@@ -154,7 +174,7 @@ The last two keys of the bottom row are the **sync** key (col 14, col 6 on 8x8) 
 - **Tap the clock key** (shorter than half a second) to turn the clock outputs on or off. While they're on, **Pulse Out 1** gives four 10 ms pulses per beat (16th notes: one sequencer step each, 8 per second at 120 BPM), and **Pulse Out 2** is the **reset**: one pulse as the outputs go on, for your sequencers' reset inputs. Turning them on also restarts the bar, and every playing track jumps back to its start (its loop's start, in a loop). The clock key flashes on the beat while the outputs are on. The pulse outputs stop following the CUT page while the clock outputs are on; turn them off and they go back to it.
 - **Hold the clock key** to see the tempo: the track rows show it in big digits (bright while the outputs are on, dim while off; on 8x8 grids the hundreds are one or two dots on the left).
 - **Hold the clock key and turn Knob Main** to set the tempo, 40 BPM fully left to 240 BPM fully right. The tempo jumps to the knob as soon as you turn it (no pickup), and the master volume stays. A hold that changed something doesn't turn the outputs on or off.
-- **External clock**: hold the clock key and tap the sync key to switch between the internal clock and an external one. External: **Pulse In 1** is the clock (16th notes, 4 pulses per beat) and **Pulse In 2** the reset (the next Pulse In 1 pulse starts a bar). The card measures the tempo from the pulses, and holding the clock key shows it over a line along the bottom of the track rows. Knob Main doesn't set the tempo then. Pulse In 1's loop reset and Pulse In 2's record gate are off while the external clock is chosen. With no pulse for 2 seconds the external clock counts as stopped: sync lets go until the pulses come back.
+- **External clock**: hold the clock key and tap the sync key to switch between the internal clock and an external one. External: **Pulse In 1** is the clock (16th notes, 4 pulses per beat) and **Pulse In 2** the reset (the next Pulse In 1 pulse starts a bar). The card measures the tempo from the pulses, and holding the clock key shows it over a line along the bottom of the track rows. Knob Main doesn't set the tempo then. With the clock outputs on, Pulse Out 1 copies the incoming clock and Pulse Out 2 the incoming reset (at once), so the rest of your rack can follow it through the card. Pulse In 1's loop reset and Pulse In 2's record gate are off while the external clock is chosen. With no pulse for 2 seconds the external clock counts as stopped: sync lets go until the pulses come back.
 - The clock settings (outputs, tempo, internal or external, sync) are saved. Patterns and recalls don't record them. Gridless mode has no clock.
 
 ### Sync
@@ -324,7 +344,7 @@ pre-roll), so the attack that started it isn't cut off.
 
 The card writes the new audio to flash when the recording stops, and recordings are therefore persisted on the card itself.
 
-The [record flow](#record-flow) key (top row, col 2) picks how you record. In **Switch flow** (dim) there are two ways, armed and quick recording. **Direct flow** (lit) adds tap-to-record, and armed and quick recording still work with the switch.
+The [record flow](#record-flow) key (bottom row, col 11; col 4 on 8x8) picks how you record. In **Switch flow** (dim) there are two ways, armed and quick recording. **Direct flow** (lit) adds tap-to-record, and armed and quick recording still work with the switch.
 
 #### Armed recording
 

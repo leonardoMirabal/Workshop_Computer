@@ -707,6 +707,10 @@ static uint32_t led_sig_prev;
 static double led_sig_t;
 static double t_not_flushing;
 
+/* the bottom (master) row: cols 0-9 the master volume, then the settings keys */
+static const int MASTER_ROW = 7, COL_TAKES = 10, COL_FLOW = 11, COL_MODE = 12, COL_MONITOR = 13, COL_SYNC = 14,
+                 COL_CLOCK = 15;
+
 static bool loud_source(int t)
 {
 	/* the Direct listen hears the raw source: stereo mode In 1 + In 2, dual
@@ -742,15 +746,23 @@ static void check_leds(void)
 	if (card->delete_reset_flash_samples_remaining_ || card->monitor_flash_samples_remaining_) return;
 	sh->led_checks++;
 	const uint8_t *row = sim_grid_led[0];
+	const uint8_t *bot = sim_grid_led[MASTER_ROW];   /* the settings keys */
 	int want;
 	want = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? 12 : 3;
-	if (row[2] != want) fail("led", "flow key %u, flow %u (want %d)", row[2], mlr_rec_flow, want);
+	if (bot[COL_FLOW] != want) fail("led", "flow key %u, flow %u (want %d)", bot[COL_FLOW], mlr_rec_flow, want);
 	want = mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3;
-	if (row[3] != want) fail("led", "record mode key %u, overdub %u (want %d)", row[3], mlr_rec_overdub, want);
+	if (bot[COL_MODE] != want)
+		fail("led", "record mode key %u, overdub %u (want %d)", bot[COL_MODE], mlr_rec_overdub, want);
 	want = mlr_input_mode == MLR_INPUT_DUAL_MONO ? 0 : mlr_take_mono == MLR_TAKE_MONO ? 12 : 3;
-	if (row[13] != want) fail("led", "takes key %u, mono %u inmode %u (want %d)", row[13], mlr_take_mono, mlr_input_mode, want);
+	if (bot[COL_TAKES] != want)
+		fail("led", "takes key %u, mono %u inmode %u (want %d)", bot[COL_TAKES], mlr_take_mono, mlr_input_mode, want);
 	want = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3;
-	if (row[15] != want) fail("led", "monitor key %u, monitor %u (want %d)", row[15], mlr_monitor_mode, want);
+	if (bot[COL_MONITOR] != want)
+		fail("led", "monitor key %u, monitor %u (want %d)", bot[COL_MONITOR], mlr_monitor_mode, want);
+	/* row 0's old settings columns stay dark */
+	static const int dark0[] = { 2, 3, 8, 13, 15 };
+	for (int c : dark0)
+		if (row[c] != 0) fail("led", "row 0 col %d lit %u (want dark)", c, row[c]);
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		int st = mlr_patterns[p].state;
 		want = st == MLR_PAT_PLAYING ? 15 : st == MLR_PAT_STOPPED ? 6 : st == MLR_PAT_IDLE ? 2 : -1;
@@ -1209,8 +1221,8 @@ static int rr(int a, int b) { return a + rn(b - a + 1); }
 static double uf(double a, double b) { return a + (b - a) * (double)(rnd() >> 11) / 9007199254740992.0; }
 static bool chance(double p) { return uf(0, 1) < p; }
 
-static const int COL_REC_PAGE = 0, COL_CUT_PAGE = 1, COL_FLOW = 2, COL_MODE = 3, COL_TAKES = 13, COL_DELETE = 14, COL_MONITOR = 15;
-static const int COL_ARM = 0, COL_ARM2 = 1, COL_REV = 7, COL_PLAY = 15, MASTER_ROW = 7;
+static const int COL_REC_PAGE = 0, COL_CUT_PAGE = 1, COL_DELETE = 14;
+static const int COL_ARM = 0, COL_ARM2 = 1, COL_REV = 7, COL_PLAY = 15;
 static int gpage = -1;               /* the page the generator thinks is up (-1 unknown) */
 static bool held[16][8];
 
@@ -1273,10 +1285,10 @@ static void g_record()
 	tap(arm, r);
 }
 static void g_quick_hold_arm() { goto_page(0); int r = row(); G("hold_arm"); tap(COL_ARM, r, uf(0.3, 2.0)); }
-static void g_overdub_toggle() { G("overdub_mode"); tap(COL_MODE, 0); }
-static void g_flow_toggle() { G("record_flow"); tap(COL_FLOW, 0); }
-static void g_takes_toggle() { G("takes_mono"); tap(COL_TAKES, 0); }
-static void g_sync_toggle() { G("sync"); tap(14, MASTER_ROW); }
+static void g_overdub_toggle() { G("overdub_mode"); tap(COL_MODE, MASTER_ROW); }
+static void g_flow_toggle() { G("record_flow"); tap(COL_FLOW, MASTER_ROW); }
+static void g_takes_toggle() { G("takes_mono"); tap(COL_TAKES, MASTER_ROW); }
+static void g_sync_toggle() { G("sync"); tap(COL_SYNC, MASTER_ROW); }
 static void g_page() { int p = rn(2); G("page"); gpage = -1; goto_page(p); }
 static void g_mixer() { goto_page(0); int r = row(), x = rr(2, 6); G("mixer"); tap(x, r); }
 static void g_filter()
@@ -1303,14 +1315,15 @@ static void g_group()
 }
 static void g_pattern() { int x = rr(4, 7); G("pattern"); tap(x, 0); }
 static void g_recall() { int x = rr(9, 12); G("recall"); tap(x, 0); }
-static void g_master() { int x = rn(16); G("master"); tap(x, MASTER_ROW); }
+/* cols 0-9 the master (col 9 silent); 10-15 the settings keys have their own gestures */
+static void g_master() { int x = rn(10); G("master"); tap(x, MASTER_ROW); }
 /* the clock key held, Knob Main swept: the tempo */
 static void g_clock_tempo()
 {
 	G("clock_tempo");
-	K(15, MASTER_ROW, true); W(uf(0.05, 0.3));
+	K(COL_CLOCK, MASTER_ROW, true); W(uf(0.05, 0.3));
 	for (int i = 0, n = rr(1, 4); i < n; i++) { emit(mk('n', 0, rn(4096))); W(uf(0.02, 0.2)); }
-	K(15, MASTER_ROW, false);
+	K(COL_CLOCK, MASTER_ROW, false);
 }
 static void g_delete_combo()
 {
@@ -1324,7 +1337,7 @@ static void g_delete_combo()
 	K(COL_DELETE, 0, true); W(uf(0.1, 0.4)); tap(x, y); W(0.05); K(COL_DELETE, 0, false);
 }
 static void g_delete_reset() { G("delete_reset"); tap(COL_DELETE, 0, 5.3); }
-static void g_monitor() { G("monitor"); tap(COL_MONITOR, 0); }
+static void g_monitor() { G("monitor"); tap(COL_MONITOR, MASTER_ROW); }
 static void g_copy()
 {
 	/* hold a track's arm key, touch other rows' arm keys, release */
@@ -1373,7 +1386,7 @@ static void od_ready(int r)
 static void g_overdub()
 {
 	G("overdub");
-	if (mlr_rec_overdub != MLR_REC_OVERDUB) tap(COL_MODE, 0);
+	if (mlr_rec_overdub != MLR_REC_OVERDUB) tap(COL_MODE, MASTER_ROW);
 	goto_page(0); int r = content_row();
 	od_ready(r);
 	int arm = dual() && chance(0.5) ? COL_ARM2 : COL_ARM;
@@ -1392,7 +1405,7 @@ static void g_od_other_key()
 {
 	if (!dual()) { g_overdub(); return; }
 	G("od_other_key");
-	if (mlr_rec_overdub != MLR_REC_REPLACE) tap(COL_MODE, 0);
+	if (mlr_rec_overdub != MLR_REC_REPLACE) tap(COL_MODE, MASTER_ROW);
 	goto_page(0); int r = content_row();
 	const mlr_track_t *tr = &mlr_tracks[r - 1];
 	int lane = tr->recorded_channel == MLR_CH_B ? 1 : 0;

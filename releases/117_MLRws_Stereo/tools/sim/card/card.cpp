@@ -325,9 +325,9 @@ static void boot()
 /* Monitor off (the outputs carry only the tracks), Direct flow, Replace. */
 static void ui_known(bool monitor)
 {
-	if ((mlr_monitor_mode != MLR_MON_OFF) != monitor) { tap(15, 0); idle(0.3); }
-	if (mlr_rec_flow != MLR_REC_FLOW_DIRECT) { tap(2, 0); idle(0.3); }
-	if (mlr_rec_overdub != MLR_REC_REPLACE) { tap(3, 0); idle(0.3); }
+	if ((mlr_monitor_mode != MLR_MON_OFF) != monitor) { tap(13, 7); idle(0.3); }
+	if (mlr_rec_flow != MLR_REC_FLOW_DIRECT) { tap(11, 7); idle(0.3); }
+	if (mlr_rec_overdub != MLR_REC_REPLACE) { tap(12, 7); idle(0.3); }
 	if ((mlr_monitor_mode != MLR_MON_OFF) != monitor || mlr_rec_flow != MLR_REC_FLOW_DIRECT ||
 	    mlr_rec_overdub != MLR_REC_REPLACE) {
 		printf("FAIL setup: monitor %d flow %d overdub %d\n", mlr_monitor_mode, mlr_rec_flow, mlr_rec_overdub);
@@ -417,7 +417,7 @@ static void pulse2_during_erase()
 	ui_known(false);
 	tone[1] = { 660.0, 0.3, 0 };
 	/* Switch flow (the arm key only arms; Pulse In 2 records) */
-	tap(2, 0); idle(0.3);
+	tap(11, 7); idle(0.3);
 	if (mlr_rec_flow != MLR_REC_FLOW_SWITCH) { printf("FAIL flow\n"); bad = 1; return; }
 	int round_ok = 0;
 	for (int i = 0; i < 4; i++) {
@@ -660,7 +660,7 @@ static void odlanekey()
 
 	/* 4. Overdub mode: armed with the other key (col 0), the whole track
 	 * moves to Out 1 when the overdub starts (at the next loop point) */
-	tap(3, 0); idle(0.5 + (getenv("PHASE") ? atof(getenv("PHASE")) : 0.0));
+	tap(12, 7); idle(0.5 + (getenv("PHASE") ? atof(getenv("PHASE")) : 0.0));
 	tap(0, 1); tone_in(FOD, 0.1);
 	idle(getenv("WAIT4") ? atof(getenv("WAIT4")) : 5.0);
 	track_state("step 4", 0);
@@ -694,7 +694,7 @@ static void odlanekey()
 	check(mlr_od_track == 0 && mlr_tracks[0].pan == 0, "6 pan set after the lane pick wins (overdub track %d, pan %d)",
 	      (int)mlr_od_track, mlr_tracks[0].pan);
 	tap(0, 1); tone_in(0, 0); idle(4.5);
-	tap(3, 0); idle(0.5);
+	tap(12, 7); idle(0.5);
 	track_state("end", 0);
 }
 
@@ -755,7 +755,7 @@ static void odreplacekey()
 	idle(1.0);
 	for (int st = 3; st <= 4; st++) {
 		if (st == 4) {
-			tap(3, 0); idle(0.5);
+			tap(12, 7); idle(0.5);
 			/* from lane 1 (Out 1) whatever step 3 left */
 			mlr_set_recorded_channel(0, MLR_CH_A);
 			memset(mlr_lane_pan_pending, 0, sizeof mlr_lane_pan_pending);
@@ -787,7 +787,7 @@ static void odreplacekey()
 		      "swap pending %d -> %d, user chosen %d -> %d", st, ch0, t1->recorded_channel, hch0, h1->recorded_channel,
 		      pan0, t1->pan, lpp0, lpp, csp0, t1->channel_swap_pending, cuc0, t1->channel_user_chosen);
 	}
-	tap(3, 0); idle(0.5);
+	tap(12, 7); idle(0.5);
 	mlr_set_reverse(0, false);
 }
 
@@ -818,8 +818,8 @@ static void defaults_cmd()
 	cmd(PAN, 1, 2);                 /* -4 */
 	cmd(LPF, 0, 1);
 	cmd(OVERDUB, 0, 1 | (1 << 1));  /* Overdub, dub slot 1 */
-	tap(15, 0); idle(0.2);          /* monitor off */
-	tap(2, 0); idle(0.2);           /* Switch flow */
+	tap(13, 7); idle(0.2);          /* monitor off */
+	tap(11, 7); idle(0.2);           /* Switch flow */
 	mlr_set_volume(0, 2);
 	cmd(CV, 0, 200);                /* CV In 1 held */
 	cmd(SPLICE, 1, 128);            /* splice override */
@@ -836,7 +836,7 @@ static void defaults_cmd()
 
 	/* refused while a take runs */
 	RecState k0 = counters();
-	tap(2, 0); idle(0.2);           /* Direct again, to record */
+	tap(11, 7); idle(0.2);           /* Direct again, to record */
 	mlr_rec_overdub = MLR_REC_REPLACE;
 	tone[0] = { F1, 0.3, 0 }; tone[1] = { F2, 0.3, 0 };
 	tap(0, 3); idle(0.5);
@@ -849,7 +849,7 @@ static void defaults_cmd()
 	while (mlr_flushing) step();
 	idle(0.7);
 	mlr_rec_overdub = MLR_REC_OVERDUB;
-	tap(2, 0); idle(0.2);           /* Switch flow again */
+	tap(11, 7); idle(0.2);           /* Switch flow again */
 
 	/* refused while a track is armed */
 	tap(0, 4); idle(0.2);
@@ -1014,7 +1014,7 @@ static void knob_pickup()
 	const int MASTER_Y = 7;
 	knob_main(2000);
 	check(mlr_master_level_raw == 2000, "knob sets the master (%u)", mlr_master_level_raw);
-	tap(13, MASTER_Y); idle(0.1);   /* grid: master to 0 (cols 14 / 15: the sync and clock keys) */
+	tap(9, MASTER_Y); idle(0.1);    /* grid: master to 0 (col 9 silent; cols 10-15 the settings keys) */
 	check(mlr_master_level_raw == 0, "grid row sets the master (%u)", mlr_master_level_raw);
 	knob_main(2100);
 	check(mlr_master_level_raw == 0, "knob away from it: no jump (%u)", mlr_master_level_raw);
@@ -1138,7 +1138,7 @@ static void knob_pickup()
 	check(t2->volume_target == kept, "scene keeps the exact level (%u want %u)", t2->volume_target, kept);
 }
 
-/* Row 0 col 13 (stereo mode, 16-wide): mono takes record In 1 + In 2
+/* Bottom row col 10 (stereo mode, 16-wide): mono takes record In 1 + In 2
  * summed (A+B, centred); stereo takes In 1 / In 2 as L / R. One plugged
  * input is a mono take from it either way. Saved. */
 static void takes_mono()
@@ -1148,8 +1148,8 @@ static void takes_mono()
 	jacks(true, true);
 	idle(0.2);
 	check(mlr_take_mono == MLR_TAKE_STEREO, "default: stereo takes");
-	tap(13, 0); idle(0.1);
-	check(mlr_take_mono == MLR_TAKE_MONO, "col 13: mono takes");
+	tap(10, 7); idle(0.1);
+	check(mlr_take_mono == MLR_TAKE_MONO, "col 10: mono takes");
 	bool ok = rig_take(0, 440, 0.4, 3.0, 0.3, 1.5);
 	mlr_track_t *tr = &mlr_tracks[0];
 	check(ok && tr->channels == 1 && tr->recorded_channel == MLR_CH_AB,
@@ -1159,11 +1159,11 @@ static void takes_mono()
 	check(ok && mlr_tracks[2].channels == 1 && mlr_tracks[2].recorded_channel == MLR_CH_B,
 	      "only In 2 plugged, mono: a take from In 2 (ch %u, src %u)", mlr_tracks[2].channels, mlr_tracks[2].recorded_channel);
 	jacks(true, true); idle(0.1);
-	tap(13, 0); idle(0.1);
-	check(mlr_take_mono == MLR_TAKE_STEREO, "col 13 again: stereo takes");
+	tap(10, 7); idle(0.1);
+	check(mlr_take_mono == MLR_TAKE_STEREO, "col 10 again: stereo takes");
 	ok = rig_take(1, 440, 0.4, 3.0, 0.3, 1.5);
 	check(ok && mlr_tracks[1].channels == 2, "both plugged, stereo: a stereo take (ch %u)", mlr_tracks[1].channels);
-	tap(13, 0); idle(0.1);
+	tap(10, 7); idle(0.1);
 	mlr_scene_save_start(); idle(1.5);
 	mlr_take_mono = MLR_TAKE_STEREO;
 	mlr_scene_load(); idle(0.1);
@@ -1237,7 +1237,7 @@ static void clock_out()
 	check(p1 == 0, "off: no clock pulses (%d)", p1);
 }
 
-/* Sync (row 0 col 8) with the clock running: takes start and stop on
+/* Sync (bottom row col 14) with the clock running: takes start and stop on
  * bars (whole bars long, the longest that fits when left running), CUT
  * presses land on the next 16th, patterns are whole beats. */
 static void sync_takes()
@@ -1340,6 +1340,111 @@ static void ext_clock()
 	check(!mlr_clock_ext, "back to internal");
 }
 
+/* The settings keys on the bottom row (16-wide, right to left): 15 CLOCK,
+ * 14 SYNC, 13 MONITOR, 12 REC MODE, 11 FLOW, 10 TAKES; cols 0-9 the
+ * master. A tap (released within 0.5 s) toggles; a longer hold only shows
+ * the name and value over rows 1-5; CLOCK held + SYNC tapped = internal /
+ * external clock. Row 0 cols 2, 3, 8, 13, 15 are dark and do nothing. */
+struct Setting { const char *name; int col; uint32_t (*get)(); };
+static uint32_t st_clock() { return mlr_clock_on != 0; }
+static uint32_t st_sync() { return mlr_clock_sync != 0; }
+static uint32_t st_monitor() { return mlr_monitor_mode != MLR_MON_OFF; }
+static uint32_t st_mode() { return mlr_rec_overdub == MLR_REC_OVERDUB; }
+static uint32_t st_flow() { return mlr_rec_flow == MLR_REC_FLOW_DIRECT; }
+static uint32_t st_takes() { return mlr_take_mono == MLR_TAKE_MONO; }
+static uint32_t st_all()
+{
+	return st_clock() | st_sync() << 1 | st_monitor() << 2 | st_mode() << 3 | st_flow() << 4 | st_takes() << 5 |
+	       (uint32_t)(mlr_clock_ext != 0) << 6;
+}
+static bool rows15_changed(const uint8_t base[8][16], bool *lit)
+{
+	bool diff = false;
+	*lit = false;
+	for (int y = 1; y <= 5; y++)
+		for (int x = 0; x < 16; x++) {
+			if (sim_grid_led[y][x] != base[y][x]) diff = true;
+			if (sim_grid_led[y][x]) *lit = true;
+		}
+	return diff;
+}
+static void settings_row()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	const int Y = 7;
+	const Setting set[] = {
+		{ "CLOCK", 15, st_clock }, { "SYNC", 14, st_sync }, { "MONITOR", 13, st_monitor },
+		{ "REC MODE", 12, st_mode }, { "FLOW", 11, st_flow }, { "TAKES", 10, st_takes },
+	};
+	idle(1.5);
+	/* bottom-row LEDs: lit 12 / dim 3 (cols 10-13) */
+	auto leds_ok = [&](const char *when) {
+		int want;
+		want = mlr_take_mono == MLR_TAKE_MONO ? 12 : 3;
+		if (mlr_input_mode == MLR_INPUT_DUAL_MONO) want = 0;
+		check(sim_grid_led[Y][10] == want, "%s: takes key %u (want %d)", when, sim_grid_led[Y][10], want);
+		want = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? 12 : 3;
+		check(sim_grid_led[Y][11] == want, "%s: flow key %u (want %d)", when, sim_grid_led[Y][11], want);
+		want = mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3;
+		check(sim_grid_led[Y][12] == want, "%s: record mode key %u (want %d)", when, sim_grid_led[Y][12], want);
+		want = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3;
+		check(sim_grid_led[Y][13] == want, "%s: monitor key %u (want %d)", when, sim_grid_led[Y][13], want);
+		const int dark[] = { 2, 3, 8, 13, 15 };
+		for (int c : dark) check(sim_grid_led[0][c] == 0, "%s: row 0 col %d dark (%u)", when, c, sim_grid_led[0][c]);
+	};
+	leds_ok("start");
+	for (int i = 0; i < 6; i++) {
+		const Setting &s = set[i];  /* in st_all()'s bit order */
+		uint32_t v0 = s.get(), all0 = st_all();
+		tap(s.col, Y); idle(0.3);
+		uint32_t v1 = s.get();
+		check(v1 != v0 && (st_all() ^ all0) == 1u << i, "tap %s (col %d): %u -> %u, settings %02x -> %02x", s.name,
+		      s.col, v0, v1, all0, st_all());
+		idle(1.5);
+		leds_ok(s.name);
+		/* a long hold shows the setting over rows 1-5 and changes nothing */
+		uint8_t base[8][16];
+		memcpy(base, sim_grid_led, sizeof base);
+		uint32_t all1 = st_all();
+		key(s.col, Y, true); idle(0.8);
+		bool lit, diff = rows15_changed(base, &lit);
+		check(lit && diff, "hold %s 0.8 s: rows 1-5 show it (lit %d, changed %d)", s.name, lit, diff);
+		key(s.col, Y, false); idle(0.3);
+		check(st_all() == all1, "hold %s 0.8 s: no change (%02x -> %02x)", s.name, all1, st_all());
+		/* tap back */
+		tap(s.col, Y); idle(0.3);
+		check(s.get() == v0, "tap %s again: back to %u (%u)", s.name, v0, s.get());
+		idle(1.5);
+	}
+	/* hold CLOCK + tap SYNC: internal / external clock, nothing else */
+	uint32_t a0 = st_all() & 0x3Fu;
+	key(15, Y, true); idle(0.05); tap(14, Y); idle(0.05); key(15, Y, false); idle(0.3);
+	check(mlr_clock_ext && (st_all() & 0x3Fu) == a0, "CLOCK held + SYNC: external clock, rest unchanged (%02x)", st_all());
+	key(15, Y, true); idle(0.05); tap(14, Y); idle(0.05); key(15, Y, false); idle(0.3);
+	check(!mlr_clock_ext && (st_all() & 0x3Fu) == a0, "again: internal (%02x)", st_all());
+	idle(1.5);
+	/* row 0's old settings columns do nothing */
+	uint32_t a1 = st_all();
+	const int old[] = { 2, 3, 8, 13, 15 };
+	for (int c : old) { tap(c, 0); idle(0.3); }
+	check(st_all() == a1, "row 0 cols 2, 3, 8, 13, 15: no setting changes (%02x -> %02x)", a1, st_all());
+	/* the master keys: col 0 loudest, col 9 silent, no setting changes */
+	tap(9, Y); idle(0.1);
+	check(mlr_master_level_raw == 0 && st_all() == a1, "col 9: master silent (%u)", mlr_master_level_raw);
+	tap(0, Y); idle(0.1);
+	check(mlr_master_level_raw == 4095 && st_all() == a1, "col 0: master loudest (%u)", mlr_master_level_raw);
+	/* dual mono: TAKES dark and inactive */
+	mlr_input_mode = MLR_INPUT_DUAL_MONO;
+	idle(1.5);
+	uint32_t m0 = mlr_take_mono;
+	tap(10, Y); idle(0.3);
+	check(mlr_take_mono == m0, "dual mono: TAKES inactive (%u)", mlr_take_mono);
+	idle(1.5);
+	leds_ok("dual mono");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -1362,6 +1467,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "clock_out")) clock_out();
 	else if (!strcmp(s, "sync_takes")) sync_takes();
 	else if (!strcmp(s, "ext_clock")) ext_clock();
+	else if (!strcmp(s, "settings_row")) settings_row();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");
