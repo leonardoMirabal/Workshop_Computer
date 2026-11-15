@@ -577,14 +577,19 @@ extern volatile uint8_t mlr_input_mode;
 #define MLR_TAKE_MONO          1u
 extern volatile uint8_t mlr_take_mono;
 /* Clock (grid modes): the last master-row key starts / stops it; held,
- * Knob Main sets the tempo. While it runs Pulse Out 1 gives a pulse every
- * beat and Pulse Out 2 every second beat (half speed), instead of the CUT
- * trigger and gate. Saved. */
+ * Knob Main sets the tempo. While it runs Pulse Out 1 gives 16ths and
+ * Pulse Out 2 a reset pulse as it starts, instead of the CUT trigger and
+ * gate. Sync (row 0 col 8, 16-wide) while it runs: takes start and stop
+ * on bars, CUT presses land on 16ths, patterns are whole beats. Saved. */
 #define MLR_CLOCK_BPM_MIN      40u
 #define MLR_CLOCK_BPM_MAX      240u
 #define MLR_CLOCK_BPM_DEFAULT  120u
 extern volatile uint8_t mlr_clock_on;
 extern volatile uint8_t mlr_clock_bpm;
+extern volatile uint8_t mlr_clock_sync;
+/* Sync running: the tempo patterns snap their length to (whole beats),
+ * else 0. Set by main.cpp. */
+extern volatile uint8_t mlr_pattern_sync_bpm;
 /* Dual mono, per track: a lane (arm key) picked on the track's audio; its
  * next overdub moves it to that lane's side. Any pan set clears it. A byte
  * per track, not a bitmask both cores read-modify-write: core 1's copy sets

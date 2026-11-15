@@ -151,10 +151,21 @@ The bottom row on the grid is used to represent the main volume (also controlled
 
 The last key of the bottom row starts a clock on the pulse outputs:
 
-- **Tap** the key (shorter than half a second) to start or stop the clock. While it runs, **Pulse Out 1** gives four 10 ms pulses per beat (16th notes: one sequencer step each, 8 per second at 120 BPM) and **Pulse Out 2** half as many (8th notes), and the key flashes on every beat. The two outputs stop following the CUT page meanwhile; stop the clock and they go back to it.
+- **Tap** the key (shorter than half a second) to start or stop the clock. While it runs, **Pulse Out 1** gives four 10 ms pulses per beat (16th notes: one sequencer step each, 8 per second at 120 BPM), and the key flashes on every beat. **Pulse Out 2** is the **reset**: one pulse as the clock starts, for your sequencers' reset inputs. At the same moment every playing track jumps back to its start (its loop's start, in a loop). The two outputs stop following the CUT page while the clock runs; stop the clock and they go back to it.
 - **Hold** the key to see the tempo: the track rows show it in big digits (bright while the clock runs, dim while it's stopped; on 8x8 grids the hundreds are one or two dots on the left).
 - **Hold and turn Knob Main** to set the tempo, 40 BPM fully left to 240 BPM fully right. The tempo jumps to the knob as soon as you turn it (no pickup), and the master volume stays. A hold that changed the tempo doesn't start or stop the clock.
 - The clock and its tempo are saved. Patterns and recalls don't record it. Gridless mode has no clock.
+
+### Sync
+
+Col 8 of the top row (**16-wide grids**) locks the loopers to the [clock](#clock). Lit = sync on (flashing on the beat while the clock runs), dim = off. It only acts while the clock runs:
+
+- **Recordings are whole bars** (4/4). A new recording waits for the next bar to start (its arm key flickers, as while it waits for the flash), and when you stop it, it records on to the next bar. Whatever starts it (an arm-key tap, the input level in Direct flow, the switch, Pulse In 2) and whatever stops it, it lines up with the clock, so it loops in time with the clock and your other gear for as long as the clock runs. Left running, a recording stops at the longest whole number of bars that fits in a track at the tempo (at 120 BPM: 24 bars mono, 12 stereo).
+- **CUT presses land on the next 16th note.** Gate-mode tracks still cut at once, so their release follows.
+- **Patterns are whole beats**: when you stop recording one, its length goes to the nearest whole number of beats (at least one).
+- Overdubs aren't changed: they follow the track, which is already whole bars if you recorded it with sync on.
+
+The setting is saved. With the clock stopped, or sync off, everything works as before.
 
 
 ## CUT page: playhead cutting and loop-a-section

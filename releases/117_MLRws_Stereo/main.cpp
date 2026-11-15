@@ -17,6 +17,7 @@
  *   Col 3     = record mode (lit = Overdub, dim = Replace; 16-wide only)
  *   Cols 4–7  = Pattern 1–4 (timed motion recorders)
  *   Cols 9–12 = Recall 1–4 (instant snapshot slots, 16-wide only)
+ *   Col 8     = sync to the clock (lit = on; 16-wide only)
  *   Col 13    = new takes mono / stereo (lit = mono: In 1 + In 2 summed,
  *               centred, twice the length; stereo mode, 16-wide only)
  *   Col 14    = ALT modifier
@@ -135,11 +136,9 @@ extern "C" {
 /* Clock (mlr_clock_on): the last master-row key, tapped (shorter than
  * this, the tempo untouched), starts / stops it. */
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
-#define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each (Pulse Out 2: half, 8ths) */
+#define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each */
+#define CLOCK_BAR_PULSES       (4u * CLOCK_PPQN)  /* 4/4: synced takes are whole bars */
 #define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses (62.5 ms apart at 240 BPM) */
-/* phase step per sample per BPM, Q8: 2^32 / (60 * rate) << 8 (one wrap
- * per beat; times CLOCK_PPQN for one per pulse, < 2^32 at 240 BPM) */
-#define CLOCK_INC_PER_BPM_Q8   ((uint32_t)((1ull << 40) / (60ull * MLR_SAMPLE_RATE_HZ)))
 
 /* The record re-arm delay left (rec_start_lockout_samples_), as core 0 last
  * saw it, for the rig's rec_state. */
@@ -1106,6 +1105,7 @@ public:
 		if (run_ui_control) {
 			grid.poll(GRID_POLL_MAX_EVENTS);
 			process_clock_hold();
+			mlr_pattern_sync_bpm = sync_active() ? mlr_clock_bpm : 0;
 			if (!mlr_flushing) {
 				process_delete_reset_hold();
 				process_bottom_master_control();
@@ -1161,7 +1161,7 @@ public:
 
 		/* Stop gated recording if switch returns to middle */
 		if (rec_gated && !rec_modifier && mlr_rec_track >= 0) {
-			mlr_stop_record();
+			stop_take();
 			rec_speed_accum = 0;
 			rec_gated = false;
 		}
@@ -1184,7 +1184,7 @@ public:
 		 * Pulse-gated and Direct-flow takes have their own stop. */
 		if (mlr_rec_track >= 0 && !rec_gated && !rec_pulse_gated_ && !rec_auto_gated_ &&
 		    (!rec_modifier || rec_armed_track != mlr_rec_track)) {
-			mlr_stop_record();
+			stop_take();
 			rec_speed_accum = 0;
 			if (rec_armed_track >= 0 && rec_modifier && rec_armed_track != mlr_rec_track && !mlr_flushing && take_ready(rec_armed_track) && !rec_limit_latched && rec_start_lockout_samples_ == 0) {
 				RecStart r = begin_record(rec_armed_track);
@@ -1240,18 +1240,20 @@ public:
 					resume_after_arm_track_ = rec_armed_track;
 					mlr_stop_track(rec_armed_track);
 				}
-				pulse2_rec_wait_ = false;
-				if (begin_record(rec_armed_track) == REC_STARTED) {
+				RecStart r = begin_record(rec_armed_track);
+				if (r == REC_STARTED) {
+					pulse2_rec_wait_ = false;
 					rec_speed_accum = 0;
 					rec_pulse_gated_ = true;
-				} else {
+				} else if (r == REC_REFUSED) {
+					pulse2_rec_wait_ = false;
 					rec_armed_track = -1;  /* overdub refused */
-				}
+				}  /* busy (sync: waiting for the bar): tried again next sample */
 			}
 		}
 		if (PulseIn2FallingEdge()) {
 			if (rec_pulse_gated_ && mlr_rec_track >= 0) {
-				mlr_stop_record();
+				stop_take();
 				rec_speed_accum = 0;
 				rec_pulse_gated_ = false;
 			}
@@ -1407,6 +1409,14 @@ public:
 				mlr_rec_flow = (mlr_rec_flow == MLR_REC_FLOW_DIRECT)
 					? MLR_REC_FLOW_SWITCH : MLR_REC_FLOW_DIRECT;
 				direct_start_pending_ = false;
+				note_settings_changed();
+				page_switched = true;
+			}
+			else if (col == 8 && !small_grid_) {
+				/* Sync on <-> off: with the clock running, takes start and
+				 * stop on bars, CUT presses land on 16ths, patterns are
+				 * whole beats. No mlr_* event. */
+				mlr_clock_sync = mlr_clock_sync ? 0u : 1u;
 				note_settings_changed();
 				page_switched = true;
 			}
@@ -1602,9 +1612,11 @@ public:
 		if (mlr_clock_on) {
 			service_clock();  /* the clock takes both pulse outputs */
 		} else {
+			clock_tick_edge_ = clock_bar_edge_ = false;
 			PulseOut1(cv_pulse1_remaining_ > 0);
 			PulseOut2(gate_high_);
 		}
+		service_sync();
 
 		/* ---- mix and output ---- */
 #ifdef MLR_PERF_DETAIL
@@ -2027,10 +2039,17 @@ private:
 	volatile bool clock_hold_ = false;   /* the clock key (last master-row key) is held */
 	bool       clock_tempo_edited_ = false;  /* this hold's knob set the tempo: no toggle */
 	uint32_t   clock_hold_samples_ = 0;  /* how long the clock key has been held */
-	uint32_t   clock_phase_ = 0;         /* pulse phase, wraps once per Pulse Out 1 pulse */
-	uint32_t   clock_beat_ = 0;          /* Pulse Out 1 pulses since the clock started */
-	uint32_t   clock_p1_ = 0, clock_p2_ = 0;  /* Pulse Out 1 / 2 pulse countdowns */
-	bool       clock_led2_latch_ = false;  /* a half-speed pulse since the last LED frame */
+	uint32_t   clock_count_ = 0;         /* samples to the next Pulse Out 1 pulse */
+	uint32_t   clock_beat_ = 0;          /* Pulse Out 1 pulses (16ths) since the clock started */
+	uint32_t   clock_p1_ = 0, clock_p2_ = 0;  /* Pulse Out 1 (clock) / 2 (reset) pulse countdowns */
+	bool       clock_led2_latch_ = false;  /* a reset pulse since the last LED frame */
+	bool       clock_tick_edge_ = false; /* this sample started a 16th (until the next sample) */
+	bool       clock_bar_edge_ = false;  /* ...and a bar: synced takes start and stop here */
+	bool       rec_stop_bar_pending_ = false;  /* sync: the take stops at the next bar */
+	bool       rec_sync_take_ = false;   /* the take running started on a bar (sync) */
+	uint16_t   rec_bars_ = 0;            /* bars the synced take has recorded */
+	uint8_t    cut_pending_mask_ = 0;    /* sync: CUT presses waiting for the next 16th */
+	uint8_t    cut_pending_col_[MLR_NUM_TRACKS] = {};
 	inline static Mode s_mode_ = Mode::HostMLR;
 
 	/* Cross-core volatile state for DeviceGridless ↔ DeviceSampleMgr transitions.
@@ -3260,39 +3279,104 @@ private:
 		if (!released && grid.held((uint8_t)col, (uint8_t)row)) return;
 		if (released && !clock_tempo_edited_ && clock_hold_samples_ < CLOCK_TAP_SAMPLES) {
 			if (!mlr_clock_on) {
-				clock_beat_ = 0xFFFFFFFFu;  /* the first pulse fires at once, on both outputs */
-				clock_phase_ = 0u - clock_inc();
+				clock_beat_ = 0xFFFFFFFFu;  /* the first pulse (a bar, and the reset) fires at once */
+				clock_count_ = 0;
 			}
+			clock_tick_edge_ = clock_bar_edge_ = false;
 			mlr_clock_on = mlr_clock_on ? 0u : 1u;
 			note_settings_changed();
 		}
 		clock_hold_ = false;
 	}
 
-	static uint32_t clock_inc()
+	/* Samples per 16th at the tempo, whole samples so a bar is too and a
+	 * synced take loops in step with the clock forever (the tempo off by
+	 * at most a few ppm). */
+	static uint32_t clock_pulse_samples()
 	{
-		return ((uint32_t)mlr_clock_bpm * CLOCK_PPQN * CLOCK_INC_PER_BPM_Q8) >> 8;
+		uint32_t bpm = mlr_clock_bpm;
+		return (60u * MLR_SAMPLE_RATE_HZ / CLOCK_PPQN + bpm / 2u) / bpm;
+	}
+
+	/* Sync (row 0 col 8) while the clock runs: takes start and stop on
+	 * bars, CUT presses land on 16ths, patterns are whole beats. */
+	bool sync_active() const
+	{
+		return mlr_clock_on && mlr_clock_sync && !small_grid_;
 	}
 
 	/* Every sample while the clock runs: Pulse Out 1 at CLOCK_PPQN (4
-	 * pulses per beat, 16ths), Pulse Out 2 at half that (8ths). LEDs 5 and 6 flash on
-	 * every beat and every second beat (a pulse each would keep them lit). */
+	 * pulses per beat, 16ths); Pulse Out 2 the reset, one pulse as the
+	 * clock starts (with the playing tracks back to their start). LED 5
+	 * flashes on every beat (a pulse each would keep it lit), LED 6 with
+	 * the reset. */
 	void __not_in_flash("service_clock") service_clock()
 	{
-		uint32_t p = clock_phase_ + clock_inc();
-		if (p < clock_phase_) {
+		clock_tick_edge_ = clock_bar_edge_ = false;
+		if (clock_count_ == 0) {
+			clock_count_ = clock_pulse_samples();
 			clock_beat_++;
 			clock_p1_ = CLOCK_PULSE_SAMPLES;
-			if (!(clock_beat_ & 1u)) clock_p2_ = CLOCK_PULSE_SAMPLES;
-			uint32_t in_bar = clock_beat_ % (2u * CLOCK_PPQN);
-			if (in_bar % CLOCK_PPQN == 0) pulse1_led_latch_ = true;
-			if (in_bar == 0) clock_led2_latch_ = true;
+			clock_tick_edge_ = true;
+			if (clock_beat_ % CLOCK_PPQN == 0) pulse1_led_latch_ = true;
+			if (clock_beat_ % CLOCK_BAR_PULSES == 0) clock_bar_edge_ = true;
+			if (clock_beat_ == 0) {
+				clock_p2_ = CLOCK_PULSE_SAMPLES;
+				clock_led2_latch_ = true;
+				for (int t = 0; t < MLR_NUM_TRACKS; t++)
+					if (mlr_tracks[t].playing)
+						mlr_cut(t, mlr_tracks[t].loop_active ? mlr_tracks[t].loop_col_start : 0);
+			}
 		}
-		clock_phase_ = p;
+		clock_count_--;
 		PulseOut1(clock_p1_ > 0);
 		PulseOut2(clock_p2_ > 0);
 		if (clock_p1_) clock_p1_--;
 		if (clock_p2_) clock_p2_--;
+	}
+
+	/* Sync, after the clock: CUT presses land on the 16th; a take asked
+	 * to stop stops on the bar, and one that couldn't fit another bar
+	 * stops on this one. Clock or sync off: a waiting stop happens now. */
+	void __not_in_flash("service_sync") service_sync()
+	{
+		if (!sync_active()) {
+			if (cut_pending_mask_) flush_pending_cuts();
+			if (rec_stop_bar_pending_) {
+				rec_stop_bar_pending_ = false;
+				if (mlr_rec_track >= 0) mlr_stop_record();
+			}
+			return;
+		}
+		if (clock_tick_edge_ && cut_pending_mask_) flush_pending_cuts();
+		if (!clock_bar_edge_ || mlr_rec_track < 0 || !rec_sync_take_ || mlr_od_track >= 0) return;
+		rec_bars_++;
+		uint32_t done = mlr_get_rec_progress();
+		uint32_t per_bar = done / rec_bars_;
+		if (rec_stop_bar_pending_ || done + per_bar > mlr_max_frames(mlr_rec_channels())) {
+			rec_stop_bar_pending_ = false;
+			mlr_stop_record();
+			rec_speed_accum = 0;
+		}
+	}
+
+	void __not_in_flash("flush_pending_cuts") flush_pending_cuts()
+	{
+		uint8_t m = cut_pending_mask_;
+		cut_pending_mask_ = 0;
+		for (int t = 0; t < MLR_NUM_TRACKS; t++)
+			if (m & (1u << t)) group_cut_now(t, cut_pending_col_[t]);
+	}
+
+	/* Every take stop but the length limit: with sync on, a fresh take
+	 * (not an overdub) records on to the next bar. */
+	void __not_in_flash("stop_take") stop_take()
+	{
+		if (sync_active() && rec_sync_take_ && mlr_rec_track >= 0 && mlr_od_track < 0) {
+			rec_stop_bar_pending_ = true;
+			return;
+		}
+		mlr_stop_record();
 	}
 
 	/* ================================================================ */
@@ -3440,9 +3524,12 @@ private:
 		}
 
 		if (rec_pos && rec_armed_track < 0 && mlr_rec_track < 0 && !mlr_flushing && take_ready(track) && !rec_limit_latched && rec_start_lockout_samples_ == 0) {
-			if (begin_record(track) == REC_STARTED) {
+			RecStart r = begin_record(track);
+			if (r == REC_STARTED) {
 				rec_speed_accum = 0;
 				rec_gated = true;
+			} else if (r == REC_BUSY && sync_active()) {
+				set_armed_track(track);  /* sync: armed, the switch's take starts on the bar */
 			}
 		} else if (!rec_pos || rec_armed_track >= 0) {
 			if (rec_armed_track == track) {
@@ -3562,6 +3649,13 @@ private:
 			if (arm_snap_track_ == track) restore_arm_snap(track);
 			return REC_REFUSED;
 		}
+		/* sync: a fresh take starts on a bar (callers try again every
+		 * sample), and not before a take waiting for its bar has stopped */
+		if (mlr_rec_track >= 0) return REC_BUSY;
+		if (sync_active() && !clock_bar_edge_) return REC_BUSY;
+		rec_sync_take_ = sync_active();
+		rec_bars_ = 0;
+		rec_stop_bar_pending_ = false;
 		arm_snap_track_ = -1;
 		/* the spare slot is still being erased (too little of it for the
 		 * take to write behind the erase, mlr_take_ready): the armed key
@@ -3638,7 +3732,7 @@ private:
 
 	void __not_in_flash("stop_direct_record") stop_direct_record()
 	{
-		mlr_stop_record();
+		stop_take();
 		rec_speed_accum = 0;
 		rec_auto_gated_ = false;
 		direct_start_pending_ = false;
@@ -3951,7 +4045,19 @@ private:
 	 *     group. Parameter changes (speed/reverse/volume) and loops apply
 	 *     only to the tapped track — there is no in-sync broadcast mode. */
 
+	/* CUT press: with sync on it lands on the next 16th (not gate-mode
+	 * tracks: their release must follow the press). */
 	void __not_in_flash("group_cut") group_cut(int t, int col)
+	{
+		if (sync_active() && !mlr_gate_mode[t]) {
+			cut_pending_col_[t] = (uint8_t)col;
+			cut_pending_mask_ |= (uint8_t)(1u << t);
+			return;
+		}
+		group_cut_now(t, col);
+	}
+
+	void __not_in_flash("group_cut_now") group_cut_now(int t, int col)
 	{
 		if (mlr_gate_mode[t]) {
 			mlr_clear_loop(t);
@@ -4433,7 +4539,7 @@ private:
 			case PERF_CMD_REC_STOP:
 				rig_rec_pending_ = -1;
 				if (rec_pulse_gated_ && mlr_rec_track >= 0) {
-					mlr_stop_record();
+					stop_take();
 					rec_speed_accum = 0;
 					rec_pulse_gated_ = false;
 				}
@@ -4880,7 +4986,7 @@ private:
 			int track = grid.lastY() - 1;
 			if (mlr_rec_track == track && rec_gated) {
 				/* gated recording stop on key release */
-				mlr_stop_record();
+				stop_take();
 				rec_speed_accum = 0;
 				rec_gated = false;
 			}
@@ -5153,6 +5259,12 @@ private:
 		/* Record mode (16-wide): lit = Overdub, dim = Replace */
 		if (!small_grid_)
 			grid.frameLedUnchecked(3, 0, mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3);
+
+		/* Sync key (16-wide): lit = on (flashing on the beat while the
+		 * clock runs), dim = off */
+		if (!small_grid_)
+			grid.frameLedUnchecked(8, 0, !mlr_clock_sync ? 3
+			                           : (mlr_clock_on && clock_beat_ % CLOCK_PPQN == 0) ? 15 : 10);
 
 		/* Takes key (16-wide, stereo mode): lit = mono, dim = stereo */
 		if (!small_grid_ && stereo_input())

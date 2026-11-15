@@ -1171,7 +1171,7 @@ static void takes_mono()
 }
 
 /* Clock: the last master-row key tapped starts / stops it (Pulse Out 1
- * every beat, Pulse Out 2 every second beat); held, Knob Main sets the
+ * 16ths, Pulse Out 2 a reset pulse as it starts); held, Knob Main sets the
  * tempo with pickup and the grid shows it; the master stays. Saved. */
 static int pulse_edges(int which, double seconds, int *n)
 {
@@ -1193,12 +1193,15 @@ static void clock_out()
 	knob_main(1000);
 	uint16_t m0 = mlr_master_level_raw;
 	check(!mlr_clock_on && mlr_clock_bpm == 120, "default: clock off, 120 BPM");
-	tap(15, Y); idle(0.05);
+	key(15, Y, true); idle(0.03); key(15, Y, false);
+	int p1 = 0, p2 = 0;
+	pulse_edges(1, 0.05, &p2);
 	check(mlr_clock_on && mlr_master_level_raw == m0, "tap: clock on, master stays (%u)", mlr_master_level_raw);
-	int p1 = pulse_edges(0, 4.0, nullptr), p2 = 0;
+	check(p2 == 1, "start: one reset pulse on Pulse Out 2 (%d)", p2);
+	pulse_edges(0, 4.0, &p1);
 	check(p1 >= 31 && p1 <= 33, "120 BPM, 4 PPQN: Pulse Out 1 32 pulses in 4 s (%d)", p1);
-	pulse_edges(1, 4.0, &p2);
-	check(p2 >= 15 && p2 <= 17, "half: Pulse Out 2 16 pulses in 4 s (%d)", p2);
+	pulse_edges(1, 2.0, &p2);
+	check(p2 == 0, "running: no more resets (%d)", p2);
 	/* hold + knob: pickup, then sets the tempo */
 	knob_main(3000);  /* above the tempo's spot (the master follows) */
 	m0 = mlr_master_level_raw;
@@ -1234,6 +1237,73 @@ static void clock_out()
 	check(p1 == 0, "off: no clock pulses (%d)", p1);
 }
 
+/* Sync (row 0 col 8) with the clock running: takes start and stop on
+ * bars (whole bars long, the longest that fits when left running), CUT
+ * presses land on the next 16th, patterns are whole beats. */
+static void sync_takes()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	mlr_clock_bpm = 240;  /* a bar = 1 s = 32000 samples */
+	tap(8, 0); idle(0.05);
+	check(mlr_clock_sync, "col 8: sync on");
+	tap(15, 7); idle(0.1);
+	check(mlr_clock_on, "clock on");
+	const uint32_t BAR = 32000;
+	/* Direct flow: the empty row listens, the level arms the bar */
+	tap(0, 1); idle(0.3);
+	tone[0] = { 440, 0.3, 0 }; tone[1] = { 660, 0.3, 0 };
+	double t0 = now_s();
+	while (mlr_rec_track != 0 && now_s() - t0 < 4.0) step();
+	check(mlr_rec_track == 0 && card->clock_beat_ % 16 == 0, "the take starts on a bar (beat %u, %.2f s)",
+	      card->clock_beat_, now_s() - t0);
+	idle(1.4);
+	tap(0, 1); idle(0.05);
+	check(mlr_rec_track == 0, "stop tapped mid-bar: the take records on to the bar");
+	t0 = now_s();
+	while (mlr_rec_track == 0 && now_s() - t0 < 2.0) step();
+	check(mlr_rec_track < 0 && card->clock_beat_ % 16 == 0, "it stops on the bar (beat %u)", card->clock_beat_);
+	while (mlr_flushing) step();
+	idle(0.5);
+	uint32_t len = mlr_tracks[0].length_samples;
+	check(len && len % BAR == 0, "whole bars: %u samples = %.3f bars", len, len / (double)BAR);
+	/* left running: stops at the longest whole number of bars that fits */
+	mlr_clock_bpm = 40;  /* a bar = 6 s = 192000 samples: 4 fit the stereo 24.5 s */
+	idle(0.2);
+	tap(0, 2); idle(0.1);
+	t0 = now_s();
+	while (mlr_rec_track != 1 && now_s() - t0 < 8.0) step();
+	check(mlr_rec_track == 1, "take on row 2 started on a bar");
+	t0 = now_s();
+	while (mlr_rec_track == 1 && now_s() - t0 < 30.0) step();
+	while (mlr_flushing) step();
+	idle(0.5);
+	uint32_t len2 = mlr_tracks[1].length_samples;
+	check(len2 == 4u * 192000u, "max length: 4 whole bars at 40 BPM (%u samples, max %u)", len2, mlr_max_frames(2));
+	tone[0].amp = tone[1].amp = 0;
+	/* a CUT press waits for the next 16th (375 ms at 40 BPM) */
+	mlr_cut(0, 0); idle(0.1);
+	tap(1, 0); idle(0.05);  /* CUT page */
+	key(8, 1, true); idle(0.005);
+	check(card->cut_pending_mask_ & 1u, "CUT press with sync: waits for the 16th");
+	idle(0.4); key(8, 1, false); idle(0.05);
+	check(!(card->cut_pending_mask_ & 1u) && mlr_get_column(0) >= 8, "on the 16th it cuts (col %d)", mlr_get_column(0));
+	/* a pattern is whole beats (500 ms at 120 BPM) */
+	mlr_clock_bpm = 120; idle(0.05);
+	tap(4, 0); idle(0.05);   /* arm P1 */
+	tap(10, 1); idle(1.3);   /* first event starts it */
+	tap(4, 0); idle(0.05);   /* stop: loops */
+	/* (its first event, a CUT press, waited for the 16th: about 1.2 s) */
+	check(mlr_patterns[0].loop_len_ms == 1000, "pattern length snaps to whole beats (%u ms = 2 beats)", mlr_patterns[0].loop_len_ms);
+	tap(4, 0); idle(0.05);
+	/* sync off: a CUT press lands at once */
+	tap(8, 0); idle(0.05);
+	key(3, 2, true); idle(0.005);
+	check(!card->cut_pending_mask_, "sync off: CUT at once");
+	key(3, 2, false); idle(0.05);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -1254,6 +1324,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "knob_pickup")) knob_pickup();
 	else if (!strcmp(s, "takes_mono")) takes_mono();
 	else if (!strcmp(s, "clock_out")) clock_out();
+	else if (!strcmp(s, "sync_takes")) sync_takes();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

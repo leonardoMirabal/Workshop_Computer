@@ -175,7 +175,7 @@ typedef struct {
 	int8_t speed_shift[6]; uint8_t reverse[6], vol[6], lpf[6], has[6], loop[6];
 	int8_t pan[6]; int lc0[6], lc1[6]; uint32_t len[6], bytes[6], ch[6];
 	uint8_t groups[6], gate[6];
-	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm;
+	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm, clock_sync;
 	uint16_t pcount[MLR_NUM_PATTERNS]; uint32_t plen[MLR_NUM_PATTERNS];
 	mlr_event_t pev[MLR_NUM_PATTERNS][MLR_PATTERN_MAX_EVENTS];
 	uint16_t rcount[MLR_NUM_RECALLS]; uint8_t rhas[MLR_NUM_RECALLS];
@@ -641,7 +641,7 @@ static void snap(scene_snap_t *s, int full)
 	}
 	s->master = mlr_master_level_raw; s->dub = mlr_dub_q8; s->rot = mlr_rot_range_pct;
 	s->cv2 = mlr_cv2_mode; s->cv1t = mlr_cv1_target; s->cv2t = mlr_cv2_target; s->mon = mlr_monitor_mode;
-	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm;
+	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		/* a pattern still recording (no loop length yet) comes back empty */
 		s->pcount[p] = mlr_patterns[p].loop_len_ms ? mlr_patterns[p].count : 0;
@@ -667,7 +667,7 @@ static void snap_compare(const scene_snap_t *a, const scene_snap_t *b)
 	}
 	if (a->full) CMP(master, "%u");
 	CMP(dub, "%u"); CMP(rot, "%u"); CMP(cv2, "%u"); CMP(cv1t, "%u"); CMP(cv2t, "%u");
-	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u");
+	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u"); CMP(clock_sync, "%u");
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		CMP(pcount[p], "%u"); CMP(plen[p], "%u");
 		if (memcmp(a->pev[p], b->pev[p], a->pcount[p] * sizeof(mlr_event_t)))
@@ -727,7 +727,7 @@ static void timer(bool cond, double &t0, double limit, const char *kind, const c
 static uint32_t led_signature(void)
 {
 	uint32_t s = mlr_rec_flow | mlr_rec_overdub << 1 | (mlr_monitor_mode != MLR_MON_OFF) << 2 |
-	             (uint32_t)(mlr_recall_active + 1) << 3 | (uint32_t)mlr_take_mono << 8;
+	             (uint32_t)(mlr_recall_active + 1) << 3 | (uint32_t)mlr_take_mono << 8 | (uint32_t)mlr_clock_sync << 9 | (uint32_t)mlr_clock_on << 10;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) s = s * 7u + mlr_patterns[p].state;
 	for (int r = 0; r < MLR_NUM_RECALLS; r++) s = s * 3u + mlr_recalls[r].has_data + 2u * mlr_recalls[r].recording;
 	return s;
@@ -749,6 +749,10 @@ static void check_leds(void)
 	if (row[3] != want) fail("led", "record mode key %u, overdub %u (want %d)", row[3], mlr_rec_overdub, want);
 	want = mlr_input_mode == MLR_INPUT_DUAL_MONO ? 0 : mlr_take_mono == MLR_TAKE_MONO ? 12 : 3;
 	if (row[13] != want) fail("led", "takes key %u, mono %u inmode %u (want %d)", row[13], mlr_take_mono, mlr_input_mode, want);
+	if (!mlr_clock_sync || !mlr_clock_on) {
+		want = mlr_clock_sync ? 10 : 3;
+		if (row[8] != want) fail("led", "sync key %u, sync %u (want %d)", row[8], mlr_clock_sync, want);
+	}
 	want = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3;
 	if (row[15] != want) fail("led", "monitor key %u, monitor %u (want %d)", row[15], mlr_monitor_mode, want);
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
@@ -1275,6 +1279,7 @@ static void g_quick_hold_arm() { goto_page(0); int r = row(); G("hold_arm"); tap
 static void g_overdub_toggle() { G("overdub_mode"); tap(COL_MODE, 0); }
 static void g_flow_toggle() { G("record_flow"); tap(COL_FLOW, 0); }
 static void g_takes_toggle() { G("takes_mono"); tap(COL_TAKES, 0); }
+static void g_sync_toggle() { G("sync"); tap(8, 0); }
 static void g_page() { int p = rn(2); G("page"); gpage = -1; goto_page(p); }
 static void g_mixer() { goto_page(0); int r = row(), x = rr(2, 6); G("mixer"); tap(x, r); }
 static void g_filter()
@@ -1538,7 +1543,7 @@ typedef void (*gfn)(void);
 struct GW { int w; gfn f; };
 static const GW GESTURES[] = {
 	{ 30, g_cut }, { 8, g_hold_cut }, { 10, g_loop }, { 5, g_flurry }, { 10, g_record }, { 3, g_quick_hold_arm },
-	{ 3, g_overdub_toggle }, { 2, g_flow_toggle }, { 2, g_takes_toggle }, { 4, g_page }, { 5, g_mixer }, { 4, g_filter }, { 2, g_balance },
+	{ 3, g_overdub_toggle }, { 2, g_flow_toggle }, { 2, g_takes_toggle }, { 2, g_sync_toggle }, { 4, g_page }, { 5, g_mixer }, { 4, g_filter }, { 2, g_balance },
 	{ 5, g_reverse }, { 6, g_speed }, { 6, g_play }, { 2, g_group }, { 4, g_pattern }, { 4, g_recall },
 	{ 2, g_master }, { 1, g_clock_tempo }, { 2, g_delete_combo }, { 1, g_monitor }, { 8, g_rig }, { 2, g_copy }, { 2, g_pan_mode },
 	{ 3, g_switch_record }, { 2, g_pulse2_record }, { 2, g_pulse1 }, { 2, g_cv }, { 2, g_jack }, { 3, g_knob },
