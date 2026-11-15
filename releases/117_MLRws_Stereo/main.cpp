@@ -5532,7 +5532,7 @@ private:
 	/* The clock key held: the tempo in 3x5 digits over the track rows
 	 * (8x8: the hundreds as one or two dots in col 0), bright while the
 	 * outputs are on, dim while off; external clock: the measured tempo
-	 * over a line. */
+	 * over a line ("EXT" while no pulses come in). */
 	void __not_in_flash("draw_clock_tempo") draw_clock_tempo()
 	{
 		static const uint16_t kDigit[10] = {  /* 3x5, row-major, bit 14 = top left */
@@ -5542,6 +5542,10 @@ private:
 			for (int c = 0; c < gw; c++) grid.frameLedUnchecked(c, r, 0);
 		uint8_t lvl = mlr_clock_on ? 15 : 6;
 		int bpm = (int)clock_bpm_now();  /* external: measured (0 = no pulses) */
+		if (mlr_clock_ext && bpm == 0) {  /* external, no pulses (yet): "EXT", not 00 */
+			draw_word("EXT", small_grid_ ? 2 : 3);
+			return;
+		}
 		if (mlr_clock_ext)  /* external clock: a line under the digits */
 			for (int c = 0; c < gw; c++) grid.frameLedUnchecked(c, MLR_NUM_TRACKS, 4);
 		int d[3] = { bpm / 100, (bpm / 10) % 10, bpm % 10 };

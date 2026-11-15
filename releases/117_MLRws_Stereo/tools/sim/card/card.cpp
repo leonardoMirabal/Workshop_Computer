@@ -1349,6 +1349,11 @@ static void ext_clock()
 	key(15, 7, false); idle(0.05);
 	idle(2.2);
 	check(!card->sync_active(), "no pulses for 2 s: sync lets go");
+	key(15, 7, true); idle(0.1);
+	/* "EXT": E's top bar in cols 2-4, T's in cols 10-12, no line */
+	check(sim_grid_led[1][2] && sim_grid_led[1][4] && sim_grid_led[1][12] && sim_grid_led[6][0] == 0,
+	      "held, no pulses: EXT, not 00");
+	key(15, 7, false); idle(0.05);
 	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05); key(15, 7, false); idle(0.05);
 	check(!mlr_clock_ext, "back to internal");
 }
@@ -1480,6 +1485,20 @@ static void settings_row()
 	leds_ok("dual mono");
 }
 
+static void dump_clock()
+{
+	boot();
+	ui_known(false);
+	if (getenv("BPM")) mlr_clock_bpm = (uint8_t)atoi(getenv("BPM"));
+	if (getenv("EXT")) mlr_clock_ext = 1;
+	key(15, 7, true); idle(getenv("HOLD") ? atof(getenv("HOLD")) : 0.3);
+	for (int y = 0; y < 8; y++) {
+		for (int x = 0; x < 16; x++) printf("%x", sim_grid_led[y][x]);
+		printf("\n");
+	}
+	key(15, 7, false); idle(0.1);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -1503,6 +1522,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "sync_takes")) sync_takes();
 	else if (!strcmp(s, "ext_clock")) ext_clock();
 	else if (!strcmp(s, "settings_row")) settings_row();
+	else if (!strcmp(s, "dump_clock")) dump_clock();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");
