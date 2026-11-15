@@ -1014,12 +1014,12 @@ static void knob_pickup()
 	const int MASTER_Y = 7;
 	knob_main(2000);
 	check(mlr_master_level_raw == 2000, "knob sets the master (%u)", mlr_master_level_raw);
-	tap(14, MASTER_Y); idle(0.1);   /* grid: master to the quietest key (col 15 is the clock key) */
-	check(mlr_master_level_raw == 273, "grid row sets the master (%u)", mlr_master_level_raw);
+	tap(13, MASTER_Y); idle(0.1);   /* grid: master to 0 (cols 14 / 15: the sync and clock keys) */
+	check(mlr_master_level_raw == 0, "grid row sets the master (%u)", mlr_master_level_raw);
 	knob_main(2100);
-	check(mlr_master_level_raw == 273, "knob away from it: no jump (%u)", mlr_master_level_raw);
-	knob_main(300);
-	check(mlr_master_level_raw == 273, "knob comes within the window: picked up, nothing written yet (%u)", mlr_master_level_raw);
+	check(mlr_master_level_raw == 0, "knob away from it: no jump (%u)", mlr_master_level_raw);
+	knob_main(30);
+	check(mlr_master_level_raw == 0, "knob comes within the window: picked up, nothing written yet (%u)", mlr_master_level_raw);
 	knob_main(500);
 	check(mlr_master_level_raw == 500, "then follows (%u)", mlr_master_level_raw);
 
@@ -1246,10 +1246,9 @@ static void sync_takes()
 	ui_known(false);
 	jacks(true, true);
 	mlr_clock_bpm = 240;  /* a bar = 1 s = 32000 samples */
-	tap(8, 0); idle(0.05);
-	check(mlr_clock_sync, "col 8: sync on");
-	tap(15, 7); idle(0.1);
-	check(mlr_clock_on, "clock on");
+	tap(14, 7); idle(0.05);
+	check(mlr_clock_sync, "sync key (7,14): sync on, the clock outputs still off");
+	check(!mlr_clock_on, "outputs off: sync works anyway");
 	const uint32_t BAR = 32000;
 	/* Direct flow: the empty row listens, the level arms the bar */
 	tap(0, 1); idle(0.3);
@@ -1297,11 +1296,48 @@ static void sync_takes()
 	/* (its first event, a CUT press, waited for the 16th: about 1.2 s) */
 	check(mlr_patterns[0].loop_len_ms == 1000, "pattern length snaps to whole beats (%u ms = 2 beats)", mlr_patterns[0].loop_len_ms);
 	tap(4, 0); idle(0.05);
+	/* a play tap lands on the next beat (500 ms at 120 BPM) */
+	tap(0, 0); idle(0.05);  /* REC page */
+	bool was = mlr_tracks[1].playing;
+	key(15, 2, true); idle(0.01); key(15, 2, false); idle(0.002);
+	check(mlr_tracks[1].playing == was && (card->play_pending_mask_ & 2u), "play tap with sync: waits for the beat");
+	idle(0.55);
+	check(mlr_tracks[1].playing != was && !card->play_pending_mask_, "on the beat it toggles (playing %d)", mlr_tracks[1].playing);
 	/* sync off: a CUT press lands at once */
-	tap(8, 0); idle(0.05);
+	tap(1, 0); idle(0.05);
+	tap(14, 7); idle(0.05);
 	key(3, 2, true); idle(0.005);
 	check(!card->cut_pending_mask_, "sync off: CUT at once");
 	key(3, 2, false); idle(0.05);
+}
+
+/* External clock (hold the clock key, tap the sync key): Pulse In 1 is
+ * the 16ths, Pulse In 2 the reset; the tempo is measured; with no pulses
+ * for 2 s sync lets go. */
+static void pulse_in(int which, bool v) { card->sim.pulse[which] = v; }
+static void ext_clock()
+{
+	boot();
+	ui_known(false);
+	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05); key(15, 7, false); idle(0.05);
+	check(mlr_clock_ext && !mlr_clock_on && !mlr_clock_sync, "clock held + sync key: external, outputs and sync unchanged");
+	tap(14, 7); idle(0.05);
+	check(mlr_clock_sync, "sync on");
+	/* 150 BPM 16ths: 100 ms apart; a reset first */
+	pulse_in(1, true); idle(0.01); pulse_in(1, false); idle(0.02);
+	uint32_t b0 = card->clock_beat_;
+	for (int i = 0; i < 20; i++) { pulse_in(0, true); idle(0.01); pulse_in(0, false); idle(0.09); }
+	check(card->clock_beat_ == 19 && b0 == 0xFFFFFFFFu, "reset then 20 pulses: beat 19 (%u, before %u)", card->clock_beat_, b0);
+	check(card->clock_bpm_now() == 150, "tempo measured: %u BPM", card->clock_bpm_now());
+	check(card->sync_active(), "sync active while pulses come");
+	key(15, 7, true); idle(0.1);
+	/* "150": the 1 in col 3, the 5's top bar in cols 6-8, the line on row 6 */
+	check(sim_grid_led[1][3] == 6 && sim_grid_led[1][6] == 6 && sim_grid_led[6][0] == 4, "held: the measured tempo, the external line");
+	key(15, 7, false); idle(0.05);
+	idle(2.2);
+	check(!card->sync_active(), "no pulses for 2 s: sync lets go");
+	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05); key(15, 7, false); idle(0.05);
+	check(!mlr_clock_ext, "back to internal");
 }
 
 int main(int argc, char **argv)
@@ -1325,6 +1361,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "takes_mono")) takes_mono();
 	else if (!strcmp(s, "clock_out")) clock_out();
 	else if (!strcmp(s, "sync_takes")) sync_takes();
+	else if (!strcmp(s, "ext_clock")) ext_clock();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

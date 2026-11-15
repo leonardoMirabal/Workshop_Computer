@@ -175,7 +175,7 @@ typedef struct {
 	int8_t speed_shift[6]; uint8_t reverse[6], vol[6], lpf[6], has[6], loop[6];
 	int8_t pan[6]; int lc0[6], lc1[6]; uint32_t len[6], bytes[6], ch[6];
 	uint8_t groups[6], gate[6];
-	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm, clock_sync;
+	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm, clock_sync, clock_ext;
 	uint16_t pcount[MLR_NUM_PATTERNS]; uint32_t plen[MLR_NUM_PATTERNS];
 	mlr_event_t pev[MLR_NUM_PATTERNS][MLR_PATTERN_MAX_EVENTS];
 	uint16_t rcount[MLR_NUM_RECALLS]; uint8_t rhas[MLR_NUM_RECALLS];
@@ -641,7 +641,7 @@ static void snap(scene_snap_t *s, int full)
 	}
 	s->master = mlr_master_level_raw; s->dub = mlr_dub_q8; s->rot = mlr_rot_range_pct;
 	s->cv2 = mlr_cv2_mode; s->cv1t = mlr_cv1_target; s->cv2t = mlr_cv2_target; s->mon = mlr_monitor_mode;
-	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync;
+	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync; s->clock_ext = mlr_clock_ext;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		/* a pattern still recording (no loop length yet) comes back empty */
 		s->pcount[p] = mlr_patterns[p].loop_len_ms ? mlr_patterns[p].count : 0;
@@ -667,7 +667,7 @@ static void snap_compare(const scene_snap_t *a, const scene_snap_t *b)
 	}
 	if (a->full) CMP(master, "%u");
 	CMP(dub, "%u"); CMP(rot, "%u"); CMP(cv2, "%u"); CMP(cv1t, "%u"); CMP(cv2t, "%u");
-	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u"); CMP(clock_sync, "%u");
+	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u"); CMP(clock_sync, "%u"); CMP(clock_ext, "%u");
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		CMP(pcount[p], "%u"); CMP(plen[p], "%u");
 		if (memcmp(a->pev[p], b->pev[p], a->pcount[p] * sizeof(mlr_event_t)))
@@ -727,7 +727,7 @@ static void timer(bool cond, double &t0, double limit, const char *kind, const c
 static uint32_t led_signature(void)
 {
 	uint32_t s = mlr_rec_flow | mlr_rec_overdub << 1 | (mlr_monitor_mode != MLR_MON_OFF) << 2 |
-	             (uint32_t)(mlr_recall_active + 1) << 3 | (uint32_t)mlr_take_mono << 8 | (uint32_t)mlr_clock_sync << 9 | (uint32_t)mlr_clock_on << 10;
+	             (uint32_t)(mlr_recall_active + 1) << 3 | (uint32_t)mlr_take_mono << 8 | (uint32_t)mlr_clock_on << 10;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) s = s * 7u + mlr_patterns[p].state;
 	for (int r = 0; r < MLR_NUM_RECALLS; r++) s = s * 3u + mlr_recalls[r].has_data + 2u * mlr_recalls[r].recording;
 	return s;
@@ -749,10 +749,6 @@ static void check_leds(void)
 	if (row[3] != want) fail("led", "record mode key %u, overdub %u (want %d)", row[3], mlr_rec_overdub, want);
 	want = mlr_input_mode == MLR_INPUT_DUAL_MONO ? 0 : mlr_take_mono == MLR_TAKE_MONO ? 12 : 3;
 	if (row[13] != want) fail("led", "takes key %u, mono %u inmode %u (want %d)", row[13], mlr_take_mono, mlr_input_mode, want);
-	if (!mlr_clock_sync || !mlr_clock_on) {
-		want = mlr_clock_sync ? 10 : 3;
-		if (row[8] != want) fail("led", "sync key %u, sync %u (want %d)", row[8], mlr_clock_sync, want);
-	}
 	want = mlr_monitor_mode != MLR_MON_OFF ? 12 : 3;
 	if (row[15] != want) fail("led", "monitor key %u, monitor %u (want %d)", row[15], mlr_monitor_mode, want);
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
@@ -1060,7 +1056,8 @@ static void rig_rec_start(int t)
 	RecState b = rig_counters();
 	bool fresh = !(mlr_rec_overdub == MLR_REC_OVERDUB && mlr_tracks[t].has_content);
 	bool expect = a.take_ready && b.take_ready && !b.flushing && b.rec_track < 0 && !b.waiting && fresh &&
-	              card->rec_armed_track < 0 && !sh->pulse[1] && sh->sw == 1;
+	              card->rec_armed_track < 0 && !sh->pulse[1] && sh->sw == 1 &&
+	              !card->sync_active();  /* sync: a take waits for the bar */
 	bool acked = rig_cmd(REC_START, t, 0);
 	double t0 = now_s();
 	while (mlr_rec_track != t && now_s() - t0 < 0.6) idle(0.002);
@@ -1279,7 +1276,7 @@ static void g_quick_hold_arm() { goto_page(0); int r = row(); G("hold_arm"); tap
 static void g_overdub_toggle() { G("overdub_mode"); tap(COL_MODE, 0); }
 static void g_flow_toggle() { G("record_flow"); tap(COL_FLOW, 0); }
 static void g_takes_toggle() { G("takes_mono"); tap(COL_TAKES, 0); }
-static void g_sync_toggle() { G("sync"); tap(8, 0); }
+static void g_sync_toggle() { G("sync"); tap(14, MASTER_ROW); }
 static void g_page() { int p = rn(2); G("page"); gpage = -1; goto_page(p); }
 static void g_mixer() { goto_page(0); int r = row(), x = rr(2, 6); G("mixer"); tap(x, r); }
 static void g_filter()

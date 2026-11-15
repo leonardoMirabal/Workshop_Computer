@@ -576,17 +576,20 @@ extern volatile uint8_t mlr_input_mode;
 #define MLR_TAKE_STEREO        0u
 #define MLR_TAKE_MONO          1u
 extern volatile uint8_t mlr_take_mono;
-/* Clock (grid modes): the last master-row key starts / stops it; held,
- * Knob Main sets the tempo. While it runs Pulse Out 1 gives 16ths and
- * Pulse Out 2 a reset pulse as it starts, instead of the CUT trigger and
- * gate. Sync (row 0 col 8, 16-wide) while it runs: takes start and stop
- * on bars, CUT presses land on 16ths, patterns are whole beats. Saved. */
+/* Clock (grid modes), always running, internal or external (Pulse In 1
+ * 16ths, Pulse In 2 reset). The last master-row key turns its outputs on /
+ * off (mlr_clock_on: Pulse Out 1 16ths, Pulse Out 2 a reset as they go
+ * on, instead of the CUT trigger and gate); held, Knob Main sets the
+ * tempo. Sync (the key left of it): takes start and stop on bars, CUT
+ * presses land on 16ths, play keys on beats, patterns are whole beats.
+ * Saved. */
 #define MLR_CLOCK_BPM_MIN      40u
 #define MLR_CLOCK_BPM_MAX      240u
 #define MLR_CLOCK_BPM_DEFAULT  120u
 extern volatile uint8_t mlr_clock_on;
 extern volatile uint8_t mlr_clock_bpm;
 extern volatile uint8_t mlr_clock_sync;
+extern volatile uint8_t mlr_clock_ext;   /* 1 = Pulse In 1 clock (16ths), Pulse In 2 reset */
 /* Sync running: the tempo patterns snap their length to (whole beats),
  * else 0. Set by main.cpp. */
 extern volatile uint8_t mlr_pattern_sync_bpm;

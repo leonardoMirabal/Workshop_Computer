@@ -21,7 +21,7 @@ In grid mode the interface on the Computer itself is intentionally minimal. Trac
 - **Pulse Out 1**: 20 ms trigger fired by output-enabled CUT-page track-row keys, including taps on empty track rows
 - **Pulse Out 2**: gate. High while any output-enabled CUT-page track-row key is held, including held keys on empty track rows, or while an output-enabled gate-mode track is playing
 
-While the [clock](#clock) runs, Pulse Out 1 and Pulse Out 2 carry the clock instead.
+While the [clock](#clock) outputs are on, Pulse Out 1 and Pulse Out 2 carry the clock and the reset instead. With the external clock chosen, Pulse In 1 and Pulse In 2 are the clock and reset inputs.
 
 For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 triggers, and Pulse Out 2 gates are disabled by default and can be enabled per track with the sample-manager web app's **CV output** toggle. Empty tracks always drive CV/pulse outputs so they can be used as pitch/envelope/gate rows before audio is loaded.
 
@@ -145,28 +145,29 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume. The last key of the bottom row (col 15, or col 7 on 8x8) is the [clock](#clock) key, not a volume key; turn Knob Main fully left for silence.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume. The last two keys of the bottom row are the [sync and clock](#clock) keys, not volume keys: the volume keys are cols 0–13 (cols 0–5 on 8x8), loudest left, silent on the right.
 
 ### Clock
 
-The last key of the bottom row starts a clock on the pulse outputs:
+The last two keys of the bottom row are the **sync** key (col 14, col 6 on 8x8) and the **clock** key (col 15, col 7 on 8x8). The clock always runs inside the card, so [sync](#sync) works whether or not its outputs are on.
 
-- **Tap** the key (shorter than half a second) to start or stop the clock. While it runs, **Pulse Out 1** gives four 10 ms pulses per beat (16th notes: one sequencer step each, 8 per second at 120 BPM), and the key flashes on every beat. **Pulse Out 2** is the **reset**: one pulse as the clock starts, for your sequencers' reset inputs. At the same moment every playing track jumps back to its start (its loop's start, in a loop). The two outputs stop following the CUT page while the clock runs; stop the clock and they go back to it.
-- **Hold** the key to see the tempo: the track rows show it in big digits (bright while the clock runs, dim while it's stopped; on 8x8 grids the hundreds are one or two dots on the left).
-- **Hold and turn Knob Main** to set the tempo, 40 BPM fully left to 240 BPM fully right. The tempo jumps to the knob as soon as you turn it (no pickup), and the master volume stays. A hold that changed the tempo doesn't start or stop the clock.
-- The clock and its tempo are saved. Patterns and recalls don't record it. Gridless mode has no clock.
+- **Tap the clock key** (shorter than half a second) to turn the clock outputs on or off. While they're on, **Pulse Out 1** gives four 10 ms pulses per beat (16th notes: one sequencer step each, 8 per second at 120 BPM), and **Pulse Out 2** is the **reset**: one pulse as the outputs go on, for your sequencers' reset inputs. Turning them on also restarts the bar, and every playing track jumps back to its start (its loop's start, in a loop). The clock key flashes on the beat while the outputs are on. The pulse outputs stop following the CUT page while the clock outputs are on; turn them off and they go back to it.
+- **Hold the clock key** to see the tempo: the track rows show it in big digits (bright while the outputs are on, dim while off; on 8x8 grids the hundreds are one or two dots on the left).
+- **Hold the clock key and turn Knob Main** to set the tempo, 40 BPM fully left to 240 BPM fully right. The tempo jumps to the knob as soon as you turn it (no pickup), and the master volume stays. A hold that changed something doesn't turn the outputs on or off.
+- **External clock**: hold the clock key and tap the sync key to switch between the internal clock and an external one. External: **Pulse In 1** is the clock (16th notes, 4 pulses per beat) and **Pulse In 2** the reset (the next Pulse In 1 pulse starts a bar). The card measures the tempo from the pulses, and holding the clock key shows it over a line along the bottom of the track rows. Knob Main doesn't set the tempo then. Pulse In 1's loop reset and Pulse In 2's record gate are off while the external clock is chosen. With no pulse for 2 seconds the external clock counts as stopped: sync lets go until the pulses come back.
+- The clock settings (outputs, tempo, internal or external, sync) are saved. Patterns and recalls don't record them. Gridless mode has no clock.
 
 ### Sync
 
-Col 8 of the top row (**16-wide grids**) locks the loopers to the [clock](#clock). Lit = sync on (flashing on the beat while the clock runs), dim = off. It only acts while the clock runs:
+**Tap the sync key** (bottom row, col 14; col 6 on 8x8) to lock the loopers to the [clock](#clock). Lit = sync on, flashing on the beat; dim = off.
 
-- **Recordings are whole bars** (4/4). A new recording waits for the next bar to start (its arm key flickers, as while it waits for the flash), and when you stop it, it records on to the next bar. Whatever starts it (an arm-key tap, the input level in Direct flow, the switch, Pulse In 2) and whatever stops it, it lines up with the clock, so it loops in time with the clock and your other gear for as long as the clock runs. Left running, a recording stops at the longest whole number of bars that fits in a track at the tempo (at 120 BPM: 24 bars mono, 12 stereo).
+- **Recordings are whole bars** (4/4). A new recording waits for the next bar to start (its arm key flickers, as while it waits for the flash), and when you stop it, it records on to the next bar. Whatever starts it (an arm-key tap, the input level in Direct flow, the switch, Pulse In 2) and whatever stops it, it lines up with the clock, so it loops in time with the clock and your other gear. Whole bars win over length: left running, a recording stops at the longest whole number of bars that fits in a track at the tempo (at 120 BPM: 24 bars mono, 12 stereo).
 - **CUT presses land on the next 16th note.** Gate-mode tracks still cut at once, so their release follows.
+- **Play keys land on the next beat**: a tap on a play key starts or stops the track on the beat (a second tap before it cancels the first). Long presses (gate mode) and group gestures work as before.
 - **Patterns are whole beats**: when you stop recording one, its length goes to the nearest whole number of beats (at least one).
 - Overdubs aren't changed: they follow the track, which is already whole bars if you recorded it with sync on.
 
-The setting is saved. With the clock stopped, or sync off, everything works as before.
-
+The setting is saved. With sync off, or an external clock that stopped, everything works as before.
 
 ## CUT page: playhead cutting and loop-a-section
 
