@@ -10,22 +10,20 @@
  *   CUT (col 1): playhead cutting, loop-a-section
  *
  * Row 0 layout (16-wide grid; 8x8 collapses Cols 4–7 → 3–6 and
- * Col 14 → Col 7, and omits the recall block and the record-mode key):
+ * Col 15 → Col 7, and omits the recall block):
  *   Col 0     = REC page (DELETE + REC: monitor on / off)
  *   Col 1     = CUT page
  *   (Cols 2, 3, 8, 13 and 14 dark; the settings added since 1.2.1
  *   are on the bottom row's right end, see draw_bottom_vu_row)
  *   Cols 4–7  = Pattern 1–4 (timed motion recorders)
  *   Cols 9–12 = Recall 1–4 (instant snapshot slots, 16-wide only)
- *   Col 13    = new takes mono / stereo (lit = mono: In 1 + In 2 summed,
- *               centred, twice the length; stereo mode, 16-wide only)
  *   Col 15    = ALT modifier (DELETE; col 14 in 1.2.1)
  *
  * Input mode (saved; swap it by holding the switch Down at power-up):
  *   Stereo (default): one arm key (col 0); on 16-wide, hold col 1 and
  *   press a mixer key to set the balance, or turn Knob Main to set the
  *   row's level. A take records In 1 -> L and In 2 -> R, or is mono from
- *   the one input plugged when the track is armed. Row 0 col 13 lit: takes
+ *   the one input plugged when the track is armed. Bottom row col 10 (TAKES) lit: takes
  *   record In 1 + In 2 summed as mono (centred, twice the length). Dual mono: col 0 records In 1, col 1 records In 2 (16-wide;
  *   both keys for A+B), pan mode on both.
  *
@@ -137,6 +135,7 @@ extern "C" {
 #define CLOCK_TAP_SAMPLES      (MLR_SAMPLE_RATE_HZ / 2u)
 #define KNOB_PER_BPM           32    /* clock held: Knob Main travel per BPM (relative) */
 #define SETTINGS_SHOW_SAMPLES  (MLR_SAMPLE_RATE_HZ * 3u)  /* a toggled setting's new value shows this long */
+#define SETTING_PAGE_MS     1000u  /* settings text: each page stands this long */
 #define CLOCK_PPQN             4u    /* Pulse Out 1 pulses per beat: 16ths, a sequencer step each */
 #define CLOCK_BAR_PULSES       (4u * CLOCK_PPQN)  /* 4/4: synced takes are whole bars */
 #define CLOCK_PULSE_SAMPLES    (MLR_SAMPLE_RATE_HZ / 100u)  /* 10 ms pulses (62.5 ms apart at 240 BPM) */
@@ -1108,9 +1107,9 @@ public:
 			grid.poll(GRID_POLL_MAX_EVENTS);
 			process_settings_hold();
 			mlr_pattern_sync_bpm = sync_active() ? (uint8_t)clock_bpm_now() : 0;
+			process_bottom_master_control();  /* settings keys and volume: also while a take is written */
 			if (!mlr_flushing) {
 				process_delete_reset_hold();
-				process_bottom_master_control();
 				process_extra_rows();
 			}
 			service_settings_autosave();
@@ -1163,8 +1162,7 @@ public:
 
 		/* Stop gated recording if switch returns to middle */
 		if (rec_gated && !rec_modifier && mlr_rec_track >= 0) {
-			stop_take();
-			rec_speed_accum = 0;
+			if (stop_take()) rec_speed_accum = 0;
 			rec_gated = false;
 		}
 
@@ -1186,12 +1184,11 @@ public:
 		 * Pulse-gated and Direct-flow takes have their own stop. */
 		if (mlr_rec_track >= 0 && !rec_gated && !rec_pulse_gated_ && !rec_auto_gated_ &&
 		    (!rec_modifier || rec_armed_track != mlr_rec_track)) {
-			stop_take();
-			rec_speed_accum = 0;
+			if (stop_take()) rec_speed_accum = 0;
 			if (rec_armed_track >= 0 && rec_modifier && rec_armed_track != mlr_rec_track && !mlr_flushing && take_ready(rec_armed_track) && !rec_limit_latched && rec_start_lockout_samples_ == 0) {
 				RecStart r = begin_record(rec_armed_track);
 				if (r == REC_REFUSED) rec_armed_track = -1;
-				rec_speed_accum = 0;
+				else if (r == REC_STARTED) rec_speed_accum = 0;
 			}
 		}
 
@@ -1234,11 +1231,13 @@ public:
 		if (!mlr_clock_ext && PulseIn2RisingEdge()) pulse2_rec_wait_ = true;  /* external clock: the reset */
 		if (!PulseIn2() || mlr_clock_ext) pulse2_rec_wait_ = false;
 		if (pulse2_rec_wait_) {
-			if (rec_armed_track < 0 || mlr_rec_track >= 0) pulse2_rec_wait_ = false;
+			/* (a take recording on to its bar: the edge waits for it) */
+			if (rec_armed_track < 0 || (mlr_rec_track >= 0 && !rec_stop_bar_pending_)) pulse2_rec_wait_ = false;
 			if (rec_armed_track >= 0 && mlr_rec_track < 0 && !mlr_flushing && take_ready(rec_armed_track) &&
 			    mlr_od_state == MLR_OD_IDLE &&
 			    !rec_limit_latched && rec_start_lockout_samples_ == 0) {
-				if (mlr_tracks[rec_armed_track].playing && !overdub_applies(rec_armed_track)) {
+				if (mlr_tracks[rec_armed_track].playing && !overdub_applies(rec_armed_track) &&
+				    (!sync_active() || clock_bar_edge_)) {  /* sync: on the bar it starts on */
 					resume_after_arm_track_ = rec_armed_track;
 					mlr_stop_track(rec_armed_track);
 				}
@@ -1255,8 +1254,7 @@ public:
 		}
 		if (!mlr_clock_ext && PulseIn2FallingEdge()) {
 			if (rec_pulse_gated_ && mlr_rec_track >= 0) {
-				stop_take();
-				rec_speed_accum = 0;
+				if (stop_take()) rec_speed_accum = 0;
 				rec_pulse_gated_ = false;
 			}
 		}
@@ -1583,6 +1581,10 @@ public:
 			PulseOut2(gate_high_);
 		}
 		service_sync();
+#ifdef MLR_PERF_PROFILING
+		if (clock_bar_edge_ && rig_rec_pending_ >= 0) rig_rec_try();
+#endif
+		if (bar_wait_samples_) bar_wait_samples_--;
 
 		/* ---- mix and output ---- */
 #ifdef MLR_PERF_DETAIL
@@ -2003,13 +2005,13 @@ private:
 	uint8_t    lpf_edited_mask_ = 0;       /* a cutoff key was pressed during that row's hold */
 	volatile uint8_t bal_hold_mask_ = 0;   /* REC page, stereo 16-wide: balance keys (col 1) held */
 	uint32_t   lpf_hold_samples_[MLR_NUM_TRACKS] = {};  /* how long each reverse key has been held */
-	volatile bool clock_hold_ = false;   /* the clock key (last master-row key) is held */
-	uint8_t    set_hold_key_ = 0;        /* SK_*: the settings key held (bottom row) */
+	volatile bool clock_hold_ = false;   /* the clock key (bottom row, last col) is held */
+	volatile uint8_t  set_hold_key_ = 0;     /* SK_*: the settings key held (bottom row; read by core 1) */
 	bool       set_hold_edited_ = false; /* this hold changed something: no toggle on release */
 	uint32_t   set_hold_samples_ = 0;    /* how long it has been held */
-	uint8_t    set_show_key_ = 0;        /* SK_*: the setting just toggled, shown ... */
-	uint32_t   set_show_samples_ = 0;    /* ... for this much longer */
-	uint32_t   set_text_ticks_ = 0;      /* UI ticks since the text appeared (scrolling) */
+	volatile uint8_t  set_show_key_ = 0;     /* SK_*: the setting just toggled, shown ... */
+	volatile uint32_t set_show_samples_ = 0; /* ... for this much longer */
+	volatile uint32_t set_text_ticks_ = 0;   /* UI ticks since the text appeared (scrolling) */
 	uint32_t   clock_count_ = 0;         /* samples to the next Pulse Out 1 pulse */
 	uint32_t   clock_ext_since_ = CLOCK_EXT_LOST_SAMPLES;  /* external: samples since Pulse In 1's last pulse */
 	bool       clock_ext_reset_ = false; /* external: Pulse In 2's reset sent, its bar not begun */
@@ -2022,6 +2024,8 @@ private:
 	bool       clock_bar_edge_ = false;  /* ...and a bar: synced takes start and stop here */
 	bool       rec_stop_bar_pending_ = false;  /* sync: the take stops at the next bar */
 	bool       rec_sync_take_ = false;   /* the take running started on a bar (sync) */
+	volatile uint16_t bar_wait_samples_ = 0;  /* sync: a take asked to start waits for its bar ... */
+	volatile int8_t   bar_wait_track_ = -1;   /* ... on this track (its arm key flickers) */
 	uint16_t   rec_bars_ = 0;            /* bars the synced take has recorded */
 	uint8_t    cut_pending_mask_ = 0;    /* sync: CUT presses waiting for the next 16th */
 	uint8_t    cut_pending_col_[MLR_NUM_TRACKS] = {};
@@ -3485,14 +3489,16 @@ private:
 	}
 
 	/* Every take stop but the length limit: with sync on, a fresh take
-	 * (not an overdub) records on to the next bar. */
-	void __not_in_flash("stop_take") stop_take()
+	 * (not an overdub) records on to the next bar. True = stopped now
+	 * (callers reset rec_speed_accum only then: the take still records). */
+	bool __not_in_flash("stop_take") stop_take()
 	{
 		if (sync_active() && rec_sync_take_ && mlr_rec_track >= 0 && mlr_od_track < 0) {
 			rec_stop_bar_pending_ = true;
-			return;
+			return false;
 		}
 		mlr_stop_record();
+		return true;
 	}
 
 	/* ================================================================ */
@@ -3746,6 +3752,17 @@ private:
 
 	enum RecStart { REC_STARTED, REC_BUSY, REC_REFUSED };
 
+	/* Sync: a fresh take on this track may not start on this sample (no
+	 * bar yet, or a take still recording on to its bar). Marks the wait
+	 * for the arm key's flicker (renewed while the start is retried). */
+	bool sync_bar_wait(int track)
+	{
+		if (mlr_rec_track < 0 && (!sync_active() || clock_bar_edge_)) return false;
+		bar_wait_track_ = (int8_t)track;
+		bar_wait_samples_ = 4u * MAIN_CTRL_DIV;
+		return true;
+	}
+
 	/* Every record start: an overdub session in Overdub mode, else a fresh
 	 * recording. Busy = an overdub is still finishing its pass (try again
 	 * later); refused = the track can't take an overdub as it plays now
@@ -3758,6 +3775,8 @@ private:
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
 			if (mlr_overdub_start(track)) {
 				arm_snap_track_ = -1;
+				rec_sync_take_ = false;  /* overdubs aren't bar-synced */
+				rec_stop_bar_pending_ = false;
 				return REC_STARTED;
 			}
 			refuse_flash_track_ = track;
@@ -3767,8 +3786,7 @@ private:
 		}
 		/* sync: a fresh take starts on a bar (callers try again every
 		 * sample), and not before a take waiting for its bar has stopped */
-		if (mlr_rec_track >= 0) return REC_BUSY;
-		if (sync_active() && !clock_bar_edge_) return REC_BUSY;
+		if (sync_bar_wait(track)) return REC_BUSY;
 		rec_sync_take_ = sync_active();
 		rec_bars_ = 0;
 		rec_stop_bar_pending_ = false;
@@ -3799,7 +3817,7 @@ private:
 
 	/* Stereo mode: what a take on `track` records, decided when it is armed
 	 * and kept for the take: exactly one input plugged = a mono take from
-	 * it; both or neither = stereo, or with mono takes on (row 0 col 13) a
+	 * it; both or neither = stereo, or with mono takes on (bottom row col 10) a
 	 * mono take of In 1 + In 2 summed (A+B: centred, pan ignored). */
 	void plan_stereo_take(int track)
 	{
@@ -3829,6 +3847,9 @@ private:
 	void __not_in_flash("start_direct_record") start_direct_record(int track)
 	{
 		if (mlr_od_state != MLR_OD_IDLE) return;  /* an overdub is finishing: retry */
+		/* sync: a fresh take waits for its bar (or for a take still
+		 * recording on to its bar) with the track as it is */
+		if (!overdub_applies(track) && sync_bar_wait(track)) return;
 		if (resume_after_arm_track_ == track)
 			resume_after_arm_track_ = -1;
 		/* an overdub plays on through the take */
@@ -3848,8 +3869,7 @@ private:
 
 	void __not_in_flash("stop_direct_record") stop_direct_record()
 	{
-		stop_take();
-		rec_speed_accum = 0;
+		if (stop_take()) rec_speed_accum = 0;
 		rec_auto_gated_ = false;
 		direct_start_pending_ = false;
 	}
@@ -4615,10 +4635,21 @@ private:
 			mlr_perf_rec_busy++;
 			return;
 		}
-		if (!take_ready(t)) return;
-		rig_rec_pending_ = -1;
+		rig_rec_try();
+	}
+
+	/* Start the waiting REC_START once it may (control tick, and the bar's
+	 * sample: a synced take starts only on it). */
+	void __not_in_flash("rig_rec_try") rig_rec_try()
+	{
+		int t = rig_rec_pending_;
+		if (t < 0 || !take_ready(t)) return;
 		rec_armed_track = t;
-		if (begin_record(t) == REC_STARTED) {
+		if (!overdub_applies(t) && sync_bar_wait(t)) return;  /* sync: armed, waiting for the bar */
+		RecStart r = begin_record(t);
+		if (r == REC_BUSY && sync_active()) return;  /* (a take still recording on to its bar) */
+		rig_rec_pending_ = -1;
+		if (r == REC_STARTED) {
 			rec_speed_accum = 0;
 			rec_pulse_gated_ = true;
 		} else {
@@ -4666,8 +4697,7 @@ private:
 			case PERF_CMD_REC_STOP:
 				rig_rec_pending_ = -1;
 				if (rec_pulse_gated_ && mlr_rec_track >= 0) {
-					stop_take();
-					rec_speed_accum = 0;
+					if (stop_take()) rec_speed_accum = 0;
 					rec_pulse_gated_ = false;
 				}
 				rec_armed_track = -1;
@@ -5118,8 +5148,7 @@ private:
 			int track = grid.lastY() - 1;
 			if (mlr_rec_track == track && rec_gated) {
 				/* gated recording stop on key release */
-				stop_take();
-				rec_speed_accum = 0;
+				if (stop_take()) rec_speed_accum = 0;
 				rec_gated = false;
 			}
 		}
@@ -5434,31 +5463,49 @@ private:
 		}
 		bool div_shown = set_show_samples_ && set_show_key_ == SK_DIV;  /* the divider just stepped */
 		if (clock_hold_ && !div_shown) draw_clock_tempo();
-		else if (set_hold_key_ != SK_NONE && !div_shown) draw_setting_text(set_hold_key_);
-		else if (set_show_samples_) draw_setting_text(set_show_key_);
+		else if (set_hold_key_ != SK_NONE && !div_shown) draw_setting_text(set_hold_key_, true);
+		else if (set_show_samples_) draw_setting_text(set_show_key_, false);
 	}
 
-	/* A settings key's name and value as 3x5 text over the track rows,
-	 * scrolling left (after 0.8 s, about 6 columns a second) when wider
-	 * than the grid. */
-	void __not_in_flash("draw_setting_text") draw_setting_text(uint8_t k)
+	/* A settings key as 3x5 text over the track rows, standing still:
+	 * held, its name and value take turns (pages of up to 4 letters, 2 on
+	 * 8x8, SETTING_PAGE_MS each); just changed, only the new value. */
+	void __not_in_flash("draw_setting_text") draw_setting_text(uint8_t k, bool with_name)
 	{
-		const char *t;
+		const char *name, *val;
+		bool on = false;
 		switch (k) {
-		case SK_CLOCK: t = mlr_clock_ext ? (mlr_clock_on ? "CLOCK EXT ON" : "CLOCK EXT OFF")
-		                                 : (mlr_clock_on ? "CLOCK ON" : "CLOCK OFF"); break;
-		case SK_SYNC:  t = mlr_clock_sync ? "SYNC ON" : "SYNC OFF"; break;
-		case SK_MON:   t = mlr_monitor_mode != MLR_MON_OFF ? "MONITOR ON" : "MONITOR OFF"; break;
-		case SK_MODE:  t = mlr_rec_overdub == MLR_REC_OVERDUB ? "REC OVERDUB" : "REC REPLACE"; break;
-		case SK_FLOW:  t = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? "FLOW DIRECT" : "FLOW SWITCH"; break;
-		case SK_TAKES: t = mlr_take_mono == MLR_TAKE_MONO ? "TAKES MONO" : "TAKES STEREO"; break;
-		case SK_DIV:   t = mlr_clock_div == 4u ? "DIV 4" : mlr_clock_div == 2u ? "DIV 2" : "DIV 1"; break;
+		case SK_CLOCK: name = mlr_clock_ext ? "EXT" : "CLK"; on = mlr_clock_on; val = nullptr; break;
+		case SK_SYNC:  name = "SYNC"; on = mlr_clock_sync; val = nullptr; break;
+		case SK_MON:   name = "MON"; on = mlr_monitor_mode != MLR_MON_OFF; val = nullptr; break;
+		case SK_MODE:  name = "REC"; val = mlr_rec_overdub == MLR_REC_OVERDUB ? "DUB" : "REPL"; break;
+		case SK_FLOW:  name = "FLOW"; val = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? "DIR" : "SW"; break;
+		case SK_TAKES: name = "TAKE"; val = mlr_take_mono == MLR_TAKE_MONO ? "MONO" : "ST"; break;
+		case SK_DIV:   name = "DIV"; val = mlr_clock_div == 4u ? "/4" : mlr_clock_div == 2u ? "/2" : "/1"; break;
 		default: return;
 		}
-		draw_text(t);
+		if (!val) val = on ? "ON" : "OFF";
+		/* the pages: each word cut into grid-wide pieces */
+		int cap = small_grid_ ? 2 : 4;
+		const char *words[2] = { with_name ? name : val, val };
+		int nw = with_name ? 2 : 1;
+		int total = 0;
+		for (int i = 0; i < nw; i++) total += ((int)strlen(words[i]) + cap - 1) / cap;
+		int page = (int)((set_text_ticks_ / 3u) / SETTING_PAGE_MS % (uint32_t)total);
+		for (int i = 0; i < nw; i++) {
+			int len = (int)strlen(words[i]);
+			int pieces = (len + cap - 1) / cap;
+			if (page < pieces) {
+				int at = page * cap;
+				draw_word(words[i] + at, len - at < cap ? len - at : cap);
+				return;
+			}
+			page -= pieces;
+		}
 	}
 
-	void __not_in_flash("draw_text") draw_text(const char *t)
+	/* n characters (A-Z, 0-9, '/') of 3x5 text, centred over the track rows. */
+	void __not_in_flash("draw_word") draw_word(const char *t, int n)
 	{
 		static const uint16_t kLetter[26] = {  /* 3x5, row-major, bit 14 = top left */
 			0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A, 0x5BAD, 0x4927, 0x5FED,
@@ -5468,27 +5515,17 @@ private:
 		int gw = small_grid_ ? 8 : 16;
 		for (int r = 1; r <= MLR_NUM_TRACKS; r++)
 			for (int c = 0; c < gw; c++) grid.frameLedUnchecked(c, r, 0);
-		int n = (int)strlen(t);
-		int w = n * 4 - 1;
-		int off = 0, period = 0;
-		if (w > gw) {
-			uint32_t ms = set_text_ticks_ / 3u;  /* UI ticks at 3 kHz */
-			period = w + 4;
-			off = ms < 800u ? 0 : (int)(((ms - 800u) / 160u) % (uint32_t)period);
-		}
-		for (int copy = 0; copy < (period ? 2 : 1); copy++) {
-			int x0 = copy * period - off;
-			for (int i = 0; i < n; i++, x0 += 4) {
-				char ch = t[i];
-				uint16_t g = (ch >= 'A' && ch <= 'Z') ? kLetter[ch - 'A'] : (ch >= '0' && ch <= '9') ? kDigit[ch - '0'] : 0;
-				if (!g || x0 > gw - 1 || x0 + 2 < 0) continue;
-				for (int y = 0; y < 5; y++)
-					for (int x = 0; x < 3; x++) {
-						int cx = x0 + x;
-						if (cx >= 0 && cx < gw && (g & (1u << (14 - (y * 3 + x)))))
-							grid.frameLedUnchecked(cx, 1 + y, 12);
-					}
-			}
+		int x0 = (gw - (n * 4 - 1)) / 2;
+		for (int i = 0; i < n; i++, x0 += 4) {
+			char ch = t[i];
+			uint16_t g = (ch >= 'A' && ch <= 'Z') ? kLetter[ch - 'A'] : (ch >= '0' && ch <= '9') ? kDigit[ch - '0']
+			           : ch == '/' ? 0x12A4 : 0;
+			for (int y = 0; y < 5; y++)
+				for (int x = 0; x < 3; x++) {
+					int cx = x0 + x;
+					if (cx >= 0 && cx < gw && (g & (1u << (14 - (y * 3 + x)))))
+						grid.frameLedUnchecked(cx, 1 + y, 12);
+				}
 		}
 	}
 
@@ -5608,8 +5645,9 @@ private:
 				state_bright = (uint8_t)(12 - (d < 0 ? -d : d));  /* slow swell: finishing the pass */
 			} else if (actively_rec) {
 				state_bright = (rec_blink & 2) ? 15 : 4;
-			} else if (armed && (!take_ready(t) || rec_start_lockout_samples_ > 0)) {
-				state_bright = (rec_blink & 1) ? 12 : 2;  /* fast flicker: the spare slot is being erased (or the re-arm delay) */
+			} else if (armed && (!take_ready(t) || rec_start_lockout_samples_ > 0 ||
+			                     (bar_wait_samples_ && bar_wait_track_ == t))) {
+				state_bright = (rec_blink & 1) ? 12 : 2;  /* fast flicker: the spare slot is being erased (or the re-arm delay, or the bar) */
 			} else if (armed && listening) {
 				state_bright = (rec_blink & 0xA) ? 3 : 12;  /* double blink: waiting for the input */
 			} else if (armed) {

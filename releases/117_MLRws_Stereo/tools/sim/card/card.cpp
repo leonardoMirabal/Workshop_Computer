@@ -1438,6 +1438,28 @@ static void settings_row()
 	key(15, Y, true); idle(0.05); tap(14, Y); idle(0.05); key(15, Y, false); idle(0.3);
 	check(!mlr_clock_ext && (st_all() & 0x3Fu) == a0, "again: internal (%02x)", st_all());
 	idle(1.5);
+	/* the text stands still: hold SYNC = "SYNC" (cols 0-14), then "ON" /
+	 * "OFF" (centred) a second later; a tap shows only the new value */
+	{
+		bool sync0 = mlr_clock_sync;
+		key(14, Y, true); idle(0.3);
+		/* S (top row .XX) at cols 0-2, C (top row .XX) at cols 12-14 */
+		bool p1 = sim_grid_led[1][0] == 0 && sim_grid_led[1][1] && sim_grid_led[1][13] && sim_grid_led[1][15] == 0;
+		idle(0.5);
+		bool still = sim_grid_led[1][1] && sim_grid_led[1][13] && sim_grid_led[1][0] == 0;
+		idle(0.4);
+		/* "ON" (cols 4-10): O's top row .X. -> col 5; "OFF" (cols 2-12): col 3 */
+		int oc = sync0 ? 5 : 3;
+		bool p2 = sim_grid_led[1][oc] && sim_grid_led[1][oc - 1] == 0 && sim_grid_led[1][0] == 0;
+		key(14, Y, false); idle(0.3);
+		check(p1 && still && p2, "hold SYNC: \"SYNC\" stands still, then the value (%d %d %d)", p1, still, p2);
+		tap(14, Y); idle(0.3);
+		oc = sync0 ? 3 : 5;  /* the new value */
+		check(sim_grid_led[1][oc] && sim_grid_led[1][1] == 0, "tap SYNC: only the new value shows");
+		idle(1.5);
+		tap(14, Y); idle(3.5);
+		check(mlr_clock_sync == sync0, "SYNC back (%u)", mlr_clock_sync);
+	}
 	/* row 0's old settings columns do nothing */
 	uint32_t a1 = st_all();
 	const int old[] = { 2, 3, 8, 13, 14 };

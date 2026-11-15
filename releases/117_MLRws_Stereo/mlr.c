@@ -3755,6 +3755,11 @@ void __not_in_flash_func(mlr_pattern_rec_stop)(int pat)
 		uint32_t beats = (p->loop_len_ms * bpm + 30000u) / 60000u;
 		if (beats < 1) beats = 1;
 		p->loop_len_ms = (beats * 60000u + bpm / 2u) / bpm;
+		/* rounded down: events after the new end fire just before the
+		 * wrap (on the beat), not never */
+		for (int i = 0; i < p->count; i++)
+			if (p->events[i].timestamp_ms >= p->loop_len_ms)
+				p->events[i].timestamp_ms = p->loop_len_ms - 1u;
 	}
 
 	if (p->count == 0) {

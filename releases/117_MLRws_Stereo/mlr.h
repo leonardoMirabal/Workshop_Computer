@@ -569,7 +569,7 @@ extern volatile uint8_t mlr_rec_flow;
 #define MLR_INPUT_STEREO       0u
 #define MLR_INPUT_DUAL_MONO    1u
 extern volatile uint8_t mlr_input_mode;
-/* Stereo mode, 16-wide (row 0 col 13): new takes with both inputs plugged
+/* Stereo mode, 16-wide (bottom row col 10, TAKES): new takes with both inputs plugged
  * (or neither) record In 1 + In 2 summed as one mono channel, played
  * centred, twice the length of a stereo take. One plugged input is a mono
  * take from it either way. Saved; overdubs keep the track's channels. */
@@ -577,7 +577,7 @@ extern volatile uint8_t mlr_input_mode;
 #define MLR_TAKE_MONO          1u
 extern volatile uint8_t mlr_take_mono;
 /* Clock (grid modes), always running, internal or external (Pulse In 1
- * 16ths, Pulse In 2 reset). The last master-row key turns its outputs on /
+ * 16ths, Pulse In 2 reset). The bottom row's last key turns its outputs on /
  * off (mlr_clock_on: Pulse Out 1 16ths, Pulse Out 2 a reset as they go
  * on, instead of the CUT trigger and gate); held, Knob Main sets the
  * tempo. Sync (the key left of it): takes start and stop on bars, CUT
