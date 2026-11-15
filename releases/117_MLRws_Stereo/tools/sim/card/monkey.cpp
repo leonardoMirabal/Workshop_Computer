@@ -175,7 +175,7 @@ typedef struct {
 	int8_t speed_shift[6]; uint8_t reverse[6], vol[6], lpf[6], has[6], loop[6];
 	int8_t pan[6]; int lc0[6], lc1[6]; uint32_t len[6], bytes[6], ch[6];
 	uint8_t groups[6], gate[6];
-	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm, clock_sync, clock_ext;
+	uint16_t master, dub; uint8_t rot, cv2, cv1t, cv2t, mon, flow, od, inmode, takemono, clock_on, clock_bpm, clock_sync, clock_ext, clock_div;
 	uint16_t pcount[MLR_NUM_PATTERNS]; uint32_t plen[MLR_NUM_PATTERNS];
 	mlr_event_t pev[MLR_NUM_PATTERNS][MLR_PATTERN_MAX_EVENTS];
 	uint16_t rcount[MLR_NUM_RECALLS]; uint8_t rhas[MLR_NUM_RECALLS];
@@ -641,7 +641,7 @@ static void snap(scene_snap_t *s, int full)
 	}
 	s->master = mlr_master_level_raw; s->dub = mlr_dub_q8; s->rot = mlr_rot_range_pct;
 	s->cv2 = mlr_cv2_mode; s->cv1t = mlr_cv1_target; s->cv2t = mlr_cv2_target; s->mon = mlr_monitor_mode;
-	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync; s->clock_ext = mlr_clock_ext;
+	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync; s->clock_ext = mlr_clock_ext; s->clock_div = mlr_clock_div;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		/* a pattern still recording (no loop length yet) comes back empty */
 		s->pcount[p] = mlr_patterns[p].loop_len_ms ? mlr_patterns[p].count : 0;
@@ -667,7 +667,7 @@ static void snap_compare(const scene_snap_t *a, const scene_snap_t *b)
 	}
 	if (a->full) CMP(master, "%u");
 	CMP(dub, "%u"); CMP(rot, "%u"); CMP(cv2, "%u"); CMP(cv1t, "%u"); CMP(cv2t, "%u");
-	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u"); CMP(clock_sync, "%u"); CMP(clock_ext, "%u");
+	CMP(mon, "%u"); CMP(flow, "%u"); CMP(od, "%u"); CMP(inmode, "%u"); CMP(takemono, "%u"); CMP(clock_on, "%u"); CMP(clock_bpm, "%u"); CMP(clock_sync, "%u"); CMP(clock_ext, "%u"); CMP(clock_div, "%u");
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		CMP(pcount[p], "%u"); CMP(plen[p], "%u");
 		if (memcmp(a->pev[p], b->pev[p], a->pcount[p] * sizeof(mlr_event_t)))

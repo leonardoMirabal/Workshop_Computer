@@ -1225,10 +1225,25 @@ static void clock_out()
 	check(p1 >= 27 && p1 <= 29, "140 BPM: 28 pulses in 3 s (%d)", p1);
 	knob_main(3600);  /* (the knob rests above the master: no crossing) */
 	check(mlr_master_level_raw == m0, "released: master waits for the knob (%u)", mlr_master_level_raw);
+	/* hold clock + tap monitor (col 13): the Pulse Out 1 divider 1 -> 2 -> 4 -> 1 */
+	bool mon0 = mlr_monitor_mode != MLR_MON_OFF;
+	key(15, Y, true); idle(0.1);
+	tap(13, Y); idle(0.1);
+	check(mlr_clock_div == 2 && (mlr_monitor_mode != MLR_MON_OFF) == mon0, "clock held + monitor: divider 2, monitor stays (%u)", mlr_clock_div);
+	key(15, Y, false); idle(0.1);
+	check(mlr_clock_on, "a hold that set the divider doesn't stop the clock");
+	pulse_edges(0, 3.0, &p1);
+	check(p1 >= 13 && p1 <= 15, "140 BPM / 2: 14 pulses in 3 s (%d)", p1);
+	key(15, Y, true); idle(0.1); tap(13, Y); idle(0.1); key(15, Y, false); idle(0.1);
+	check(mlr_clock_div == 4, "again: 4 (%u)", mlr_clock_div);
+	pulse_edges(0, 3.0, &p1);
+	check(p1 >= 6 && p1 <= 8, "140 BPM / 4: 7 pulses in 3 s (%d)", p1);
+	key(15, Y, true); idle(0.1); tap(13, Y); idle(0.1); tap(13, Y); idle(0.1); key(15, Y, false); idle(0.1);
+	check(mlr_clock_div == 2, "4 -> 1 -> 2 (%u)", mlr_clock_div);
 	mlr_scene_save_start(); idle(1.5);
-	mlr_clock_bpm = 90; mlr_clock_on = 0;
+	mlr_clock_bpm = 90; mlr_clock_on = 0; mlr_clock_div = 1;
 	mlr_scene_load(); idle(0.1);
-	check(mlr_clock_on && mlr_clock_bpm == 140, "scene keeps the clock (%u, %u)", mlr_clock_on, mlr_clock_bpm);
+	check(mlr_clock_on && mlr_clock_bpm == 140 && mlr_clock_div == 2, "scene keeps the clock (%u, %u, div %u)", mlr_clock_on, mlr_clock_bpm, mlr_clock_div);
 	tap(15, Y); idle(0.05);
 	check(!mlr_clock_on, "tap: clock off");
 	pulse_edges(0, 1.0, &p1);

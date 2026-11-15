@@ -3234,6 +3234,16 @@ private:
 				note_settings_changed();
 				return;
 			}
+			if (k == SK_MON && set_hold_key_ == SK_CLOCK) {
+				/* clock held + monitor: Pulse Out 1 divider 1 -> 2 -> 4 */
+				mlr_clock_div = mlr_clock_div == 1u ? 2u : mlr_clock_div == 2u ? 4u : 1u;
+				set_show_key_ = SK_DIV;
+				set_show_samples_ = SETTINGS_SHOW_SAMPLES;
+				set_text_ticks_ = 0;
+				set_hold_edited_ = true;
+				note_settings_changed();
+				return;
+			}
 			/* a settings key: held, its name and value show; a tap
 			 * toggles it (process_settings_hold) */
 			set_hold_key_ = k;
@@ -3262,7 +3272,7 @@ private:
 	/* The bottom row's right end: the settings keys, right to left clock,
 	 * sync, monitor, record mode, flow, takes (8x8: clock, sync, monitor,
 	 * flow); the volume keys fill the rest. */
-	enum { SK_NONE, SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES };
+	enum { SK_NONE, SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES, SK_DIV /* text only */ };
 
 	int settings_keys() const { return small_grid_ ? 4 : 6; }
 	int vol_cols() const { return (small_grid_ ? 8 : 16) - settings_keys(); }
@@ -3396,7 +3406,7 @@ private:
 		}
 		if (tick) {
 			clock_beat_++;
-			clock_p1_ = CLOCK_PULSE_SAMPLES;
+			if (clock_beat_ % mlr_clock_div == 0) clock_p1_ = CLOCK_PULSE_SAMPLES;  /* the divider */
 			clock_tick_edge_ = true;
 			if (clock_beat_ % CLOCK_PPQN == 0 && mlr_clock_on) pulse1_led_latch_ = true;
 			if (clock_beat_ % CLOCK_BAR_PULSES == 0) clock_bar_edge_ = true;
@@ -4257,9 +4267,9 @@ private:
 	 * page, those rows' cutoff (left = darkest, right = open, continuous;
 	 * not CV In 2's filter targets while it is plugged); while balance keys
 	 * are held (stereo, col 1), those rows' level (left = silent, right =
-	 * +3 dB, continuous); while the clock key is held, the tempo (left =
-	 * MLR_CLOCK_BPM_MIN, right = MLR_CLOCK_BPM_MAX; no pickup, it jumps to
-	 * the knob as soon as the knob moves). Pickup, for the rest: the knob changes a value only once it has
+	 * +3 dB, continuous); while the clock key is held, the tempo (no
+	 * pickup: relative, from the tempo as it is, MLR_CLOCK_BPM_MIN to
+	 * MLR_CLOCK_BPM_MAX). Pickup, for the rest: the knob changes a value only once it has
 	 * reached it (come within KNOB_PICKUP_WINDOW or crossed it), so nothing
 	 * ever jumps, also after the grid, a pattern or a recall moved it or the
 	 * knob was off doing another job. */
@@ -4432,6 +4442,7 @@ private:
 				set_hold_edited_ = true;  /* the hold set the tempo: no outputs toggle */
 				if (bpm != mlr_clock_bpm) {
 					mlr_clock_bpm = bpm;
+					if (set_show_key_ == SK_DIV) set_show_samples_ = 0;  /* back to the digits */
 					note_settings_changed();
 				}
 			} else {
@@ -5421,8 +5432,9 @@ private:
 			}
 			grid.frameLedUnchecked(c, row, lvl);
 		}
-		if (clock_hold_) draw_clock_tempo();
-		else if (set_hold_key_ != SK_NONE) draw_setting_text(set_hold_key_);
+		bool div_shown = set_show_samples_ && set_show_key_ == SK_DIV;  /* the divider just stepped */
+		if (clock_hold_ && !div_shown) draw_clock_tempo();
+		else if (set_hold_key_ != SK_NONE && !div_shown) draw_setting_text(set_hold_key_);
 		else if (set_show_samples_) draw_setting_text(set_show_key_);
 	}
 
@@ -5440,6 +5452,7 @@ private:
 		case SK_MODE:  t = mlr_rec_overdub == MLR_REC_OVERDUB ? "REC OVERDUB" : "REC REPLACE"; break;
 		case SK_FLOW:  t = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? "FLOW DIRECT" : "FLOW SWITCH"; break;
 		case SK_TAKES: t = mlr_take_mono == MLR_TAKE_MONO ? "TAKES MONO" : "TAKES STEREO"; break;
+		case SK_DIV:   t = mlr_clock_div == 4u ? "DIV 4" : mlr_clock_div == 2u ? "DIV 2" : "DIV 1"; break;
 		default: return;
 		}
 		draw_text(t);

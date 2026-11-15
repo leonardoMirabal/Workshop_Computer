@@ -590,6 +590,10 @@ extern volatile uint8_t mlr_clock_on;
 extern volatile uint8_t mlr_clock_bpm;
 extern volatile uint8_t mlr_clock_sync;
 extern volatile uint8_t mlr_clock_ext;   /* 1 = Pulse In 1 clock (16ths), Pulse In 2 reset */
+/* Pulse Out 1 divider: a pulse every 1, 2 or 4 16ths (clock key held +
+ * monitor key steps it), from the bar's first 16th. Saved. */
+#define MLR_CLOCK_DIV_DEFAULT  1u
+extern volatile uint8_t mlr_clock_div;
 /* Sync running: the tempo patterns snap their length to (whole beats),
  * else 0. Set by main.cpp. */
 extern volatile uint8_t mlr_pattern_sync_bpm;
