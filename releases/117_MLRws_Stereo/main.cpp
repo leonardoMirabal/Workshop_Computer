@@ -1217,7 +1217,7 @@ public:
 		}
 		if (rec_auto_gated_ && mlr_rec_track < 0)
 			rec_auto_gated_ = false;
-		if (!mlr_clock_ext && PulseIn1RisingEdge()) {  /* external clock: Pulse In 1 is the clock */
+		if (!clock_in_jack() && PulseIn1RisingEdge()) {  /* auto clock: Pulse In 1 is the clock */
 			for (int t = 0; t < MLR_NUM_TRACKS; t++) {
 				if (mlr_tracks[t].playing && mlr_tracks[t].loop_active) {
 					mlr_cut(t, mlr_tracks[t].loop_col_start);
@@ -1228,8 +1228,8 @@ public:
 		/* A rising edge while the take may not start yet (the spare's erase
 		 * block in flight, a flush) waits: the take starts once it may
 		 * while Pulse In 2 stays high. */
-		if (!mlr_clock_ext && PulseIn2RisingEdge()) pulse2_rec_wait_ = true;  /* external clock: the reset */
-		if (!PulseIn2() || mlr_clock_ext) pulse2_rec_wait_ = false;
+		if (!clock_in_jack() && PulseIn2RisingEdge()) pulse2_rec_wait_ = true;  /* auto clock: the reset */
+		if (!PulseIn2() || clock_in_jack()) pulse2_rec_wait_ = false;
 		if (pulse2_rec_wait_) {
 			/* (a take recording on to its bar: the edge waits for it) */
 			if (rec_armed_track < 0 || (mlr_rec_track >= 0 && !rec_stop_bar_pending_)) pulse2_rec_wait_ = false;
@@ -1252,7 +1252,7 @@ public:
 				}  /* busy (sync: waiting for the bar): tried again next sample */
 			}
 		}
-		if (!mlr_clock_ext && PulseIn2FallingEdge()) {
+		if (!clock_in_jack() && PulseIn2FallingEdge()) {
 			if (rec_pulse_gated_ && mlr_rec_track >= 0) {
 				if (stop_take()) rec_speed_accum = 0;
 				rec_pulse_gated_ = false;
@@ -3227,13 +3227,12 @@ private:
 		if (k == SK_TAKES && !stereo_input()) return;  /* dual mono: dark, nothing */
 		if (k != SK_NONE) {
 			if (k == SK_SYNC && set_hold_key_ == SK_CLOCK) {
-				/* clock held + sync: internal <-> external clock (Pulse
-				 * In 1 clock, Pulse In 2 reset) */
-				mlr_clock_ext = mlr_clock_ext ? 0u : 1u;
-				clock_ext_since_ = CLOCK_EXT_LOST_SAMPLES;
-				clock_ext_period_ = 0;
-				clock_beat_ = 0xFFFFFFFFu;
-				clock_count_ = 0;
+				/* clock held + sync: source auto (Pulse In 1 while its
+				 * pulses come in) <-> internal only (service_clock) */
+				mlr_clock_auto = mlr_clock_auto ? 0u : 1u;
+				set_show_key_ = SK_SRC;
+				set_show_samples_ = SETTINGS_SHOW_SAMPLES;
+				set_text_ticks_ = 0;
 				set_hold_edited_ = true;  /* no outputs toggle on the clock key's release */
 				note_settings_changed();
 				return;
@@ -3276,7 +3275,7 @@ private:
 	/* The bottom row's right end: the settings keys, right to left clock,
 	 * sync, monitor, record mode, flow, takes (8x8: clock, sync, monitor,
 	 * flow); the volume keys fill the rest. */
-	enum { SK_NONE, SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES, SK_DIV /* text only */ };
+	enum { SK_NONE, SK_CLOCK, SK_SYNC, SK_MON, SK_MODE, SK_FLOW, SK_TAKES, SK_DIV, SK_SRC /* text only */ };
 
 	int settings_keys() const { return small_grid_ ? 4 : 6; }
 	int vol_cols() const { return (small_grid_ ? 8 : 16) - settings_keys(); }
@@ -3389,20 +3388,39 @@ private:
 	void __not_in_flash("service_clock") service_clock()
 	{
 		clock_tick_edge_ = clock_bar_edge_ = false;
-		bool tick;
-		if (mlr_clock_ext) {
+		bool tick = false;
+		/* auto: Pulse In 1's pulses take over (the first starts a bar);
+		 * none for CLOCK_EXT_LOST_SAMPLES (or unplugged, or internal
+		 * only): the internal clock runs on at the set tempo */
+		bool pulse = false;
+		if (clock_in_jack()) {
 			if (clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES) clock_ext_since_++;
+			pulse = PulseIn1RisingEdge();
+			if (pulse) {
+				clock_ext_period_ = clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES ? clock_ext_since_ : 0;
+				clock_ext_since_ = 0;
+			}
+		} else {
+			clock_ext_since_ = CLOCK_EXT_LOST_SAMPLES;
+		}
+		bool ext = clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES;
+		if (ext != (mlr_clock_ext != 0)) {
+			mlr_clock_ext = ext ? 1u : 0u;
+			if (ext) {
+				clock_beat_ = 0xFFFFFFFFu;  /* this pulse is the bar's first */
+			} else {
+				clock_ext_period_ = 0;
+				clock_count_ = 0;  /* the internal clock ticks at once */
+			}
+		}
+		if (ext) {
 			if (PulseIn2RisingEdge()) {  /* the reset: copied to Pulse Out 2 at once */
 				clock_beat_ = 0xFFFFFFFFu;
 				clock_p2_ = CLOCK_PULSE_SAMPLES;
 				clock_ext_reset_ = true;
 				if (mlr_clock_on) clock_led2_latch_ = true;
 			}
-			tick = PulseIn1RisingEdge();
-			if (tick) {
-				clock_ext_period_ = clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES ? clock_ext_since_ : 0;
-				clock_ext_since_ = 0;
-			}
+			tick = pulse;
 		} else {
 			tick = clock_count_ == 0;
 			if (tick) clock_count_ = clock_pulse_samples();
@@ -3429,11 +3447,17 @@ private:
 		if (clock_p2_) clock_p2_--;
 	}
 
-	/* External clock: still getting pulses (none for 2 s: stopped, and a
-	 * take waiting for its bar stops at once). */
+	/* The clock always runs (auto falls back to the internal clock). */
 	bool clock_running() const
 	{
 		return !mlr_clock_ext || clock_ext_since_ < CLOCK_EXT_LOST_SAMPLES;
+	}
+
+	/* Pulse In 1 is the clock input (auto source, plugged): Pulse In 1's
+	 * loop reset and Pulse In 2's record gate are off. */
+	bool clock_in_jack()
+	{
+		return mlr_clock_auto && Connected(Input::Pulse1);
 	}
 
 	/* The tempo: set, or measured from Pulse In 1 (0 until two pulses). */
@@ -4462,7 +4486,7 @@ private:
 				set_hold_edited_ = true;  /* the hold set the tempo: no outputs toggle */
 				if (bpm != mlr_clock_bpm) {
 					mlr_clock_bpm = bpm;
-					if (set_show_key_ == SK_DIV) set_show_samples_ = 0;  /* back to the digits */
+					if (set_show_key_ == SK_DIV || set_show_key_ == SK_SRC) set_show_samples_ = 0;  /* back to the digits */
 					note_settings_changed();
 				}
 			} else {
@@ -5461,7 +5485,7 @@ private:
 			}
 			grid.frameLedUnchecked(c, row, lvl);
 		}
-		bool div_shown = set_show_samples_ && set_show_key_ == SK_DIV;  /* the divider just stepped */
+		bool div_shown = set_show_samples_ && (set_show_key_ == SK_DIV || set_show_key_ == SK_SRC);  /* (just changed) */
 		if (clock_hold_ && !div_shown) draw_clock_tempo();
 		else if (set_hold_key_ != SK_NONE && !div_shown) draw_setting_text(set_hold_key_, true);
 		else if (set_show_samples_) draw_setting_text(set_show_key_, false);
@@ -5481,6 +5505,7 @@ private:
 		case SK_MODE:  name = "REC"; val = mlr_rec_overdub == MLR_REC_OVERDUB ? "DUB" : "REPL"; break;
 		case SK_FLOW:  name = "FLOW"; val = mlr_rec_flow == MLR_REC_FLOW_DIRECT ? "DIR" : "SW"; break;
 		case SK_TAKES: name = "TAKE"; val = mlr_take_mono == MLR_TAKE_MONO ? "MONO" : "ST"; break;
+		case SK_SRC:   name = "SRC"; val = mlr_clock_auto ? "AUTO" : "INT"; break;
 		case SK_DIV:   name = "DIV"; val = mlr_clock_div == 4u ? "/4" : mlr_clock_div == 2u ? "/2" : "/1"; break;
 		default: return;
 		}

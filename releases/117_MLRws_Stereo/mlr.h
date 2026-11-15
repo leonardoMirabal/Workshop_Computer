@@ -589,7 +589,12 @@ extern volatile uint8_t mlr_take_mono;
 extern volatile uint8_t mlr_clock_on;
 extern volatile uint8_t mlr_clock_bpm;
 extern volatile uint8_t mlr_clock_sync;
-extern volatile uint8_t mlr_clock_ext;   /* 1 = Pulse In 1 clock (16ths), Pulse In 2 reset */
+/* Clock source: auto (default) follows Pulse In 1 (16ths; Pulse In 2 the
+ * reset) while its pulses come in, else the internal clock runs; 0 =
+ * internal only (Pulse In 1 / 2 keep their loop reset / record gate).
+ * Saved. mlr_clock_ext: following Pulse In 1 now (set by main.cpp). */
+extern volatile uint8_t mlr_clock_auto;
+extern volatile uint8_t mlr_clock_ext;
 /* Pulse Out 1 divider: a pulse every 1, 2 or 4 16ths (clock key held +
  * monitor key steps it), from the bar's first 16th. Saved. */
 #define MLR_CLOCK_DIV_DEFAULT  1u

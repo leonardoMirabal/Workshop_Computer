@@ -67,6 +67,7 @@ volatile uint8_t mlr_take_mono = MLR_TAKE_STEREO;
 volatile uint8_t mlr_clock_on = 0;
 volatile uint8_t mlr_clock_bpm = MLR_CLOCK_BPM_DEFAULT;
 volatile uint8_t mlr_clock_sync = 0;
+volatile uint8_t mlr_clock_auto = 1;
 volatile uint8_t mlr_clock_ext = 0;
 volatile uint8_t mlr_clock_div = MLR_CLOCK_DIV_DEFAULT;
 volatile uint8_t mlr_pattern_sync_bpm = 0;
@@ -1753,6 +1754,7 @@ void MLR_COLD_FUNC mlr_init(void)
 	mlr_clock_on = 0;
 	mlr_clock_bpm = MLR_CLOCK_BPM_DEFAULT;
 	mlr_clock_sync = 0;
+	mlr_clock_auto = 1;
 	mlr_clock_ext = 0;
 	mlr_clock_div = MLR_CLOCK_DIV_DEFAULT;
 	mlr_rec_overdub = MLR_REC_REPLACE;
@@ -4315,9 +4317,10 @@ void mlr_recall_clear(int slot)
  *   [...]  take_version (uint8_t) + mlr_take_mono (uint8_t)            (2 bytes)
  *          (older scenes load as stereo takes)
  *   [...]  clock_version (uint8_t) + mlr_clock_on + mlr_clock_bpm
- *          + mlr_clock_sync + mlr_clock_ext + mlr_clock_div (v2)      (6 bytes)
- *          (older scenes: outputs off, 120 BPM, no sync, internal;
- *          v1: no divider)
+ *          + mlr_clock_sync + source + mlr_clock_div (v2)              (6 bytes)
+ *          (older scenes: outputs off, 120 BPM, no sync, auto;
+ *          v1: no divider; v3: source = mlr_clock_auto, before it a
+ *          forced external clock, loaded as auto)
  *   [end]  uint32_t CRC32 (over everything from offset 0 to here)
  *
  * Loaders gate every trailing versioned block (groups onwards) on
@@ -4571,11 +4574,11 @@ static uint32_t __attribute__((noinline)) MLR_COLD_FUNC scene_serialize(void)
 	scene_blob[pos++] = mlr_take_mono;
 
 	/* clock (appended at v1; follows the takes) */
-	scene_blob[pos++] = 2;  /* clock version (2: + divider) */
+	scene_blob[pos++] = 3;  /* clock version (2: + divider, 3: auto source) */
 	scene_blob[pos++] = mlr_clock_on;
 	scene_blob[pos++] = mlr_clock_bpm;
 	scene_blob[pos++] = mlr_clock_sync;
-	scene_blob[pos++] = mlr_clock_ext;
+	scene_blob[pos++] = mlr_clock_auto;
 	scene_blob[pos++] = mlr_clock_div;
 
 	/* write data_len */
@@ -4867,7 +4870,8 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 															mlr_clock_bpm = (bpm < MLR_CLOCK_BPM_MIN || bpm > MLR_CLOCK_BPM_MAX)
 																? (uint8_t)MLR_CLOCK_BPM_DEFAULT : bpm;
 															mlr_clock_sync = flash[pos++] ? 1u : 0u;
-															mlr_clock_ext = flash[pos++] ? 1u : 0u;
+															uint8_t src = flash[pos++];
+															mlr_clock_auto = (clock_version < 3 || src) ? 1u : 0u;
 															if (clock_version >= 2 && pos < end) {
 																uint8_t div = flash[pos++];
 																mlr_clock_div = (div == 2u || div == 4u) ? div : 1u;

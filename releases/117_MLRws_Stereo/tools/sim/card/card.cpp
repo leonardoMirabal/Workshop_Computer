@@ -1332,30 +1332,49 @@ static void ext_clock()
 {
 	boot();
 	ui_known(false);
-	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05); key(15, 7, false); idle(0.05);
-	check(mlr_clock_ext && !mlr_clock_on && !mlr_clock_sync, "clock held + sync key: external, outputs and sync unchanged");
+	check(mlr_clock_auto && !mlr_clock_ext, "default: source auto, internal clock running (nothing plugged)");
 	tap(14, 7); idle(0.05);
 	check(mlr_clock_sync, "sync on");
+	/* Pulse In 1 plugged, no pulses: still the internal clock */
+	card->sim.connected[ComputerCard::Pulse1] = true;
+	uint32_t ib = card->clock_beat_;
+	idle(1.0);
+	check(!mlr_clock_ext && card->clock_beat_ != ib, "plugged, no pulses: internal clock runs on (beat %u -> %u)", ib, card->clock_beat_);
 	/* 150 BPM 16ths: 100 ms apart; a reset first */
 	pulse_in(1, true); idle(0.01); pulse_in(1, false); idle(0.02);
-	uint32_t b0 = card->clock_beat_;
 	for (int i = 0; i < 20; i++) { pulse_in(0, true); idle(0.01); pulse_in(0, false); idle(0.09); }
-	check(card->clock_beat_ == 19 && b0 == 0xFFFFFFFFu, "reset then 20 pulses: beat 19 (%u, before %u)", card->clock_beat_, b0);
+	check(mlr_clock_ext && card->clock_beat_ == 19, "20 pulses: following Pulse In 1, the first started a bar (beat %u)", card->clock_beat_);
 	check(card->clock_bpm_now() == 150, "tempo measured: %u BPM", card->clock_bpm_now());
 	check(card->sync_active(), "sync active while pulses come");
 	key(15, 7, true); idle(0.1);
 	/* "150": the 1 in col 3, the 5's top bar in cols 6-8, the line on row 6 */
 	check(sim_grid_led[1][3] == 6 && sim_grid_led[1][6] == 6 && sim_grid_led[6][0] == 4, "held: the measured tempo, the external line");
 	key(15, 7, false); idle(0.05);
+	/* a reset mid-bar: the next pulse starts a bar */
+	pulse_in(1, true); idle(0.01); pulse_in(1, false); idle(0.02);
+	pulse_in(0, true); idle(0.01); pulse_in(0, false); idle(0.05);
+	check(card->clock_beat_ == 0, "Pulse In 2 reset: the next pulse is beat 0 (%u)", card->clock_beat_);
+	/* pulses stop: after 2 s the internal clock takes over, sync stays */
 	idle(2.2);
-	check(!card->sync_active(), "no pulses for 2 s: sync lets go");
-	key(15, 7, true); idle(0.1);
-	/* "EXT": E's top bar in cols 2-4, T's in cols 10-12, no line */
-	check(sim_grid_led[1][2] && sim_grid_led[1][4] && sim_grid_led[1][12] && sim_grid_led[6][0] == 0,
-	      "held, no pulses: EXT, not 00");
+	uint32_t b1 = card->clock_beat_;
+	idle(0.5);
+	check(!mlr_clock_ext && card->clock_beat_ != b1 && card->sync_active(), "no pulses for 2 s: internal clock again, sync on (%u -> %u)",
+	      b1, card->clock_beat_);
+	/* CLOCK held + SYNC: internal only; pulses then don't take over */
+	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05);
+	/* "INT" stands while CLOCK is held */
+	bool int_shown = sim_grid_led[1][2] && sim_grid_led[1][3] && sim_grid_led[1][4] && sim_grid_led[6][0] == 0;
 	key(15, 7, false); idle(0.05);
+	check(!mlr_clock_auto && int_shown, "clock held + sync key: internal only, INT shown (%d)", int_shown);
+	for (int i = 0; i < 10; i++) { pulse_in(0, true); idle(0.01); pulse_in(0, false); idle(0.09); }
+	check(!mlr_clock_ext, "internal only: Pulse In 1 pulses don't take over");
+	mlr_scene_save_start(); idle(1.5);
+	mlr_clock_auto = 1;
+	mlr_scene_load(); idle(0.1);
+	check(!mlr_clock_auto, "scene keeps internal only");
 	key(15, 7, true); idle(0.05); tap(14, 7); idle(0.05); key(15, 7, false); idle(0.05);
-	check(!mlr_clock_ext, "back to internal");
+	check(mlr_clock_auto, "again: auto");
+	card->sim.connected[ComputerCard::Pulse1] = false;
 }
 
 /* The settings keys on the bottom row (16-wide, right to left): 15 CLOCK,
@@ -1373,7 +1392,7 @@ static uint32_t st_takes() { return mlr_take_mono == MLR_TAKE_MONO; }
 static uint32_t st_all()
 {
 	return st_clock() | st_sync() << 1 | st_monitor() << 2 | st_mode() << 3 | st_flow() << 4 | st_takes() << 5 |
-	       (uint32_t)(mlr_clock_ext != 0) << 6;
+	       (uint32_t)(mlr_clock_auto != 0) << 6;
 }
 static bool rows15_changed(const uint8_t base[8][16], bool *lit)
 {
@@ -1439,9 +1458,9 @@ static void settings_row()
 	/* hold CLOCK + tap SYNC: internal / external clock, nothing else */
 	uint32_t a0 = st_all() & 0x3Fu;
 	key(15, Y, true); idle(0.05); tap(14, Y); idle(0.05); key(15, Y, false); idle(0.3);
-	check(mlr_clock_ext && (st_all() & 0x3Fu) == a0, "CLOCK held + SYNC: external clock, rest unchanged (%02x)", st_all());
+	check(!mlr_clock_auto && (st_all() & 0x3Fu) == a0, "CLOCK held + SYNC: internal only, rest unchanged (%02x)", st_all());
 	key(15, Y, true); idle(0.05); tap(14, Y); idle(0.05); key(15, Y, false); idle(0.3);
-	check(!mlr_clock_ext && (st_all() & 0x3Fu) == a0, "again: internal (%02x)", st_all());
+	check(mlr_clock_auto && (st_all() & 0x3Fu) == a0, "again: auto (%02x)", st_all());
 	idle(1.5);
 	/* the text stands still: hold SYNC = "SYNC" (cols 0-14), then "ON" /
 	 * "OFF" (centred) a second later; a tap shows only the new value */
@@ -1490,7 +1509,6 @@ static void dump_clock()
 	boot();
 	ui_known(false);
 	if (getenv("BPM")) mlr_clock_bpm = (uint8_t)atoi(getenv("BPM"));
-	if (getenv("EXT")) mlr_clock_ext = 1;
 	key(15, 7, true); idle(getenv("HOLD") ? atof(getenv("HOLD")) : 0.3);
 	for (int y = 0; y < 8; y++) {
 		for (int x = 0; x < 16; x++) printf("%x", sim_grid_led[y][x]);

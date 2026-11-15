@@ -21,7 +21,7 @@ In grid mode the interface on the Computer itself is intentionally minimal. Trac
 - **Pulse Out 1**: 20 ms trigger fired by output-enabled CUT-page track-row keys, including taps on empty track rows
 - **Pulse Out 2**: gate. High while any output-enabled CUT-page track-row key is held, including held keys on empty track rows, or while an output-enabled gate-mode track is playing
 
-While the [clock](#clock) outputs are on, Pulse Out 1 and Pulse Out 2 carry the clock and the reset instead. With the external clock chosen, Pulse In 1 and Pulse In 2 are the clock and reset inputs.
+While the [clock](#clock) outputs are on, Pulse Out 1 and Pulse Out 2 carry the clock and the reset instead. With the clock source on auto (the default) and a cable in Pulse In 1, Pulse In 1 and Pulse In 2 are the clock and reset inputs.
 
 For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 triggers, and Pulse Out 2 gates are disabled by default and can be enabled per track with the sample-manager web app's **CV output** toggle. Empty tracks always drive CV/pulse outputs so they can be used as pitch/envelope/gate rows before audio is loaded.
 
@@ -88,7 +88,7 @@ The rest of the row is the [main volume](#grid-based-main-volume-control): cols 
 
 - **Tap** a settings key (release it within half a second) to toggle the setting. The new value then stands on the grid for 3 seconds, for example `ON`.
 - **Hold** a settings key to see the setting's name and value, written across the track rows. The text never scrolls: the name and the value take turns, a second each, for example `SYNC` then `ON`. A longer hold only shows it; nothing changes. Holding the clock key shows the tempo instead (see [Clock](#clock)).
-- The words are short so they fit: `CLK` (or `EXT` for the external clock) `ON` / `OFF`, `SYNC ON` / `OFF`, `MON ON` / `OFF`, `REC DUB` / `REPL`, `FLOW DIR` / `SW`, `TAKE MONO` / `ST`, and `DIV /1`, `/2` or `/4`. On 8x8 a word longer than two letters comes in two-letter pieces (`SY`, `NC`).
+- The words are short so they fit: `CLK` (or `EXT` while following Pulse In 1) `ON` / `OFF`, `SRC AUTO` / `INT`, `SYNC ON` / `OFF`, `MON ON` / `OFF`, `REC DUB` / `REPL`, `FLOW DIR` / `SW`, `TAKE MONO` / `ST`, and `DIV /1`, `/2` or `/4`. On 8x8 a word longer than two letters comes in two-letter pieces (`SY`, `NC`).
 
 
 ### Page selection
@@ -176,8 +176,9 @@ The last two keys of the bottom row are the **sync** key (col 14, col 6 on 8x8) 
 - **Hold the clock key** to see the tempo: the track rows show it in big digits (bright while the outputs are on, dim while off; on 8x8 grids the hundreds are one or two dots on the left).
 - **Hold the clock key and turn Knob Main** to move the tempo from its current value: turning right speeds it up, turning left slows it down, gently (about 128 BPM per full turn), between 40 and 240 BPM. Where the knob starts doesn't matter, and the master volume stays.
 - **Hold the clock key and tap the monitor key** to step the Pulse Out 1 divider: DIV 1 (a pulse every 16th), DIV 2 (every 8th, half speed), DIV 4 (every beat), then back to DIV 1. The grid shows the new value (`/1`, `/2` or `/4`) for 3 s. The divided pulses line up with the bar (the first one is on the reset), and the reset on Pulse Out 2 stays the same. With an external clock, the copy on Pulse Out 1 is divided too. The monitor doesn't change, and the divider is saved. A hold that changed something doesn't turn the outputs on or off.
-- **External clock**: hold the clock key and tap the sync key to switch between the internal clock and an external one. External: **Pulse In 1** is the clock (16th notes, 4 pulses per beat) and **Pulse In 2** the reset (the next Pulse In 1 pulse starts a bar). The card measures the tempo from the pulses, and holding the clock key shows it over a line along the bottom of the track rows (`EXT` while no pulses come in). Knob Main doesn't set the tempo then. With the clock outputs on, Pulse Out 1 copies the incoming clock and Pulse Out 2 the incoming reset (at once), so the rest of your rack can follow it through the card. Pulse In 1's loop reset (and its CV Out 2 envelope trigger) and Pulse In 2's record gate are off while the external clock is chosen. Switching between internal and external restarts the bar: the next clock pulse is the first of a bar, and playing tracks jump to their start on it. Until two pulses have come in the tempo isn't known yet, so patterns recorded in that moment keep their own length. With no pulse for 2 seconds the external clock counts as stopped: sync lets go until the pulses come back.
-- The clock settings (outputs, tempo, internal or external, sync) are saved. Patterns and recalls don't record them. Gridless mode has no clock.
+- **Clock source: auto (default) or internal.** On auto, the card follows **Pulse In 1** whenever clock pulses come in there (16th notes, 4 pulses per beat), with **Pulse In 2** as the reset (the next Pulse In 1 pulse starts a bar). The first pulse starts a bar, and playing tracks jump to their start on it. With nothing plugged, or no pulse for 2 seconds, the internal clock runs at the set tempo, so the clock outputs never stop and sync keeps working. **Hold the clock key and tap the sync key** to switch between auto and internal only; the grid shows `AUTO` or `INT` for 3 s. Internal only ignores Pulse In 1 as a clock and gives Pulse In 1 and 2 their old jobs back.
+- While it follows Pulse In 1, the card measures the tempo from the pulses, and holding the clock key shows it over a line along the bottom of the track rows (`EXT` until the second pulse). Knob Main doesn't set the tempo then. With the clock outputs on, Pulse Out 1 copies the incoming clock (divided, if the divider is set) and Pulse Out 2 the incoming reset, so the rest of your rack can follow it through the card. On auto with a cable in Pulse In 1, Pulse In 1's loop reset (and its CV Out 2 envelope trigger) and Pulse In 2's record gate are off. Until two pulses have come in the tempo isn't known yet, so patterns recorded in that moment keep their own length.
+- The clock settings (outputs, tempo, divider, source, sync) are saved. Patterns and recalls don't record them. Gridless mode has no clock.
 
 ### Sync
 
@@ -189,7 +190,7 @@ The last two keys of the bottom row are the **sync** key (col 14, col 6 on 8x8) 
 - **Patterns are whole beats**: when you stop recording one, its length goes to the nearest whole number of beats (at least one).
 - Overdubs aren't changed: they follow the track, which is already whole bars if you recorded it with sync on.
 
-The setting is saved. With sync off, or an external clock that stopped, everything works as before.
+The setting is saved. With sync off, everything works as before.
 
 ## CUT page: playhead cutting and loop-a-section
 

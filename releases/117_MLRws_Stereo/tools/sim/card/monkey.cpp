@@ -641,7 +641,7 @@ static void snap(scene_snap_t *s, int full)
 	}
 	s->master = mlr_master_level_raw; s->dub = mlr_dub_q8; s->rot = mlr_rot_range_pct;
 	s->cv2 = mlr_cv2_mode; s->cv1t = mlr_cv1_target; s->cv2t = mlr_cv2_target; s->mon = mlr_monitor_mode;
-	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync; s->clock_ext = mlr_clock_ext; s->clock_div = mlr_clock_div;
+	s->flow = mlr_rec_flow; s->od = mlr_rec_overdub; s->inmode = mlr_input_mode; s->takemono = mlr_take_mono; s->clock_on = mlr_clock_on; s->clock_bpm = mlr_clock_bpm; s->clock_sync = mlr_clock_sync; s->clock_ext = mlr_clock_auto; s->clock_div = mlr_clock_div;
 	for (int p = 0; p < MLR_NUM_PATTERNS; p++) {
 		/* a pattern still recording (no loop length yet) comes back empty */
 		s->pcount[p] = mlr_patterns[p].loop_len_ms ? mlr_patterns[p].count : 0;
