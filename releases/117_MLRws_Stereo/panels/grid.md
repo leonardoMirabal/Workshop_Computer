@@ -21,6 +21,8 @@ In grid mode the interface on the Computer itself is intentionally minimal. Trac
 - **Pulse Out 1**: 20 ms trigger fired by output-enabled CUT-page track-row keys, including taps on empty track rows
 - **Pulse Out 2**: gate. High while any output-enabled CUT-page track-row key is held, including held keys on empty track rows, or while an output-enabled gate-mode track is playing
 
+While the [clock](#clock) runs, Pulse Out 1 and Pulse Out 2 carry the clock instead.
+
 For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 triggers, and Pulse Out 2 gates are disabled by default and can be enabled per track with the sample-manager web app's **CV output** toggle. Empty tracks always drive CV/pulse outputs so they can be used as pitch/envelope/gate rows before audio is loaded.
 
 
@@ -143,7 +145,17 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume. The last key of the bottom row (col 15, or col 7 on 8x8) is the [clock](#clock) key, not a volume key; turn Knob Main fully left for silence.
+
+### Clock
+
+The last key of the bottom row starts a clock on the pulse outputs:
+
+- **Tap** the key (shorter than half a second) to start or stop the clock. While it runs, **Pulse Out 1** gives a 10 ms pulse on every beat and **Pulse Out 2** on every second beat (half speed), and the key flashes on the beat. The two outputs stop following the CUT page meanwhile; stop the clock and they go back to it.
+- **Hold** the key to see the tempo: the track rows show it in big digits (bright while the clock runs, dim while it's stopped; on 8x8 grids the hundreds are one or two dots on the left).
+- **Hold and turn Knob Main** to set the tempo, 40 BPM fully left to 240 BPM fully right. The knob picks the tempo up first, like the volume, and leaves the master volume alone. A hold that changed the tempo doesn't start or stop the clock.
+- The clock and its tempo are saved. Patterns and recalls don't record it. Gridless mode has no clock.
+
 
 ## CUT page: playhead cutting and loop-a-section
 

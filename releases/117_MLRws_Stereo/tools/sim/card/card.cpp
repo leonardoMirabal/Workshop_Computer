@@ -1014,12 +1014,12 @@ static void knob_pickup()
 	const int MASTER_Y = 7;
 	knob_main(2000);
 	check(mlr_master_level_raw == 2000, "knob sets the master (%u)", mlr_master_level_raw);
-	tap(15, MASTER_Y); idle(0.1);   /* grid: master to 0 */
-	check(mlr_master_level_raw == 0, "grid row sets the master (%u)", mlr_master_level_raw);
+	tap(14, MASTER_Y); idle(0.1);   /* grid: master to the quietest key (col 15 is the clock key) */
+	check(mlr_master_level_raw == 273, "grid row sets the master (%u)", mlr_master_level_raw);
 	knob_main(2100);
-	check(mlr_master_level_raw == 0, "knob away from it: no jump (%u)", mlr_master_level_raw);
-	knob_main(30);
-	check(mlr_master_level_raw == 0, "knob comes within the window: picked up, nothing written yet (%u)", mlr_master_level_raw);
+	check(mlr_master_level_raw == 273, "knob away from it: no jump (%u)", mlr_master_level_raw);
+	knob_main(300);
+	check(mlr_master_level_raw == 273, "knob comes within the window: picked up, nothing written yet (%u)", mlr_master_level_raw);
 	knob_main(500);
 	check(mlr_master_level_raw == 500, "then follows (%u)", mlr_master_level_raw);
 
@@ -1170,6 +1170,68 @@ static void takes_mono()
 	check(mlr_take_mono == MLR_TAKE_MONO, "scene keeps mono takes");
 }
 
+/* Clock: the last master-row key tapped starts / stops it (Pulse Out 1
+ * every beat, Pulse Out 2 every second beat); held, Knob Main sets the
+ * tempo with pickup and the grid shows it; the master stays. Saved. */
+static int pulse_edges(int which, double seconds, int *n)
+{
+	int edges = 0; bool last = card->sim.pulseOut[which];
+	for (double t0 = now_s(); now_s() - t0 < seconds;) {
+		idle(0.001);
+		bool v = card->sim.pulseOut[which];
+		if (v && !last) edges++;
+		last = v;
+	}
+	if (n) *n = edges;
+	return edges;
+}
+static void clock_out()
+{
+	boot();
+	ui_known(false);
+	const int Y = 7;
+	knob_main(1000);
+	uint16_t m0 = mlr_master_level_raw;
+	check(!mlr_clock_on && mlr_clock_bpm == 120, "default: clock off, 120 BPM");
+	tap(15, Y); idle(0.05);
+	check(mlr_clock_on && mlr_master_level_raw == m0, "tap: clock on, master stays (%u)", mlr_master_level_raw);
+	int p1 = pulse_edges(0, 4.0, nullptr), p2 = 0;
+	check(p1 >= 7 && p1 <= 9, "120 BPM: Pulse Out 1 about 8 pulses in 4 s (%d)", p1);
+	pulse_edges(1, 4.0, &p2);
+	check(p2 >= 3 && p2 <= 5, "half speed: Pulse Out 2 about 4 pulses in 4 s (%d)", p2);
+	/* hold + knob: pickup, then sets the tempo */
+	knob_main(3000);  /* above the tempo's spot (the master follows) */
+	m0 = mlr_master_level_raw;
+	key(15, Y, true); idle(0.1);
+	/* "120": the 1 in col 3, the 2's top bar in cols 6-8, the 0's sides in cols 10 and 12 */
+	check(sim_grid_led[1][3] == 15 && sim_grid_led[1][2] == 0 && sim_grid_led[1][6] == 15 &&
+	      sim_grid_led[3][10] == 15 && sim_grid_led[3][11] == 0 && sim_grid_led[3][12] == 15,
+	      "held: the grid shows the tempo");
+	knob_main(3500);
+	check(mlr_clock_bpm == 120 && mlr_master_level_raw == m0, "knob away from the tempo: nothing moves (%u)", mlr_clock_bpm);
+	int at = (120 - 40) * 4095 / 200;
+	knob_main(at); knob_main(4095);
+	check(mlr_clock_bpm == 240 && mlr_master_level_raw == m0, "picked up: knob right = 240 BPM (%u, master %u)", mlr_clock_bpm, mlr_master_level_raw);
+	knob_main(0);
+	check(mlr_clock_bpm == 40, "knob left = 40 BPM (%u)", mlr_clock_bpm);
+	knob_main(2048);
+	check(mlr_clock_bpm == 140, "middle = 140 BPM (%u)", mlr_clock_bpm);
+	key(15, Y, false); idle(0.1);
+	check(mlr_clock_on, "a hold that set the tempo doesn't stop the clock");
+	pulse_edges(0, 3.0, &p1);
+	check(p1 >= 6 && p1 <= 8, "140 BPM: about 7 pulses in 3 s (%d)", p1);
+	knob_main(2200);
+	check(mlr_master_level_raw == m0, "released: master waits for the knob (%u)", mlr_master_level_raw);
+	mlr_scene_save_start(); idle(1.5);
+	mlr_clock_bpm = 90; mlr_clock_on = 0;
+	mlr_scene_load(); idle(0.1);
+	check(mlr_clock_on && mlr_clock_bpm == 140, "scene keeps the clock (%u, %u)", mlr_clock_on, mlr_clock_bpm);
+	tap(15, Y); idle(0.05);
+	check(!mlr_clock_on, "tap: clock off");
+	pulse_edges(0, 1.0, &p1);
+	check(p1 == 0, "off: no clock pulses (%d)", p1);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { fprintf(stderr, "usage: card <scenario>\n"); return 1; }
@@ -1189,6 +1251,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "quality_rig")) quality_rig();
 	else if (!strcmp(s, "knob_pickup")) knob_pickup();
 	else if (!strcmp(s, "takes_mono")) takes_mono();
+	else if (!strcmp(s, "clock_out")) clock_out();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

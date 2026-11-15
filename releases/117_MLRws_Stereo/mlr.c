@@ -64,6 +64,8 @@ volatile uint8_t mlr_monitor_mode = MLR_MON_DEFAULT;
 volatile uint8_t mlr_rec_flow = MLR_REC_FLOW_DIRECT;
 volatile uint8_t mlr_input_mode = MLR_INPUT_STEREO;
 volatile uint8_t mlr_take_mono = MLR_TAKE_STEREO;
+volatile uint8_t mlr_clock_on = 0;
+volatile uint8_t mlr_clock_bpm = MLR_CLOCK_BPM_DEFAULT;
 uint8_t mlr_lane_pan_pending[MLR_NUM_TRACKS];
 volatile uint8_t mlr_rec_overdub = MLR_REC_REPLACE;
 volatile uint16_t mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
@@ -1744,6 +1746,8 @@ void MLR_COLD_FUNC mlr_init(void)
 	mlr_rec_flow = MLR_REC_FLOW_DIRECT;
 	mlr_input_mode = MLR_INPUT_STEREO;
 	mlr_take_mono = MLR_TAKE_STEREO;
+	mlr_clock_on = 0;
+	mlr_clock_bpm = MLR_CLOCK_BPM_DEFAULT;
 	mlr_rec_overdub = MLR_REC_REPLACE;
 	mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
 	mlr_od_track = -1;
@@ -4291,6 +4295,8 @@ void mlr_recall_clear(int slot)
  *          (exact levels, Q8; older scenes keep the slots' levels)  (13 bytes)
  *   [...]  take_version (uint8_t) + mlr_take_mono (uint8_t)            (2 bytes)
  *          (older scenes load as stereo takes)
+ *   [...]  clock_version (uint8_t) + mlr_clock_on + mlr_clock_bpm      (3 bytes)
+ *          (older scenes: clock off, 120 BPM)
  *   [end]  uint32_t CRC32 (over everything from offset 0 to here)
  *
  * Loaders gate every trailing versioned block (groups onwards) on
@@ -4349,6 +4355,7 @@ enum {
 	MLR_SCENE_INPUT_BYTES = 2,
 	MLR_SCENE_VOLF_BYTES = 1 + 2 * MLR_NUM_TRACKS,
 	MLR_SCENE_TAKE_BYTES = 2,
+	MLR_SCENE_CLOCK_BYTES = 3,
 	MLR_SCENE_CRC_BYTES = 4,
 	MLR_SCENE_MAX_SERIALIZED_BYTES =
 		MLR_SCENE_HEADER_BYTES +
@@ -4371,6 +4378,7 @@ enum {
 		MLR_SCENE_INPUT_BYTES +
 		MLR_SCENE_VOLF_BYTES +
 		MLR_SCENE_TAKE_BYTES +
+		MLR_SCENE_CLOCK_BYTES +
 		MLR_SCENE_CRC_BYTES,
 	MLR_SCENE_STAGING_BYTES =
 		((MLR_SCENE_MAX_SERIALIZED_BYTES + MLR_PAGE_SIZE - 1) / MLR_PAGE_SIZE) * MLR_PAGE_SIZE
@@ -4540,6 +4548,11 @@ static uint32_t __attribute__((noinline)) MLR_COLD_FUNC scene_serialize(void)
 	/* mono / stereo takes (appended at v1; follows the exact levels) */
 	scene_blob[pos++] = 1;  /* take version */
 	scene_blob[pos++] = mlr_take_mono;
+
+	/* clock (appended at v1; follows the takes) */
+	scene_blob[pos++] = 1;  /* clock version */
+	scene_blob[pos++] = mlr_clock_on;
+	scene_blob[pos++] = mlr_clock_bpm;
 
 	/* write data_len */
 	uint32_t data_len = pos - 8;
@@ -4820,6 +4833,17 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 														(void)take_version;
 														mlr_take_mono = (flash[pos++] == MLR_TAKE_MONO)
 															? MLR_TAKE_MONO : MLR_TAKE_STEREO;
+
+														/* clock (follows the takes); older
+														 * scenes: off, 120 BPM */
+														if (pos + 3 <= end) {
+															uint8_t clock_version = flash[pos++];
+															(void)clock_version;
+															mlr_clock_on = flash[pos++] ? 1u : 0u;
+															uint8_t bpm = flash[pos++];
+															mlr_clock_bpm = (bpm < MLR_CLOCK_BPM_MIN || bpm > MLR_CLOCK_BPM_MAX)
+																? (uint8_t)MLR_CLOCK_BPM_DEFAULT : bpm;
+														}
 													}
 												}
 											}

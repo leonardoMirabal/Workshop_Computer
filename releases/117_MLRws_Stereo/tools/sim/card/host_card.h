@@ -40,6 +40,7 @@ public:
 		int16_t cv[2] = { 0, 0 };
 		bool    pulse[2] = { false, false };
 		bool    connected[6] = { false, false, false, false, false, false };
+		bool    pulseOut[2] = { false, false };  /* last levels written */
 	};
 	SimInputs sim;
 	int16_t sim_out[2] = { 0, 0 };
@@ -80,9 +81,9 @@ protected:
 	void CVOut2(int16_t) {}
 	void CVOut1MIDINote(uint8_t) {}
 	void CVOut2MIDINote(uint8_t) {}
-	void PulseOut(int, bool) {}
-	void PulseOut1(bool) {}
-	void PulseOut2(bool) {}
+	void PulseOut(int i, bool v) { sim.pulseOut[i ? 1 : 0] = v; }
+	void PulseOut1(bool v) { sim.pulseOut[0] = v; }
+	void PulseOut2(bool v) { sim.pulseOut[1] = v; }
 	int16_t AudioIn(int i) { return sim.audio[i ? 1 : 0]; }
 	int16_t AudioIn1() { return sim.audio[0]; }
 	int16_t AudioIn2() { return sim.audio[1]; }
