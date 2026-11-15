@@ -3897,7 +3897,8 @@ void mlr_recall_clear(int slot)
  *   [...]  settings_version (uint8_t) + mlr_rot_range_pct (uint8_t)    (2 bytes)
  *   [...]  pan_version (uint8_t) + int8_t pan[MLR_NUM_TRACKS]          (7 bytes)
  *   [...]  lpf_version (uint8_t) + uint8_t lpf_slot[MLR_NUM_TRACKS]    (7 bytes)
- *          (v2: 600 Hz..8 kHz slots; v1 250 Hz..4 kHz slots are shifted)
+ *          (v3: 100 Hz..5 kHz slots; v2 600 Hz..8 kHz and v1 250 Hz..4 kHz
+ *          slots move to the nearest, patterns' and recalls' events too)
  *   [...]  cv2_version (uint8_t) + mlr_cv2_mode (uint8_t)              (2 bytes)
  *   [...]  cvt_version (uint8_t) + mlr_cv1_target + mlr_cv2_target    (3 bytes)
  *          (v2: track masks; v1: 0 = last touched, 1..6 = one track)
@@ -3912,6 +3913,21 @@ void mlr_recall_clear(int slot)
  * Loaders gate every trailing versioned block (groups onwards) on
  * data_len, so older scenes without them remain compatible.
  */
+
+/* A saved low-pass slot from an older scene, as the nearest current slot
+ * (100 Hz, 400 Hz, 1.5 kHz, 5 kHz, open). v2 (1.3.0 to Mono 1.3.3):
+ * 600 Hz, 1.5 kHz, 4 kHz, 8 kHz, open; v1: 250 Hz, 600 Hz, 1.5 kHz, 4 kHz,
+ * open. */
+static int lpf_slot_migrate(uint8_t version, int s)
+{
+	static const uint8_t v1[MLR_LPF_SLOTS] = { 1, 1, 2, 3, MLR_LPF_OPEN };
+	static const uint8_t v2[MLR_LPF_SLOTS] = { 1, 2, 3, MLR_LPF_OPEN, MLR_LPF_OPEN };
+	if (s < 0) s = 0;
+	if (s > MLR_LPF_OPEN) s = MLR_LPF_OPEN;
+	if (version < 2) return v1[s];
+	if (version < 3) return v2[s];
+	return s;
+}
 
 /* Simple CRC32 (no table — small code size, only runs on save/load) */
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint32_t len)
@@ -4084,7 +4100,7 @@ static uint32_t scene_serialize(void)
 		scene_blob[pos++] = (uint8_t)mlr_tracks[t].pan;
 
 	/* per-track low-pass slot (appended at v1; follows pan) */
-	scene_blob[pos++] = 2;  /* lpf version: 2 = 600 Hz .. 8 kHz slots */
+	scene_blob[pos++] = 3;  /* lpf version: 3 = 100 Hz .. 5 kHz slots (3-pole) */
 	for (int t = 0; t < MLR_NUM_TRACKS; t++)
 		scene_blob[pos++] = mlr_tracks[t].lpf_slot;
 
@@ -4282,15 +4298,22 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 						mlr_set_pan(t, (int8_t)flash[pos++]);
 
 					/* per-track low-pass (follows pan); older scenes keep the
-					 * default. v1 slots were 250/600/1.5k/4k/open: shift them
-					 * onto 600/1.5k/4k, and open becomes the 8 kHz default. */
+					 * default. Older slots move to the nearest current cutoff
+					 * (lpf_slot_migrate), in the tracks and in the patterns'
+					 * and recalls' filter events. */
 					if (pos + 1 + MLR_NUM_TRACKS <= end) {
 						uint8_t lpf_version = flash[pos++];
-						for (int t = 0; t < MLR_NUM_TRACKS; t++) {
-							int s = flash[pos++];
-							if (lpf_version < 2)
-								s = (s >= MLR_LPF_OPEN) ? MLR_LPF_DEFAULT : (s > 0 ? s - 1 : 0);
-							mlr_set_lpf(t, s);
+						for (int t = 0; t < MLR_NUM_TRACKS; t++)
+							mlr_set_lpf(t, lpf_slot_migrate(lpf_version, flash[pos++]));
+						if (lpf_version < 3) {
+							for (int p = 0; p < MLR_NUM_PATTERNS; p++)
+								for (int i = 0; i < mlr_patterns[p].count; i++)
+									if (mlr_patterns[p].events[i].type == MLR_EVT_LPF)
+										mlr_patterns[p].events[i].param_a = (int8_t)lpf_slot_migrate(lpf_version, mlr_patterns[p].events[i].param_a);
+							for (int r = 0; r < MLR_NUM_RECALLS; r++)
+								for (int i = 0; i < mlr_recalls[r].count; i++)
+									if (mlr_recalls[r].events[i].type == MLR_EVT_LPF)
+										mlr_recalls[r].events[i].param_a = (int8_t)lpf_slot_migrate(lpf_version, mlr_recalls[r].events[i].param_a);
 						}
 
 						/* CV In 2 mode (follows lpf); older scenes default to filter */

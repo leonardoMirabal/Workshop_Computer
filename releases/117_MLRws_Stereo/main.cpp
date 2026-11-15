@@ -3985,10 +3985,14 @@ private:
 		if (!main_knob_attached_) {
 			int d = knob - value;
 			int8_t side = d > 0 ? 1 : (d < 0 ? -1 : 0);
-			if ((d < 0 ? -d : d) <= KNOB_PICKUP_WINDOW || (main_knob_side_ && side != main_knob_side_)) {
+			bool crossed = main_knob_side_ && side != main_knob_side_;
+			if ((d < 0 ? -d : d) <= KNOB_PICKUP_WINDOW || crossed) {
 				main_knob_attached_ = true;
 				main_knob_wrote_ = value;
-				main_knob_last_raw_ = -1;  /* take the knob's reading now */
+				/* crossing it is a move: take the knob's reading now. A knob
+				 * already resting at it writes nothing until it really moves,
+				 * so a reverse tap there stays a tap. */
+				main_knob_last_raw_ = crossed ? -1 : knob;
 			} else {
 				main_knob_side_ = side;
 			}
@@ -3999,18 +4003,21 @@ private:
 		if (moved < 0) moved = -moved;
 		if (main_knob_attached_ && moved > (filter ? KNOB_FILTER_DEADBAND : 0)) {
 			if (filter) {
-				uint8_t slot0 = mlr_tracks[first].lpf_slot;
+				uint8_t slot0[MLR_NUM_TRACKS];
+				for (int t = 0; t < MLR_NUM_TRACKS; t++) slot0[t] = mlr_tracks[t].lpf_slot;
 				uint32_t pos = (((uint32_t)knob * ((uint32_t)MLR_LPF_OPEN << 12)) / 4095u) << 8;  /* 0 .. MLR_LPF_OPEN << 20 */
 				mlr_set_lpf_pos_mask(fmask, pos);
 				main_knob_wrote_ = lpf_pos_to_knob(mlr_tracks[first].lpf_target);
 				lpf_edited_mask_ |= fmask;  /* the hold set a cutoff: no reverse toggle */
-				/* saves and patterns keep the nearest key */
-				if (mlr_tracks[first].lpf_slot != slot0) {
-					for (int t = 0; t < MLR_NUM_TRACKS; t++)
-						if (fmask & (1u << t))
-							dispatch_event(MLR_EVT_LPF, (uint8_t)t, (int8_t)mlr_tracks[t].lpf_slot, 0);
-					note_settings_changed();
+				/* saves and patterns keep the nearest key (each held row:
+				 * the knob can move rows that sat at other cutoffs) */
+				bool changed = false;
+				for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+					if (!(fmask & (1u << t)) || mlr_tracks[t].lpf_slot == slot0[t]) continue;
+					dispatch_event(MLR_EVT_LPF, (uint8_t)t, (int8_t)mlr_tracks[t].lpf_slot, 0);
+					changed = true;
 				}
+				if (changed) note_settings_changed();
 			} else {
 				mlr_master_level_raw = (uint16_t)knob;
 				main_knob_wrote_ = knob;

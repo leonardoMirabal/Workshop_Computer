@@ -471,9 +471,17 @@ static void knob_pickup()
 	knob_main(2100);
 	kcheck("knob away from it: no jump", mlr_master_level_raw == 0);
 	knob_main(30);
-	kcheck("knob reaches it: picked up", mlr_master_level_raw == 30);
+	kcheck("knob comes within the window: picked up, nothing written yet", mlr_master_level_raw == 0);
 	knob_main(500);
 	kcheck("then follows", mlr_master_level_raw == 500);
+	knob_main(4095);
+	uint16_t m0 = mlr_master_level_raw;
+	tap(7, 1, 0.1); idle(0.1);
+	kcheck("reverse tap with the knob at the cutoff toggles reverse", mlr_get_reverse(0) && tr->lpf_target == open && mlr_master_level_raw == m0);
+	tap(7, 1, 0.1); idle(0.1);
+	kcheck("and back", !mlr_get_reverse(0));
+	knob_main(500);
+	kcheck("master follows again", mlr_master_level_raw == 500);
 	key(7, 1, true); idle(0.1);
 	knob_main(1000);
 	kcheck("held, knob away from the cutoff: nothing moves", tr->lpf_target == open && mlr_master_level_raw == 500);
@@ -494,6 +502,11 @@ static void knob_pickup()
 	knob_main(3000);
 	kcheck("knob crosses it: follows", tr->lpf_target == (3000u * 16384u / 4095u) << 8);
 	key(7, 1, false); idle(0.1);
+	mlr_set_lpf(1, 0); idle(0.1);
+	key(7, 1, true); idle(0.05); key(7, 2, true); idle(0.1);
+	knob_main(2048);
+	kcheck("two rows held: both follow the knob", mlr_tracks[1].lpf_slot == 2 && tr->lpf_slot == 2);
+	key(7, 1, false); idle(0.05); key(7, 2, false); idle(0.1);
 }
 
 int main(int argc, char **argv)

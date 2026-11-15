@@ -1019,12 +1019,23 @@ static void knob_pickup()
 	knob_main(2100);
 	check(mlr_master_level_raw == 0, "knob away from it: no jump (%u)", mlr_master_level_raw);
 	knob_main(30);
-	check(mlr_master_level_raw == 30, "knob reaches it: picked up (%u)", mlr_master_level_raw);
+	check(mlr_master_level_raw == 0, "knob comes within the window: picked up, nothing written yet (%u)", mlr_master_level_raw);
 	knob_main(500);
 	check(mlr_master_level_raw == 500, "then follows (%u)", mlr_master_level_raw);
 
 	mlr_track_t *tr = &mlr_tracks[0];
 	uint32_t open = (uint32_t)MLR_LPF_OPEN << 20;
+	/* a reverse tap with the knob resting at the cutoff (open, knob right)
+	 * is still a tap, and leaves the cutoff and the master alone */
+	knob_main(4095);
+	uint16_t m0 = mlr_master_level_raw;
+	tap(7, 1, 0.1); idle(0.1);
+	check(mlr_get_reverse(0) && tr->lpf_target == open && mlr_master_level_raw == m0,
+	      "reverse tap with the knob at the cutoff toggles reverse (rev %d, lpf %u)", mlr_get_reverse(0), tr->lpf_target >> 12);
+	tap(7, 1, 0.1); idle(0.1);
+	check(!mlr_get_reverse(0), "and back");
+	knob_main(500);
+	check(mlr_master_level_raw == 500, "master follows again (%u)", mlr_master_level_raw);
 	key(7, 1, true); idle(0.1);     /* hold track 1's reverse key */
 	knob_main(1000);
 	check(tr->lpf_target == open && mlr_master_level_raw == 500,
@@ -1050,6 +1061,13 @@ static void knob_pickup()
 	knob_main(3000);
 	check(tr->lpf_target == 3000u * 16384u / 4095u << 8, "knob crosses it: follows (lpf %u)", tr->lpf_target >> 12);
 	key(7, 1, false); idle(0.1);
+	/* two rows held, the second at another cutoff: the knob moves both */
+	mlr_set_lpf(1, 0); idle(0.1);
+	key(7, 1, true); idle(0.05); key(7, 2, true); idle(0.1);
+	knob_main(2048);
+	check(mlr_tracks[1].lpf_slot == 2 && tr->lpf_slot == 2, "two rows held: both follow the knob (slots %u %u)",
+	      tr->lpf_slot, mlr_tracks[1].lpf_slot);
+	key(7, 1, false); idle(0.05); key(7, 2, false); idle(0.1);
 	knob_main(3100);
 	check(mlr_master_level_raw == 700, "master still waits for the knob (%u)", mlr_master_level_raw);
 }

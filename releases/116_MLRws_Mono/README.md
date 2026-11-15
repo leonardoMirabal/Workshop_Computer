@@ -38,7 +38,7 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 Fixes for a grid plugged straight into the Computer, and the filter of
 MLRws Stereo 2.0. Tracks and settings from 1.3.x carry over.
 
-- **Filter:** a 3-pole ladder (−18 dB/octave, was 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (was 600 Hz to 8 kHz), so the darkest slot nearly closes the track. New tracks and the 5-second DELETE reset start open (was 8 kHz); a saved filter keeps its key, which now has the new cutoff. The cutoff glides 50 ms per key (was 500 ms).
+- **Filter:** a 3-pole ladder (−18 dB/octave, was 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (was 600 Hz to 8 kHz), so the darkest slot nearly closes the track. New tracks and the 5-second DELETE reset start open (was 8 kHz). Saved filters, and the filter steps in saved patterns and recalls, move to the nearest new cutoff (8 kHz becomes open, 4 kHz 5 kHz, 600 Hz 400 Hz). The cutoff glides 50 ms per key (was 500 ms).
 - **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value.
 
 - **A grid plugged straight into the Computer no longer freezes.** In grid
@@ -136,7 +136,7 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 - Settings save themselves to the card a few seconds after you change them.
 - Fixes for 2021-era grids.
 - Per-track pan. Hold both arm keys on a REC page row to place a track anywhere between Audio Out 1 and 2, or tap the other side's arm key to hop a hard-panned track across. Pan moves glide.
-- Per-track low-pass filter, a 4-pole ladder in the Moog style. Hold a track's reverse key and use the mixer keys to pick the cutoff. It glides too, and you can hold several rows at once.
+- Per-track low-pass filter, a 4-pole ladder in the Moog style (1.3.4: 3-pole). Hold a track's reverse key and use the mixer keys to pick the cutoff. It glides too, and you can hold several rows at once.
 - CV In 1 offsets pan and CV In 2 sets the filter cutoff (or rotates the whole recording, if you prefer). Each one can follow the last track you touched or any set of tracks you choose.
 - Gridless mode plays every track with the pan and filter you last set on the grid.
 - The sample manager gets pan and filter controls, previews them, and has a new settings box for the CV inputs.
