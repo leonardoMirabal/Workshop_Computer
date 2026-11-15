@@ -229,6 +229,7 @@ static inline uint8_t mlr_channel_clamp(uint8_t ch)
 #define MLR_EVT_CUT_RELEASE  20   /* CUT key release for CV/pulse gate playback only */
 #define MLR_EVT_PAN          21   /* per-track pan: param_a = -MLR_PAN_STEPS..+MLR_PAN_STEPS */
 #define MLR_EVT_LPF          22   /* per-track low-pass: param_a = 0..MLR_LPF_SLOTS-1 */
+#define MLR_EVT_VOLUME_FINE  23   /* per-track exact level (Knob Main): Q8 = (uint8)param_a | (uint8)param_b << 8 */
 
 /* Per-track 3-pole (-18 dB/oct) ladder low-pass, Moog style with a little
  * fixed resonance (feedback k = 1, ~+0.7 dB peak at every setting) (grid
@@ -254,6 +255,7 @@ static inline uint8_t mlr_channel_clamp(uint8_t ch)
 
 /* Volume slots: 5 levels (cols 2–6 on REC page). Slot 1 = unity. */
 #define MLR_NUM_VOL_SLOTS      5
+#define MLR_VOL_FRAC_MAX       362  /* +3 dB, the loudest slot (Q8, 256 = unity) */
 
 /* Pattern states */
 #define MLR_PAT_IDLE           0
@@ -567,6 +569,13 @@ extern volatile uint8_t mlr_rec_flow;
 #define MLR_INPUT_STEREO       0u
 #define MLR_INPUT_DUAL_MONO    1u
 extern volatile uint8_t mlr_input_mode;
+/* Stereo mode, 16-wide (row 0 col 13): new takes with both inputs plugged
+ * (or neither) record In 1 + In 2 summed as one mono channel, played
+ * centred, twice the length of a stereo take. One plugged input is a mono
+ * take from it either way. Saved; overdubs keep the track's channels. */
+#define MLR_TAKE_STEREO        0u
+#define MLR_TAKE_MONO          1u
+extern volatile uint8_t mlr_take_mono;
 /* Dual mono, per track: a lane (arm key) picked on the track's audio; its
  * next overdub moves it to that lane's side. Any pan set clears it. A byte
  * per track, not a bitmask both cores read-modify-write: core 1's copy sets
@@ -781,6 +790,8 @@ void     mlr_set_speed_frac_nondeclick(int track, uint16_t speed_frac); /* fixed
 void     mlr_set_reverse(int track, bool reverse);
 bool     mlr_get_reverse(int track);  /* direction once a pending change has landed */
 void     mlr_set_volume(int track, int slot);
+void     mlr_set_volume_frac(int track, uint16_t frac);  /* exact level, Q8 0..MLR_VOL_FRAC_MAX */
+uint16_t mlr_volume_slot_frac(int slot);                 /* a slot's level, Q8 */
 void     mlr_set_pan(int track, int pan);
 void     mlr_set_pan_cv(int track, int offset_q8);  /* CV offset on top of the base pan */
 void     mlr_set_lpf(int track, int slot);

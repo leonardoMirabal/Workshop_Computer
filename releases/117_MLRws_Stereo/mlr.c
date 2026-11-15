@@ -63,6 +63,7 @@ volatile uint8_t mlr_cv2_target = MLR_CV_TARGET_LAST;
 volatile uint8_t mlr_monitor_mode = MLR_MON_DEFAULT;
 volatile uint8_t mlr_rec_flow = MLR_REC_FLOW_DIRECT;
 volatile uint8_t mlr_input_mode = MLR_INPUT_STEREO;
+volatile uint8_t mlr_take_mono = MLR_TAKE_STEREO;
 uint8_t mlr_lane_pan_pending[MLR_NUM_TRACKS];
 volatile uint8_t mlr_rec_overdub = MLR_REC_REPLACE;
 volatile uint16_t mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
@@ -1742,6 +1743,7 @@ void MLR_COLD_FUNC mlr_init(void)
 	mlr_monitor_mode = MLR_MON_DEFAULT;
 	mlr_rec_flow = MLR_REC_FLOW_DIRECT;
 	mlr_input_mode = MLR_INPUT_STEREO;
+	mlr_take_mono = MLR_TAKE_STEREO;
 	mlr_rec_overdub = MLR_REC_REPLACE;
 	mlr_dub_q8 = MLR_DUB_DEFAULT_Q8;
 	mlr_od_track = -1;
@@ -3359,6 +3361,33 @@ void __not_in_flash_func(mlr_set_volume)(int track, int slot)
 		tr->volume_frac = tr->volume_target;
 }
 
+uint16_t __not_in_flash_func(mlr_volume_slot_frac)(int slot)
+{
+	if (slot < 0) slot = 0;
+	return volume_slot_to_frac((uint8_t)slot);
+}
+
+/* Knob Main on a held balance key: any level from silent to +3 dB. The
+ * nearest slot (halfway in dB between two slots) is what the mixer keys
+ * show. */
+void __not_in_flash_func(mlr_set_volume_frac)(int track, uint16_t frac)
+{
+	if (track < 0 || track >= MLR_NUM_TRACKS) return;
+	if (frac > MLR_VOL_FRAC_MAX) frac = MLR_VOL_FRAC_MAX;
+	mlr_track_t *tr = &mlr_tracks[track];
+	tr->volume_slot = frac >= 304u ? 0 : frac >= 181u ? 1 : frac >= 90u ? 2 : frac >= 32u ? 3 : 4;
+	tr->volume_target = frac;
+	if (!tr->playing)
+		tr->volume_frac = tr->volume_target;
+}
+
+/* A recall or pattern event for a level between slots (none for a slot's
+ * own level: the slot event already says it). */
+static inline bool volume_is_fine(const mlr_track_t *tr)
+{
+	return tr->volume_target != volume_slot_to_frac(tr->volume_slot);
+}
+
 void __not_in_flash_func(mlr_get_loop_cols)(int track, int *col_start, int *col_end)
 {
 	if (track < 0 || track >= MLR_NUM_TRACKS) { *col_start = -1; *col_end = -1; return; }
@@ -3577,6 +3606,9 @@ static void __not_in_flash_func(event_exec)(const mlr_event_t *e)
 		break;
 	case MLR_EVT_VOLUME:
 		mlr_set_volume(e->track, e->param_a);
+		break;
+	case MLR_EVT_VOLUME_FINE:
+		mlr_set_volume_frac(e->track, (uint16_t)((uint8_t)e->param_a | ((uint8_t)e->param_b << 8)));
 		break;
 	case MLR_EVT_GROUP_VOLUME:
 		/* legacy event — group-broadcast removed; apply to single track. */
@@ -3917,6 +3949,14 @@ static void snapshot_into(mlr_recall_t *r)
 			r->events[r->count].timestamp_ms = 0;
 			r->count++;
 		}
+		if (volume_is_fine(tr) && r->count < MLR_PATTERN_MAX_EVENTS) {
+			r->events[r->count].type = MLR_EVT_VOLUME_FINE;
+			r->events[r->count].track = (uint8_t)t;
+			r->events[r->count].param_a = (int8_t)(tr->volume_target & 0xFFu);
+			r->events[r->count].param_b = (int8_t)(tr->volume_target >> 8);
+			r->events[r->count].timestamp_ms = 0;
+			r->count++;
+		}
 
 		/* loop (or clear loop) */
 		if (r->count < MLR_PATTERN_MAX_EVENTS) {
@@ -4096,6 +4136,12 @@ void __not_in_flash_func(mlr_recall_task)(void)
 				case 4:
 					emitted = recall_snapshot_add(MLR_EVT_VOLUME, recall_snapshot_track,
 						(int8_t)tr->volume_slot, 0);
+					recall_snapshot_track_step = 44;
+					break;
+				case 44:
+					if (volume_is_fine(tr))
+						emitted = recall_snapshot_add(MLR_EVT_VOLUME_FINE, recall_snapshot_track,
+							(int8_t)(tr->volume_target & 0xFFu), (int8_t)(tr->volume_target >> 8));
 					recall_snapshot_track_step = 5;
 					break;
 				case 5:
@@ -4241,6 +4287,10 @@ void mlr_recall_clear(int slot)
  *          + mlr_dub_q8 (uint16_t LE, 0..256)                          (4 bytes)
  *   [...]  in_version (uint8_t) + mlr_input_mode (uint8_t)             (2 bytes)
  *          (older scenes load as Stereo)
+ *   [...]  volf_version (uint8_t) + uint16_t LE volume_target[MLR_NUM_TRACKS]
+ *          (exact levels, Q8; older scenes keep the slots' levels)  (13 bytes)
+ *   [...]  take_version (uint8_t) + mlr_take_mono (uint8_t)            (2 bytes)
+ *          (older scenes load as stereo takes)
  *   [end]  uint32_t CRC32 (over everything from offset 0 to here)
  *
  * Loaders gate every trailing versioned block (groups onwards) on
@@ -4297,6 +4347,8 @@ enum {
 	MLR_SCENE_FLOW_BYTES = 2,
 	MLR_SCENE_OD_BYTES = 4,
 	MLR_SCENE_INPUT_BYTES = 2,
+	MLR_SCENE_VOLF_BYTES = 1 + 2 * MLR_NUM_TRACKS,
+	MLR_SCENE_TAKE_BYTES = 2,
 	MLR_SCENE_CRC_BYTES = 4,
 	MLR_SCENE_MAX_SERIALIZED_BYTES =
 		MLR_SCENE_HEADER_BYTES +
@@ -4317,6 +4369,8 @@ enum {
 		MLR_SCENE_FLOW_BYTES +
 		MLR_SCENE_OD_BYTES +
 		MLR_SCENE_INPUT_BYTES +
+		MLR_SCENE_VOLF_BYTES +
+		MLR_SCENE_TAKE_BYTES +
 		MLR_SCENE_CRC_BYTES,
 	MLR_SCENE_STAGING_BYTES =
 		((MLR_SCENE_MAX_SERIALIZED_BYTES + MLR_PAGE_SIZE - 1) / MLR_PAGE_SIZE) * MLR_PAGE_SIZE
@@ -4475,6 +4529,17 @@ static uint32_t __attribute__((noinline)) MLR_COLD_FUNC scene_serialize(void)
 	/* input mode (appended at v1; follows od) */
 	scene_blob[pos++] = 1;  /* in version */
 	scene_blob[pos++] = mlr_input_mode;
+
+	/* exact track levels (appended at v1; follows input mode) */
+	scene_blob[pos++] = 1;  /* volf version */
+	for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+		scene_blob[pos++] = (uint8_t)(mlr_tracks[t].volume_target & 0xFFu);
+		scene_blob[pos++] = (uint8_t)(mlr_tracks[t].volume_target >> 8);
+	}
+
+	/* mono / stereo takes (appended at v1; follows the exact levels) */
+	scene_blob[pos++] = 1;  /* take version */
+	scene_blob[pos++] = mlr_take_mono;
 
 	/* write data_len */
 	uint32_t data_len = pos - 8;
@@ -4739,6 +4804,24 @@ void MLR_COLD_FUNC mlr_scene_load(void)
 												(void)in_version;
 												mlr_input_mode = (flash[pos++] == MLR_INPUT_DUAL_MONO)
 													? MLR_INPUT_DUAL_MONO : MLR_INPUT_STEREO;
+
+												/* exact track levels (follow input mode);
+												 * older scenes keep the slots' levels */
+												if (pos + 1 + 2 * MLR_NUM_TRACKS <= end) {
+													uint8_t volf_version = flash[pos++];
+													(void)volf_version;
+													for (int t = 0; t < MLR_NUM_TRACKS; t++, pos += 2)
+														mlr_set_volume_frac(t, (uint16_t)(flash[pos] | (flash[pos + 1] << 8)));
+
+													/* mono / stereo takes (follow the exact
+													 * levels); older scenes: stereo */
+													if (pos + 2 <= end) {
+														uint8_t take_version = flash[pos++];
+														(void)take_version;
+														mlr_take_mono = (flash[pos++] == MLR_TAKE_MONO)
+															? MLR_TAKE_MONO : MLR_TAKE_STEREO;
+													}
+												}
 											}
 										}
 									}

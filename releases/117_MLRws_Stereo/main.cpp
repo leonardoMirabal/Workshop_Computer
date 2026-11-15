@@ -17,14 +17,17 @@
  *   Col 3     = record mode (lit = Overdub, dim = Replace; 16-wide only)
  *   Cols 4–7  = Pattern 1–4 (timed motion recorders)
  *   Cols 9–12 = Recall 1–4 (instant snapshot slots, 16-wide only)
+ *   Col 13    = new takes mono / stereo (lit = mono: In 1 + In 2 summed,
+ *               centred, twice the length; stereo mode, 16-wide only)
  *   Col 14    = ALT modifier
  *   Col 15    = input monitor on / off (lit = on; 16-wide only)
  *
  * Input mode (saved; swap it by holding the switch Down at power-up):
  *   Stereo (default): one arm key (col 0); on 16-wide, hold col 1 and
- *   press a mixer key to set the balance. A take records In 1 -> L and
- *   In 2 -> R, or is mono from the one input plugged when the track is
- *   armed. Dual mono: col 0 records In 1, col 1 records In 2 (16-wide;
+ *   press a mixer key to set the balance, or turn Knob Main to set the
+ *   row's level. A take records In 1 -> L and In 2 -> R, or is mono from
+ *   the one input plugged when the track is armed. Row 0 col 13 lit: takes
+ *   record In 1 + In 2 summed as mono (centred, twice the length). Dual mono: col 0 records In 1, col 1 records In 2 (16-wide;
  *   both keys for A+B), pan mode on both.
  *
  * Recording: hold col 0 (or col 1 on 16-wide in dual mono, to record
@@ -721,7 +724,8 @@ public:
 		mlr_master_level_raw = (uint16_t)KnobVal(Knob::Main);
 		main_knob_last_raw_ = (int)mlr_master_level_raw;
 		main_knob_wrote_ = (int)mlr_master_level_raw;
-		main_knob_filter_ = false;
+		main_knob_job_ = KNOB_JOB_MASTER;
+		main_knob_level_rows_ = 0;
 		main_knob_attached_ = true;
 		main_knob_master_ = (int)mlr_master_level_raw;
 
@@ -1397,6 +1401,15 @@ public:
 				note_settings_changed();
 				page_switched = true;
 			}
+			else if (col == 13 && !small_grid_ && stereo_input()) {
+				/* Takes: stereo <-> mono (In 1 + In 2 summed). Applies to the
+				 * next take, and to an armed track's coming one; a take in
+				 * progress carries on. No mlr_* event. */
+				mlr_take_mono = (mlr_take_mono == MLR_TAKE_MONO) ? MLR_TAKE_STEREO : MLR_TAKE_MONO;
+				if (arm_plan_track_ >= 0) plan_stereo_take(arm_plan_track_);
+				note_settings_changed();
+				page_switched = true;
+			}
 			else if (col == 3 && !small_grid_) {
 				/* Record mode: Replace <-> Overdub (16-wide; on 8x8 col 3 is
 				 * Pattern 1). Applies to the next take; one in progress carries
@@ -1884,8 +1897,9 @@ private:
 	int        main_knob_wrote_ = -1;      /* the value as last seen or set, knob scale */
 	int8_t     main_knob_side_ = 0;        /* detached: which side of the value the knob is on */
 	bool       main_knob_attached_ = false;
-	bool       main_knob_filter_ = false;  /* reverse keys held: the knob sets their cutoff */
-	bool       main_knob_hold_wrote_ = false;  /* this reverse hold's knob set a cutoff */
+	uint8_t    main_knob_job_ = 0;         /* KNOB_JOB_*: master, held rows' cutoff or level */
+	bool       main_knob_hold_wrote_ = false;  /* the knob set something during this hold */
+	uint8_t    main_knob_level_rows_ = 0;  /* rows whose level the knob set in this balance hold */
 	int        main_knob_master_ = -1;     /* the master level the knob last set */
 	uint32_t   main_knob_hot_ = 0;         /* samples since the knob last set the volume, counting down */
 	uint32_t   rec_start_lockout_samples_ = 0;
@@ -2504,7 +2518,7 @@ private:
 		}
 
 		/* Record-mode switch behavior: next switch-down starts recording. */
-		if (gl_record_mode_ && !gl_record_mode_wait_release_ && !gl_recording_active_ && !mlr_flushing && mlr_take_ready(stereo_input() && Connected(Input::Audio1) && Connected(Input::Audio2) ? 2u : 1u) && rec_start_lockout_samples_ == 0 && gl_switch_down_rise_pending_) {
+		if (gl_record_mode_ && !gl_record_mode_wait_release_ && !gl_recording_active_ && !mlr_flushing && mlr_take_ready(stereo_input() && mlr_take_mono != MLR_TAKE_MONO && Connected(Input::Audio1) && Connected(Input::Audio2) ? 2u : 1u) && rec_start_lockout_samples_ == 0 && gl_switch_down_rise_pending_) {
 			gl_switch_down_rise_pending_ = false;
 			if (gl_active_track_ >= 0 && gl_active_track_ < MLR_NUM_TRACKS) {
 				gl_record_track_ = gl_active_track_;
@@ -2513,11 +2527,12 @@ private:
 				 * recorded_channel to match. With both plugged, record the
 				 * sum (A+B, dual mono). With neither, default to Audio In 1. */
 				/* In stereo mode (mlr_input_mode) with both plugged: a
-				 * stereo take, In 1 -> L and In 2 -> R. */
+				 * stereo take, In 1 -> L and In 2 -> R (mono takes on: the
+				 * sum, as in dual mono). */
 				bool a1 = Connected(Input::Audio1);
 				bool a2 = Connected(Input::Audio2);
 				uint8_t ch = (a1 && a2) ? MLR_CH_AB : (!a1 && a2) ? MLR_CH_B : MLR_CH_A;
-				if (a1 && a2 && stereo_input()) {
+				if (a1 && a2 && stereo_input() && mlr_take_mono != MLR_TAKE_MONO) {
 					mlr_tracks[gl_record_track_].recorded_channel = MLR_CH_A;
 					mlr_start_record_ch(gl_record_track_, 2);
 				} else {
@@ -3437,11 +3452,12 @@ private:
 
 	/* Channels a fresh take on `track` records now: 1 in dual mono; in
 	 * stereo mode the armed plan (plan_stereo_take), else 1 with exactly
-	 * one input plugged, 2 with both or neither. */
+	 * one input plugged or mono takes on, 2 with both or neither. */
 	uint32_t __attribute__((noinline)) __not_in_flash("take_channels") take_channels(int track)
 	{
 		if (!stereo_input()) return 1u;
 		if (arm_plan_track_ == track) return arm_plan_ch_;
+		if (mlr_take_mono == MLR_TAKE_MONO) return 1u;
 		return Connected(Input::Audio1) != Connected(Input::Audio2) ? 1u : 2u;
 	}
 
@@ -3500,13 +3516,16 @@ private:
 
 	/* Stereo mode: what a take on `track` records, decided when it is armed
 	 * and kept for the take: exactly one input plugged = a mono take from
-	 * it; both or neither = stereo. */
+	 * it; both or neither = stereo, or with mono takes on (row 0 col 13) a
+	 * mono take of In 1 + In 2 summed (A+B: centred, pan ignored). */
 	void plan_stereo_take(int track)
 	{
 		bool a1 = Connected(Input::Audio1);
 		bool a2 = Connected(Input::Audio2);
-		arm_plan_ch_ = (a1 != a2) ? 1u : 2u;
-		arm_plan_src_ = (!a1 && a2) ? (uint8_t)MLR_CH_B : (uint8_t)MLR_CH_A;
+		bool mono = mlr_take_mono == MLR_TAKE_MONO;
+		arm_plan_ch_ = (a1 != a2 || mono) ? 1u : 2u;
+		arm_plan_src_ = (a1 != a2) ? (a2 ? (uint8_t)MLR_CH_B : (uint8_t)MLR_CH_A)
+		              : mono ? (uint8_t)MLR_CH_AB : (uint8_t)MLR_CH_A;
 		arm_plan_track_ = (int8_t)track;
 	}
 
@@ -3949,13 +3968,16 @@ private:
 		lpf_hold_mask_ = mask;
 	}
 
-	/* Knob Main: the master volume, or, while reverse keys are held on the
-	 * REC page, those rows' cutoff (left = darkest, right = open, continuous;
-	 * not CV In 2's filter targets while it is plugged). Pickup: the knob
-	 * changes a value only once it has reached it (come within
-	 * KNOB_PICKUP_WINDOW or crossed it), so neither the volume nor the
-	 * cutoff ever jumps, also after the grid, a pattern or a recall moved it
-	 * or the knob was off doing the other job. */
+	/* Knob Main: the master volume; while reverse keys are held on the REC
+	 * page, those rows' cutoff (left = darkest, right = open, continuous;
+	 * not CV In 2's filter targets while it is plugged); while balance keys
+	 * are held (stereo, col 1), those rows' level (left = silent, right =
+	 * +3 dB, continuous). Pickup: the knob changes a value only once it has
+	 * reached it (come within KNOB_PICKUP_WINDOW or crossed it), so nothing
+	 * ever jumps, also after the grid, a pattern or a recall moved it or the
+	 * knob was off doing another job. */
+	enum { KNOB_JOB_MASTER, KNOB_JOB_FILTER, KNOB_JOB_LEVEL };
+
 	uint8_t knob_filter_mask()
 	{
 		uint8_t mask = lpf_hold_mask_;
@@ -3969,24 +3991,49 @@ private:
 		return (int)(((pos >> 8) * 4095u) / ((uint32_t)MLR_LPF_OPEN << 12));
 	}
 
+	static int level_to_knob(uint16_t frac)
+	{
+		return (int)(((uint32_t)frac * 4095u + MLR_VOL_FRAC_MAX / 2u) / MLR_VOL_FRAC_MAX);
+	}
+
+	/* The levels the knob set during a balance hold go into patterns once,
+	 * when the hold ends (a sweep would fill a pattern), and get saved. */
+	void __not_in_flash("knob_level_hold_done") knob_level_hold_done()
+	{
+		uint8_t rows = main_knob_level_rows_;
+		main_knob_level_rows_ = 0;
+		if (!rows) return;
+		for (int t = 0; t < MLR_NUM_TRACKS; t++) {
+			if (!(rows & (1u << t))) continue;
+			uint16_t frac = mlr_tracks[t].volume_target;
+			dispatch_event(MLR_EVT_VOLUME_FINE, (uint8_t)t, (int8_t)(frac & 0xFFu), (int8_t)(frac >> 8));
+		}
+		note_settings_changed();
+	}
+
 	void __not_in_flash("service_main_knob") service_main_knob()
 	{
 		int knob = KnobVal(Knob::Main);
 		if (main_knob_hot_) main_knob_hot_--;
 		/* any reverse key held: the filter job, even when CV In 2 owns all
-		 * the held rows (then the knob does nothing, and the volume stays) */
-		bool filter = lpf_hold_mask_ != 0;
-		uint8_t fmask = filter ? knob_filter_mask() : 0;
-		if (filter != main_knob_filter_) {  /* other job: pick its value up first */
-			main_knob_filter_ = filter;
+		 * the held rows (then the knob does nothing, and the volume stays);
+		 * else any balance key held: the level job */
+		uint8_t job = lpf_hold_mask_ ? KNOB_JOB_FILTER
+		            : bal_hold_mask_ ? KNOB_JOB_LEVEL : KNOB_JOB_MASTER;
+		bool hold = job != KNOB_JOB_MASTER;
+		uint8_t rows = job == KNOB_JOB_FILTER ? knob_filter_mask()
+		             : job == KNOB_JOB_LEVEL ? bal_hold_mask_ : 0;
+		if (job != main_knob_job_) {  /* other job: pick its value up first */
+			if (main_knob_job_ == KNOB_JOB_LEVEL) knob_level_hold_done();
+			main_knob_job_ = job;
 			main_knob_attached_ = false;
 			main_knob_side_ = 0;
-			if (filter) {
+			if (hold) {
 				main_knob_hold_wrote_ = false;
 			} else if (!main_knob_hold_wrote_ && (int)mlr_master_level_raw == main_knob_master_) {
-				/* back from a hold that set no cutoff, the volume untouched
+				/* back from a hold that set nothing, the volume untouched
 				 * meanwhile: the knob keeps it if it is still close (turned a
-				 * little during a reverse tap), with no fresh pickup */
+				 * little during a quick tap), with no fresh pickup */
 				int d = knob - main_knob_master_;
 				if ((d < 0 ? -d : d) <= KNOB_REATTACH_WINDOW) {
 					main_knob_attached_ = true;
@@ -3995,17 +4042,18 @@ private:
 				}
 			}
 		}
-		if (filter && !fmask) {  /* every held row follows CV In 2 */
+		if (hold && !rows) {  /* every held row follows CV In 2 */
 			main_knob_wrote_ = -1;
 			main_knob_last_raw_ = knob;
 			return;
 		}
 		int first = 0;
-		while (filter && !(fmask & (1u << first))) first++;
-		int value = filter ? lpf_pos_to_knob(mlr_tracks[first].lpf_target)
-		                   : (int)mlr_master_level_raw;
+		while (hold && !(rows & (1u << first))) first++;
+		int value = job == KNOB_JOB_FILTER ? lpf_pos_to_knob(mlr_tracks[first].lpf_target)
+		          : job == KNOB_JOB_LEVEL ? level_to_knob(mlr_tracks[first].volume_target)
+		          : (int)mlr_master_level_raw;
 		if (value != main_knob_wrote_) {
-			if (!filter && main_knob_attached_ && main_knob_hot_) {
+			if (!hold && main_knob_attached_ && main_knob_hot_) {
 				/* a pattern or recall master step while the knob is turning:
 				 * the knob keeps the volume (and sets it now) */
 				main_knob_last_raw_ = -1;
@@ -4033,28 +4081,35 @@ private:
 				main_knob_side_ = side;
 			}
 		}
-		/* the cutoff follows real moves only: ADC noise would keep re-solving
-		 * the filter and mark a reverse tap as a cutoff edit */
+		/* holds follow real moves only: ADC noise would keep re-solving the
+		 * filter and mark a reverse tap as a cutoff edit */
 		int moved = main_knob_last_raw_ < 0 ? 4095 : knob - main_knob_last_raw_;
 		if (moved < 0) moved = -moved;
-		if (main_knob_attached_ && moved > (filter ? KNOB_FILTER_DEADBAND : 0)) {
-			if (filter) {
+		if (main_knob_attached_ && moved > (hold ? KNOB_FILTER_DEADBAND : 0)) {
+			if (job == KNOB_JOB_FILTER) {
 				uint8_t slot0[MLR_NUM_TRACKS];
 				for (int t = 0; t < MLR_NUM_TRACKS; t++) slot0[t] = mlr_tracks[t].lpf_slot;
 				uint32_t pos = (((uint32_t)knob * ((uint32_t)MLR_LPF_OPEN << 12)) / 4095u) << 8;  /* 0 .. MLR_LPF_OPEN << 20 */
-				mlr_set_lpf_pos_mask(fmask, pos);
+				mlr_set_lpf_pos_mask(rows, pos);
 				main_knob_wrote_ = lpf_pos_to_knob(mlr_tracks[first].lpf_target);
 				main_knob_hold_wrote_ = true;
-				lpf_edited_mask_ |= fmask;  /* the hold set a cutoff: no reverse toggle */
+				lpf_edited_mask_ |= rows;  /* the hold set a cutoff: no reverse toggle */
 				/* saves and patterns keep the nearest key (each held row:
 				 * the knob can move rows that sat at other cutoffs) */
 				bool changed = false;
 				for (int t = 0; t < MLR_NUM_TRACKS; t++) {
-					if (!(fmask & (1u << t)) || mlr_tracks[t].lpf_slot == slot0[t]) continue;
+					if (!(rows & (1u << t)) || mlr_tracks[t].lpf_slot == slot0[t]) continue;
 					dispatch_event(MLR_EVT_LPF, (uint8_t)t, (int8_t)mlr_tracks[t].lpf_slot, 0);
 					changed = true;
 				}
 				if (changed) note_settings_changed();
+			} else if (job == KNOB_JOB_LEVEL) {
+				uint16_t frac = (uint16_t)(((uint32_t)knob * MLR_VOL_FRAC_MAX + 2047u) / 4095u);
+				for (int t = 0; t < MLR_NUM_TRACKS; t++)
+					if (rows & (1u << t)) mlr_set_volume_frac(t, frac);
+				main_knob_wrote_ = level_to_knob(mlr_tracks[first].volume_target);
+				main_knob_hold_wrote_ = true;
+				main_knob_level_rows_ |= rows;
 			} else {
 				mlr_master_level_raw = (uint16_t)knob;
 				main_knob_wrote_ = knob;
@@ -4064,7 +4119,7 @@ private:
 				note_master_level_changed();
 			}
 		}
-		if (!filter || main_knob_last_raw_ < 0 || moved > KNOB_FILTER_DEADBAND)
+		if (!hold || main_knob_last_raw_ < 0 || moved > KNOB_FILTER_DEADBAND)
 			main_knob_last_raw_ = knob;
 	}
 
@@ -4996,6 +5051,10 @@ private:
 		/* Record mode (16-wide): lit = Overdub, dim = Replace */
 		if (!small_grid_)
 			grid.frameLedUnchecked(3, 0, mlr_rec_overdub == MLR_REC_OVERDUB ? 12 : 3);
+
+		/* Takes key (16-wide, stereo mode): lit = mono, dim = stereo */
+		if (!small_grid_ && stereo_input())
+			grid.frameLedUnchecked(13, 0, mlr_take_mono == MLR_TAKE_MONO ? 12 : 3);
 
 		/* Monitor key (16-wide): lit = on, dim = off */
 		if (!small_grid_)

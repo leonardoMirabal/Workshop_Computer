@@ -6,7 +6,7 @@ Everything here works the same whether the grid is plugged straight into the Com
 
 ## Hardware in and out
 
-In grid mode the interface on the Computer itself is intentionally minimal. Tracks are stored as 12-bit PCM at 32 kHz, mono or stereo (see [Input mode](#input-mode-stereo-or-dual-mono)). A mono track can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2**, a stereo track has a [balance](#balance-stereo-mode) instead, and every track runs through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume, and the [filter](#filter) knob while you hold a reverse key.
+In grid mode the interface on the Computer itself is intentionally minimal. Tracks are stored as 12-bit PCM at 32 kHz, mono or stereo (see [Input mode](#input-mode-stereo-or-dual-mono)). A mono track can be [panned](#pan) anywhere between **Audio Out 1** and **Audio Out 2**, a stereo track has a [balance](#balance-stereo-mode) instead, and every track runs through its own [low-pass filter](#filter). **Knob X** is the input gain and the [monitor](#input-monitor) level. **Knob Main** is the master output volume, the [filter](#filter) knob while you hold a reverse key, and the track's level while you hold its [balance](#balance-stereo-mode) key.
 
 **Audio In 1 / Audio In 2** are the record sources. What a recording takes from them depends on the [input mode](#input-mode-stereo-or-dual-mono): in **stereo** mode (the default) Audio In 1 to the left and Audio In 2 to the right of a stereo track, in **dual mono** mode the input picked with the arm keys (see [Record arm and output](#record-arm-and-output)).
 
@@ -28,7 +28,7 @@ For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 trigger
 
 MLRws has two input modes. The mode is saved with your other settings, and **stereo** is the default.
 
-- **Stereo**: one arm key per track (col 0). On 16-wide grids col 1 is the track's [balance](#balance-stereo-mode) key. A recording makes a stereo track: Audio In 1 is its left channel and Audio In 2 its right, and it plays them on Audio Out 1 and Audio Out 2 (balance centred). With only one input plugged when you arm the track, the recording is mono from that input instead, at the centre. A stereo track holds half as much time as a mono one.
+- **Stereo**: one arm key per track (col 0). On 16-wide grids col 1 is the track's [balance](#balance-stereo-mode) key. A recording makes a stereo track: Audio In 1 is its left channel and Audio In 2 its right, and it plays them on Audio Out 1 and Audio Out 2 (balance centred). With only one input plugged when you arm the track, the recording is mono from that input instead, at the centre. A stereo track holds half as much time as a mono one. To record mono with both inputs plugged, turn on [mono takes](#takes-mono-or-stereo-stereo-mode) (row 0 col 13).
 - **Dual mono**: each recording is mono from one input, picked with the arm keys: on 16-wide grids col 0 records Audio In 1 and col 1 records Audio In 2 (both keys: the two summed, A+B). [Pan](#pan) works as in earlier versions, with pan mode on both arm keys.
 
 **Changing the mode**: hold the switch **Down** while the Computer powers up. The mode swaps and is saved, so later power-ups keep it. Power up with the switch in the middle to keep the saved mode.
@@ -79,6 +79,10 @@ The third key in the top row (col 2, on 16-wide and 8x8 grids) chooses how recor
 ### Record mode
 
 The fourth key in the top row (col 3, **16-wide grids only**) chooses what a recording does to a track that already has audio. **Dim = Replace**: the new recording replaces it (as in earlier versions), except in dual mono mode when you arm a mono track with the arm key of the other output (the side it doesn't play on): that recording is an overdub that moves the track to that side, as in Overdub mode. **Lit = Overdub**: the input is layered onto the track while it plays. See [Overdub](#overdub). One press toggles it, on either page. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. On 8x8 grids col 3 is Pattern 1, so there's no key for it and recording always replaces.
+
+### Takes: mono or stereo (stereo mode)
+
+Col 13 of the top row (**16-wide grids, stereo mode only**) chooses what a new recording makes when both inputs are plugged (or neither). **Dim = stereo** (the default): Audio In 1 is the left channel, Audio In 2 the right. **Lit = mono**: Audio In 1 and Audio In 2 are summed into one channel, which plays at the centre on both outputs (pan and balance are ignored, like A+B in dual mono mode) and holds twice as long as a stereo recording. With exactly one input plugged a recording is mono from that input either way. One press toggles it, on either page; it also changes the recording of a track that's armed and waiting. A recording in progress, and overdubs (which keep the track's format), don't change. It's saved with your other settings, and patterns, recalls and the 5-second DELETE reset never change it. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) follows it too. In dual mono mode the key is dark and does nothing.
 
 ### Pattern looper
 
@@ -139,7 +143,7 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume.
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter) or a track's [level](#balance-stereo-mode). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume.
 
 ## CUT page: playhead cutting and loop-a-section
 
@@ -205,6 +209,7 @@ On 16-wide grids in stereo mode, col 1 is the track's balance key, used like the
 
 - **Hold col 1** on a track row. The mixer keys (cols 2–6) on that row turn into the balance: from left to right **hard Out 1, halfway to Out 1, centre, halfway to Out 2, hard Out 2** (pan positions L6, L3, centre, R3, R6). The bright key shows the current position, sliding between keys as it moves, [CV In 1](#cv-inputs) offset included.
 - **While holding**, press one of those keys to move the balance there. Release col 1 and the mixer keys go back to what they were showing. A tap on col 1 does nothing else; it never arms.
+- **Knob Main as the level knob**: while you hold col 1, Knob Main sets the track's level continuously, silent fully left, about +3 dB fully right (unity at about 70 %), and leaves the master volume alone. It picks the level up first: nothing changes until you turn the knob to the current level (or past it), so the level never jumps. Holding several rows, the knob picks up the topmost one and sets them all together. The exact level is saved, and goes into a recording pattern (and a recall) as one step when you let go of col 1. The mixer keys show the nearest slot. When you let go, the knob picks the master volume up again the same way.
 - It glides like [pan](#pan) (100 ms per step on a playing track) and works at any time, also while the track is armed or recording. You can hold col 1 on several rows at once. Holding col 1 and the reverse key on the same row: the one pressed last wins.
 - On a **stereo track**, centre plays both channels at full level, left on Audio Out 1 and right on Audio Out 2. Moving toward Out 1 turns the right channel down (to silent at hard Out 1) and leaves the left one at full level; toward Out 2 the other way round. The channels are never swapped or mixed.
 - A **mono track** (recorded with one input plugged, or in dual mono mode) pans between the outputs as described under [Pan](#pan).
@@ -214,7 +219,7 @@ The balance is the track's pan: it's saved, recorded into patterns, and captured
 
 ### Mixer
 
-Five discrete level slots. From left to right they are about +3 dB, unity (the default), -6 dB, -12 dB, and silent.
+Five discrete level slots. From left to right they are about +3 dB, unity (the default), -6 dB, -12 dB, and silent. In stereo mode on 16-wide grids, hold col 1 and turn Knob Main to set any level in between (see [Balance](#balance-stereo-mode)); the lit key is then the nearest slot.
 
 While a track is **actively recording**, the mixer area turns into a record-progress
 bar instead of a mixer, indicating how much recording time remains at the current recording speed.

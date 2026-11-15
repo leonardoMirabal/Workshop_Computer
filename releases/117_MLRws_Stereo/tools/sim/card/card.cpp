@@ -1104,6 +1104,70 @@ static void knob_pickup()
 	key(7, 1, false); idle(0.1);
 	card->sim.connected[ComputerCard::CV2] = false;
 	idle(0.1);
+	/* a balance key held (stereo, col 1): the knob sets that row's level,
+	 * with pickup, and the master stays */
+	mlr_track_t *t2 = &mlr_tracks[1];
+	uint16_t full = mlr_volume_slot_frac(1);  /* 0 dB */
+	check(t2->volume_target == full, "track 2 at 0 dB (%u)", t2->volume_target);
+	knob_main(500);
+	uint16_t m1 = mlr_master_level_raw;
+	key(1, 2, true); idle(0.1);
+	knob_main(600);
+	check(t2->volume_target == full && mlr_master_level_raw == m1,
+	      "balance held, knob away from the level: nothing moves (vol %u, master %u)", t2->volume_target, mlr_master_level_raw);
+	int at = (int)full * 4095 / MLR_VOL_FRAC_MAX;
+	knob_main(at); knob_main(at - 600);
+	uint16_t want = (uint16_t)(((at - 600) * MLR_VOL_FRAC_MAX + 2047) / 4095);
+	check(t2->volume_target == want && mlr_master_level_raw == m1,
+	      "picked up: knob sets the level (vol %u want %u, master %u)", t2->volume_target, want, mlr_master_level_raw);
+	knob_main(0);
+	check(t2->volume_target == 0 && t2->volume_slot == 4, "knob left: silent (vol %u slot %u)", t2->volume_target, t2->volume_slot);
+	knob_main(4095);
+	check(t2->volume_target == MLR_VOL_FRAC_MAX && t2->volume_slot == 0, "knob right: +3 dB (vol %u)", t2->volume_target);
+	knob_main(3000);
+	uint16_t kept = t2->volume_target;
+	check(mlr_master_level_raw == m1, "master untouched (%u)", mlr_master_level_raw);
+	key(1, 2, false); idle(0.1);
+	check(t2->volume_target == kept, "release keeps the level (%u)", t2->volume_target);
+	knob_main(3100);
+	check(mlr_master_level_raw == m1, "released: master waits for the knob (%u)", mlr_master_level_raw);
+	/* saved: a reload brings the exact level back */
+	mlr_scene_save_start(); idle(1.5);
+	mlr_set_volume_frac(1, 7); idle(0.1);
+	mlr_scene_load(); idle(0.1);
+	check(t2->volume_target == kept, "scene keeps the exact level (%u want %u)", t2->volume_target, kept);
+}
+
+/* Row 0 col 13 (stereo mode, 16-wide): mono takes record In 1 + In 2
+ * summed (A+B, centred); stereo takes In 1 / In 2 as L / R. One plugged
+ * input is a mono take from it either way. Saved. */
+static void takes_mono()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	idle(0.2);
+	check(mlr_take_mono == MLR_TAKE_STEREO, "default: stereo takes");
+	tap(13, 0); idle(0.1);
+	check(mlr_take_mono == MLR_TAKE_MONO, "col 13: mono takes");
+	bool ok = rig_take(0, 440, 0.4, 3.0, 0.3, 1.5);
+	mlr_track_t *tr = &mlr_tracks[0];
+	check(ok && tr->channels == 1 && tr->recorded_channel == MLR_CH_AB,
+	      "both plugged, mono: a mono A+B take (ch %u, src %u)", tr->channels, tr->recorded_channel);
+	jacks(false, true); idle(0.1);
+	ok = rig_take(2, 440, 0.4, 3.0, 0.3, 1.5);
+	check(ok && mlr_tracks[2].channels == 1 && mlr_tracks[2].recorded_channel == MLR_CH_B,
+	      "only In 2 plugged, mono: a take from In 2 (ch %u, src %u)", mlr_tracks[2].channels, mlr_tracks[2].recorded_channel);
+	jacks(true, true); idle(0.1);
+	tap(13, 0); idle(0.1);
+	check(mlr_take_mono == MLR_TAKE_STEREO, "col 13 again: stereo takes");
+	ok = rig_take(1, 440, 0.4, 3.0, 0.3, 1.5);
+	check(ok && mlr_tracks[1].channels == 2, "both plugged, stereo: a stereo take (ch %u)", mlr_tracks[1].channels);
+	tap(13, 0); idle(0.1);
+	mlr_scene_save_start(); idle(1.5);
+	mlr_take_mono = MLR_TAKE_STEREO;
+	mlr_scene_load(); idle(0.1);
+	check(mlr_take_mono == MLR_TAKE_MONO, "scene keeps mono takes");
 }
 
 int main(int argc, char **argv)
@@ -1124,6 +1188,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "defaults_cmd")) defaults_cmd();
 	else if (!strcmp(s, "quality_rig")) quality_rig();
 	else if (!strcmp(s, "knob_pickup")) knob_pickup();
+	else if (!strcmp(s, "takes_mono")) takes_mono();
 	else { fprintf(stderr, "unknown scenario %s\n", s); return 1; }
 	if (verbose) printf("     %.1f s simulated, %u samples\n", now_s(), mlr_perf_process_sample_count);
 	printf("%s\n", bad ? "FAIL" : "ok");

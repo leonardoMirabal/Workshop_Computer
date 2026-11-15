@@ -48,6 +48,8 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
 
 - **Filter:** a 3-pole ladder (−18 dB/octave, was 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (was 600 Hz to 8 kHz), so the darkest slot nearly closes the track. The cutoff glides 50 ms per key (was 500 ms). Saved filters, and the filter steps in saved patterns and recalls, move to the nearest new cutoff.
 - **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value. While you turn it, a pattern's or recall's volume step doesn't take the volume away.
+- **Knob Main is the track level knob while you hold a balance key** (col 1, stereo mode, 16-wide grids): any level from silent to +3 dB, not just the five mixer slots, with the same pickup. The exact level is saved, and goes into patterns and recalls.
+- **Mono takes key** (row 0 col 13, stereo mode, 16-wide grids): lit = new recordings sum Audio In 1 and Audio In 2 into one mono channel, played at the centre, twice as long as a stereo take; dim = stereo, as before. Saved.
 
 ### 2.0.0
 
