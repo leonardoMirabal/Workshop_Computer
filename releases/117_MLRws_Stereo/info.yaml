@@ -1,9 +1,9 @@
 draft: true
 Name: MLRws Stereo
-short-description: "MLRws 2.0.0 for the 16 MB program card: six true stereo tracks in 12-bit PCM at 32 kHz, based on MLRws 1.2.1."
+short-description: "MLRws 2.0.1 for the 16 MB program card: six true stereo tracks in 12-bit PCM at 32 kHz, based on MLRws 1.2.1."
 Language: C++ (Pico SDK + ComputerCard)
 Creator: "Dune Desormeaux (original MLRws); Mono/Stereo versions by Leonardo Mirabal"
-Version: "2.0.0"
+Version: "2.0.1"
 Status: Beta
 License: GPL-3.0
 date-created: 2026-11-06
@@ -21,12 +21,12 @@ tags:
   - filter
 
 uf2:
-  - path: UF2/MLRws-Stereo-16MB-2.0.0.uf2
-    name: MLRws Stereo 2.0.0 (16 MB card)
+  - path: UF2/MLRws-Stereo-16MB-2.0.1.uf2
+    name: MLRws Stereo 2.0.1 (16 MB card)
     flash_size: 16mb
 
 summary: |
-  MLRws Stereo is MLRws 2.0.0 for the 16 MB program card only, based on MLRws 1.2.1 (15_MLRws) by
+  MLRws Stereo is MLRws 2.0.1 for the 16 MB program card only, based on MLRws 1.2.1 (15_MLRws) by
   Dune Desormeaux. It is a six-track sample-cutting instrument with grid and gridless workflows, on-card
   sample storage, recording/playback and USB grid interaction. Every track can be true stereo (Audio In 1
   left, Audio In 2 right), stored as 12-bit PCM at 32 kHz: 49.1 s mono or 24.5 s stereo per track at 1x.

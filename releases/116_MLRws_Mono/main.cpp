@@ -87,6 +87,8 @@ extern "C" {
 #define KNOB_HARD_TAKEOVER_THRESHOLD 80  /* ADC counts (0..4095) — must exceed ADC noise floor */
 #define KNOB_PICKUP_WINDOW           48  /* Knob Main picks a value up within this many counts */
 #define KNOB_FILTER_DEADBAND         8   /* Knob Main moves smaller than this leave the cutoff */
+#define KNOB_REATTACH_WINDOW         (4 * KNOB_PICKUP_WINDOW)  /* after a reverse tap: knob still owns the volume */
+#define KNOB_HOT_SAMPLES             (MLR_SAMPLE_RATE_HZ / 4u)  /* knob turning: it wins over master steps */
 #define GRIDLESS_REC_HOLD_SAMPLES (MLR_SAMPLE_RATE_HZ * 2u)  /* 2 seconds */
 #define RECORD_REARM_DELAY_SAMPLES (MLR_SAMPLE_RATE_HZ / 2u) /* 0.5 seconds */
 #define FORCE_8X8_GRID_LAYOUT 0  /* for testing: force compact grid layout regardless of detected width */
@@ -509,6 +511,7 @@ public:
 		main_knob_wrote_ = (int)mlr_master_level_raw;
 		main_knob_filter_ = false;
 		main_knob_attached_ = true;
+		main_knob_master_ = (int)mlr_master_level_raw;
 
 		s_mode_ = mode_;
 
@@ -1556,6 +1559,9 @@ private:
 	int8_t     main_knob_side_ = 0;        /* detached: which side of the value the knob is on */
 	bool       main_knob_attached_ = false;
 	bool       main_knob_filter_ = false;  /* reverse keys held: the knob sets their cutoff */
+	bool       main_knob_hold_wrote_ = false;  /* this reverse hold's knob set a cutoff */
+	int        main_knob_master_ = -1;     /* the master level the knob last set */
+	uint32_t   main_knob_hot_ = 0;         /* samples since the knob last set the volume, counting down */
 	uint32_t   rec_start_lockout_samples_ = 0;
 	bool       cv_attack_switch_down_prev_ = false;
 	bool       was_flushing_ = false; /* edge detect for flush completion */
@@ -2850,7 +2856,9 @@ private:
 		mlr_master_level_raw = raw;
 		note_master_level_changed();
 		mlr_master_override = true;  /* suppress pattern master events */
-		/* Knob Main picks the new level up (service_main_knob) */
+		/* Knob Main picks the new level up (service_main_knob), even
+		 * while it is turning: the grid wins */
+		main_knob_hot_ = 0;
 
 		dispatch_event(MLR_EVT_MASTER, (uint8_t)(raw >> 8), (int8_t)(raw & 0xFF), 0);
 	}
@@ -3503,23 +3511,51 @@ private:
 	void __not_in_flash("service_main_knob") service_main_knob()
 	{
 		int knob = KnobVal(Knob::Main);
-		uint8_t fmask = knob_filter_mask();
-		bool filter = fmask != 0;
-		int first = 0;
-		while (filter && !(fmask & (1u << first))) first++;
+		if (main_knob_hot_) main_knob_hot_--;
+		/* any reverse key held: the filter job, even when CV In 2 owns all
+		 * the held rows (then the knob does nothing, and the volume stays) */
+		bool filter = lpf_hold_mask_ != 0;
+		uint8_t fmask = filter ? knob_filter_mask() : 0;
 		if (filter != main_knob_filter_) {  /* other job: pick its value up first */
 			main_knob_filter_ = filter;
 			main_knob_attached_ = false;
 			main_knob_side_ = 0;
+			if (filter) {
+				main_knob_hold_wrote_ = false;
+			} else if (!main_knob_hold_wrote_ && (int)mlr_master_level_raw == main_knob_master_) {
+				/* back from a hold that set no cutoff, the volume untouched
+				 * meanwhile: the knob keeps it if it is still close (turned a
+				 * little during a reverse tap), with no fresh pickup */
+				int d = knob - main_knob_master_;
+				if ((d < 0 ? -d : d) <= KNOB_REATTACH_WINDOW) {
+					main_knob_attached_ = true;
+					main_knob_wrote_ = main_knob_master_;
+					main_knob_last_raw_ = knob;
+				}
+			}
 		}
+		if (filter && !fmask) {  /* every held row follows CV In 2 */
+			main_knob_wrote_ = -1;
+			main_knob_last_raw_ = knob;
+			return;
+		}
+		int first = 0;
+		while (filter && !(fmask & (1u << first))) first++;
 		int value = filter ? lpf_pos_to_knob(mlr_tracks[first].lpf_target)
 		                   : (int)mlr_master_level_raw;
 		if (value != main_knob_wrote_) {
-			/* moved by something else (attached), or the value moved past a
-			 * resting knob (detached): neither counts as the knob reaching it */
-			main_knob_attached_ = false;
-			main_knob_side_ = 0;
-			main_knob_wrote_ = value;
+			if (!filter && main_knob_attached_ && main_knob_hot_) {
+				/* a pattern or recall master step while the knob is turning:
+				 * the knob keeps the volume (and sets it now) */
+				main_knob_last_raw_ = -1;
+			} else {
+				/* moved by something else (attached), or the value moved
+				 * past a resting knob (detached): neither counts as the knob
+				 * reaching it */
+				main_knob_attached_ = false;
+				main_knob_side_ = 0;
+				main_knob_wrote_ = value;
+			}
 		}
 		if (!main_knob_attached_) {
 			int d = knob - value;
@@ -3547,6 +3583,7 @@ private:
 				uint32_t pos = (((uint32_t)knob * ((uint32_t)MLR_LPF_OPEN << 12)) / 4095u) << 8;  /* 0 .. MLR_LPF_OPEN << 20 */
 				mlr_set_lpf_pos_mask(fmask, pos);
 				main_knob_wrote_ = lpf_pos_to_knob(mlr_tracks[first].lpf_target);
+				main_knob_hold_wrote_ = true;
 				lpf_edited_mask_ |= fmask;  /* the hold set a cutoff: no reverse toggle */
 				/* saves and patterns keep the nearest key (each held row:
 				 * the knob can move rows that sat at other cutoffs) */
@@ -3560,6 +3597,8 @@ private:
 			} else {
 				mlr_master_level_raw = (uint16_t)knob;
 				main_knob_wrote_ = knob;
+				main_knob_master_ = knob;
+				main_knob_hot_ = KNOB_HOT_SAMPLES;
 				mlr_master_override = true;  /* knob moved, suppress pattern master */
 				note_master_level_changed();
 			}

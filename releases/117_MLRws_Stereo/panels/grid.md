@@ -139,7 +139,7 @@ MLRws saves your settings to the card by itself, so they come back after a power
 
 ### Grid-based main volume control
 
-The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter).
+The bottom row on the grid is used to represent the main volume (also controlled by the Main knob on the Computer). After the grid, a pattern or a recall changes the volume, **Knob Main picks it up**: the volume stays where it is until you turn the knob to that level (or past it), and from then on the knob sets it. So the volume never jumps. The same goes after the knob has been setting a [filter](#filter). While you're turning the knob, a pattern's or a recall's volume step doesn't take the volume away from it (a press on the bottom row always does), and turning it a little during a quick reverse tap keeps it on the volume.
 
 ## CUT page: playhead cutting and loop-a-section
 
@@ -236,7 +236,7 @@ On 16-wide grids every track has its own 3-pole (−18 dB/octave) low-pass filte
 
 - **Hold the reverse key** (col 7) on a track row. The mixer keys (cols 2–6) on that row turn into the filter: from left to right **100 Hz, 400 Hz, 1.5 kHz, 5 kHz, and open** (no filtering). At 100 Hz the track is nearly silent: only sub-bass is left. Every track starts **open** (full bandwidth); with 12-bit PCM there is no codec hiss to filter away, so the filter is purely a sound choice. The bright key shows the current cutoff, sliding between keys as it moves.
 - **While holding**, press one of those keys to set the cutoff. Release the reverse key and the mixer keys go back to setting the level.
-- **Knob Main as the filter knob**: while you hold the reverse key, Knob Main sets the cutoff continuously, darkest fully left, open fully right, and leaves the master volume alone. It picks the cutoff up first: nothing changes until you turn the knob to the current cutoff (or past it), so the filter never jumps. Holding several rows, the knob picks up the topmost one and sets them all together. Saves and patterns keep the nearest key. When you let go, the knob picks the master volume up again the same way.
+- **Knob Main as the filter knob**: while you hold the reverse key, Knob Main sets the cutoff continuously, darkest fully left, open fully right, and leaves the master volume alone. It picks the cutoff up first: nothing changes until you turn the knob to the current cutoff (or past it), so the filter never jumps. Holding several rows, the knob picks up the topmost one and sets them all together. Saves and patterns keep the nearest key. When you let go, the knob picks the master volume up again the same way. On rows that [CV In 2](#cv-inputs) drives, the knob does nothing (and still leaves the volume alone).
 - **Glide**: on a playing track the cutoff glides at 50 ms per key, so a sweep from the darkest setting to open takes about 0.2 seconds. Stopped tracks jump straight there.
 - You can hold the reverse keys on **several rows at once** to watch or set several filters together.
 

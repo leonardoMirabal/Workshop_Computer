@@ -39,7 +39,7 @@ Fixes for a grid plugged straight into the Computer, and the filter of
 MLRws Stereo 2.0. Tracks and settings from 1.3.x carry over.
 
 - **Filter:** a 3-pole ladder (−18 dB/octave, was 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (was 600 Hz to 8 kHz), so the darkest slot nearly closes the track. New tracks and the 5-second DELETE reset start open (was 8 kHz). Saved filters, and the filter steps in saved patterns and recalls, move to the nearest new cutoff (8 kHz becomes open, 4 kHz 5 kHz, 600 Hz 400 Hz). The cutoff glides 50 ms per key (was 500 ms).
-- **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value.
+- **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value. While you turn it, a pattern's or recall's volume step doesn't take the volume away.
 
 - **A grid plugged straight into the Computer no longer freezes.** In grid
   mode (USB host) the card now starts only the USB host stack. Before, the

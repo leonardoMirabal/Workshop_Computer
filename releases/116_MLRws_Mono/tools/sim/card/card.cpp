@@ -507,6 +507,41 @@ static void knob_pickup()
 	knob_main(2048);
 	kcheck("two rows held: both follow the knob", mlr_tracks[1].lpf_slot == 2 && tr->lpf_slot == 2);
 	key(7, 1, false); idle(0.05); key(7, 2, false); idle(0.1);
+	knob_main(100); knob_main(700);  /* the master is 700: cross it */
+	/* turning the knob over a master step (pattern, recall): the knob keeps
+	 * the volume */
+	knob_main(700); knob_main(800); knob_main(900);
+	kcheck("knob follows again after crossing", mlr_master_level_raw == 900);
+	mlr_master_level_raw = 2500;  /* as a pattern's master event at its wrap */
+	knob_main(950);
+	kcheck("master step while turning: the knob keeps the volume", mlr_master_level_raw == 950);
+	idle(0.5);
+	mlr_master_level_raw = 2500;  /* the same with the knob at rest: it lets go */
+	knob_main(960);
+	kcheck("master step with the knob at rest: picked up again later", mlr_master_level_raw == 2500);
+	knob_main(2500);
+	knob_main(2000);
+	kcheck("knob back on it: follows", mlr_master_level_raw == 2000);
+	/* a reverse tap while turning: the knob keeps the volume after it
+	 * (the cutoff open, far from the knob) */
+	mlr_set_lpf(0, MLR_LPF_OPEN); idle(0.1);
+	key(7, 1, true); idle(0.05);
+	knob_main(2100);
+	key(7, 1, false); idle(0.05);
+	knob_main(2150);
+	kcheck("turned during a reverse tap: the knob keeps the volume", mlr_master_level_raw == 2150);
+	tap(7, 1, 0.05); idle(0.1);  /* undo the tap's reverse toggle */
+	/* every held row on CV In 2: the knob leaves the volume alone */
+	mlr_cv2_mode = MLR_CV2_MODE_FILTER;
+	mlr_cv2_target = 1u;  /* track 1 */
+	card->sim.connected[ComputerCard::CV2] = true;
+	idle(0.1);
+	key(7, 1, true); idle(0.1);
+	knob_main(2160); knob_main(2400);
+	kcheck("held row on CV In 2: the knob leaves the volume", mlr_master_level_raw == 2150);
+	key(7, 1, false); idle(0.1);
+	card->sim.connected[ComputerCard::CV2] = false;
+	idle(0.1);
 }
 
 int main(int argc, char **argv)

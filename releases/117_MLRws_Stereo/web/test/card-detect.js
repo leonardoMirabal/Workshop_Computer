@@ -50,7 +50,7 @@ console.log('Shipped UF2s');
 for (const [file, version, pcm] of [
   ['15_MLRws/UF2/MLRws.1.2.1.uf2', '1.2.1', false],
   ['116_MLRws_Mono/UF2/MLRws-Mono-2MB-1.3.4.uf2', '1.3.4', false],
-  ['117_MLRws_Stereo/UF2/MLRws-Stereo-16MB-2.0.0.uf2', '2.0.0', true],
+  ['117_MLRws_Stereo/UF2/MLRws-Stereo-16MB-2.0.1.uf2', '2.0.1', true],
 ]) {
   const p = uf2Payload(path.join(REL, file));
   const has = (s) => p.includes(Buffer.from(s + '\0'));

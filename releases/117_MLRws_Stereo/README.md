@@ -1,6 +1,6 @@
 # MLRws Stereo
 
-**MLRws Stereo 2.0.0, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
+**MLRws Stereo 2.0.1, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
 
 MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../116_MLRws_Mono) (1.3.2, mono, 6-bit ADPCM).
 
@@ -20,11 +20,11 @@ MLRws is my own six-track, grid-optional spin on MLR that works within the const
 
 ## Firmware and track lengths
 
-MLRws Stereo needs a 16 MB program card. Flash `UF2/MLRws-Stereo-16MB-2.0.0.uf2`:
+MLRws Stereo needs a 16 MB program card. Flash `UF2/MLRws-Stereo-16MB-2.0.1.uf2`:
 
 | Program card | Firmware | Mono track at 1× | Stereo track at 1× |
 |---|---|---|---|
-| 16 MB | `MLRws-Stereo-16MB-2.0.0.uf2` | 49.1 s | 24.5 s |
+| 16 MB | `MLRws-Stereo-16MB-2.0.1.uf2` | 49.1 s | 24.5 s |
 
 Recording slower than 1× (on the grid's REC page or in the sample manager) trades fidelity for time: at 0.25× a track holds four times as long (196.3 s mono).
 
@@ -32,7 +32,7 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
 
 ## Changelog
 
-### MLRws Stereo 2.0.0 compared with MLRws 1.2.1
+### MLRws Stereo 2.0.1 compared with MLRws 1.2.1
 
 - **Program card:** 16 MB only (1.2.1: the stock 2 MB card). On a 2 MB card the firmware refuses to write tracks, and the bundled web app warns when it connects.
 - **Track format:** 12-bit PCM at 32 kHz, mono or true stereo (1.2.1: 4-bit ADPCM, mono, at 24 kHz). Up to 49.1 s mono or 24.5 s stereo per track at 1x (196.3 s mono at 0.25x). Tracks and settings from earlier firmware load empty and start from the defaults.
@@ -43,6 +43,11 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
 - **Input monitor switch:** on (the default) or off; it runs at 32 kHz.
 - **Filter:** slots at 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open; every track starts at 8 kHz. Both audio inputs are DC-blocked.
 - **Sample manager bundled** (`web/`, the Web Editor button): reads and writes 2.0 and MLRws Mono 1.3.x cards, uploads and downloads stereo WAVs, and shows the card's firmware, format and flash size on connect.
+
+### 2.0.1
+
+- **Filter:** a 3-pole ladder (−18 dB/octave, was 4-pole) with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open (was 600 Hz to 8 kHz), so the darkest slot nearly closes the track. The cutoff glides 50 ms per key (was 500 ms). Saved filters, and the filter steps in saved patterns and recalls, move to the nearest new cutoff.
+- **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value. While you turn it, a pattern's or recall's volume step doesn't take the volume away.
 
 ### 2.0.0
 
@@ -56,7 +61,6 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
   - Tracks keep their own format: a stereo track plays in stereo in either mode.
 - **Seven flash slots: six tracks and a spare.** A new recording (or a copy) is written into the erased spare slot, and only when it's complete does it replace the track's audio. The old slot then becomes the spare and is erased in the background (with erase suspend) while playback carries on. If the power goes out mid-recording, the track comes back with its previous audio. A new take waits until the spare is erased; the arm key flickers fast meanwhile, as while the last take is written.
 - **Overdub passes land in the spare slot too**, so a power loss during an overdub keeps the last complete pass. **An overdub records every loop**, mono and stereo, as in 1.3.x: the next pass starts at the loop point right after the last one, while the card erases the flash it is about to write in big blocks with erase suspend.
-- **Knob Main is the filter knob while you hold a reverse key**, and it picks values up instead of jumping: after the grid, a pattern or a recall moved the volume (or the knob was setting a filter), nothing changes until the knob reaches the current value.
 - **Built for the 16 MB program card** (see [Firmware and track lengths](#firmware-and-track-lengths)).
 - **A grid plugged straight into the Computer no longer freezes.** In grid mode (USB host) the card now starts only the USB host stack. Before, the device stack started on the same port too, and its interrupt handler could stop core 1 for good: the grid went dark while audio played on.
 - **A crash reboots the card instead of freezing it.** If the firmware ever crashes, the Computer restarts within about four seconds and keeps a record of what happened for debugging. It first lets any flash erase in progress finish, so it never comes back up in the USB bootloader instead.
