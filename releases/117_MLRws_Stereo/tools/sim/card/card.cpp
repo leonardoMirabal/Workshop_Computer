@@ -1222,7 +1222,27 @@ static void od_grid()
 		       (int)mlr_rec_track, card->rec_armed_track, mlr_tracks[0].playing);
 	}
 	check(mlr_od_state == MLR_OD_ACTIVE || mlr_od_state == MLR_OD_FINISH || mlr_sim_overdub_commits > 0, "overdub runs");
+	/* the speed keys show the place in the loop: a bar that fills */
+	{
+		double len_s = (double)mlr_tracks[0].length_samples / MLR_SAMPLE_RATE_HZ;
+		int lit0 = 0, lit1 = 0;
+		for (int c = 8; c < 15; c++) lit0 += sim_grid_led[1][c] == 12;
+		idle(len_s / 3.0);
+		for (int c = 8; c < 15; c++) lit1 += sim_grid_led[1][c] == 12;
+		check(mlr_od_state == MLR_OD_ACTIVE && (lit1 > lit0 || lit1 < lit0 - 3), "speed keys: the loop position bar moves (%d -> %d)", lit0, lit1);
+	}
+	/* stop (it finishes the pass, input muted), then a tap before the pass
+	 * ends: overdubbing again at once, no wait for the next loop */
+	tap(0, 1); idle(0.1);
+	check(mlr_od_state == MLR_OD_FINISH, "stopped: finishing the pass (%d)", (int)mlr_od_state);
+	idle(0.3);
+	tap(0, 1); idle(0.05);
+	check(mlr_od_state == MLR_OD_ACTIVE && mlr_rec_track == 0, "tap while finishing: overdub on again at once (%d)", (int)mlr_od_state);
+	uint32_t c0 = mlr_sim_overdub_commits;
+	idle(6.0);
+	check(mlr_od_state == MLR_OD_ACTIVE, "and it keeps going, pass after pass (%d)", (int)mlr_od_state);
 	tap(0, 1); tone[0] = tone[1] = Tone(); idle(4.0);
+	check(mlr_od_state == MLR_OD_IDLE && mlr_rec_track < 0, "stopped: saved at the loop end (%d)", (int)mlr_od_state);
 }
 
 /* Clock: the last master-row key tapped starts / stops it (Pulse Out 1

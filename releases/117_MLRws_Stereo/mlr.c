@@ -2179,6 +2179,17 @@ bool __not_in_flash_func(mlr_overdub_allowed)(int track)
 	return od_track_ok(track);
 }
 
+/* The track's overdub was stopped and is finishing its pass (input muted):
+ * a new start turns it back on at once, on the same pass, instead of
+ * waiting a whole loop for the commit and the next wrap. */
+bool __not_in_flash_func(mlr_overdub_resume)(int track)
+{
+	if (track < 0 || track != mlr_od_track || mlr_od_state != MLR_OD_FINISH) return false;
+	mlr_od_state = MLR_OD_ACTIVE;
+	mlr_rec_track = track;
+	return true;
+}
+
 bool __not_in_flash_func(mlr_overdub_start)(int track)
 {
 	if (!mlr_overdub_allowed(track)) return false;

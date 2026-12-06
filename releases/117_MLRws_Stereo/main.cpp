@@ -3599,6 +3599,19 @@ private:
 		/* Direct flow, switch in the middle: the arm keys record. */
 		bool direct = !rec_pos && mlr_rec_flow == MLR_REC_FLOW_DIRECT;
 
+		/* The row's overdub was stopped and is still finishing its pass: a
+		 * tap that would start it turns it back on at once (no wait for the
+		 * commit and a whole loop). */
+		if ((direct || rec_pos) && mlr_od_track == track && mlr_od_state == MLR_OD_FINISH &&
+		    begin_record(track) == REC_STARTED) {
+			rec_armed_track = track;
+			rec_speed_accum = 0;
+			if (direct) rec_auto_gated_ = true;
+			else rec_gated = true;
+			direct_start_pending_ = false;
+			return;
+		}
+
 		/* A Direct take (tap or input level) stops on any arm key, and the
 		 * tapped row is armed below in the same press (an empty one listens,
 		 * one with audio records once the take is flushed). Its own row
@@ -3794,6 +3807,10 @@ private:
 	 * its arm key flickers. */
 	RecStart __attribute__((noinline)) __not_in_flash("begin_record") begin_record(int track)
 	{
+		if (overdub_applies(track) && mlr_overdub_resume(track)) {  /* stopped, still finishing: on again */
+			arm_snap_track_ = -1;
+			return REC_STARTED;
+		}
 		if (mlr_od_state != MLR_OD_IDLE) return REC_BUSY;
 		if (overdub_applies(track)) {
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
@@ -3870,7 +3887,8 @@ private:
 	 * start; the switch never stops it (rec_auto_gated_), an arm key does. */
 	void __not_in_flash("start_direct_record") start_direct_record(int track)
 	{
-		if (mlr_od_state != MLR_OD_IDLE) return;  /* an overdub is finishing: retry */
+		/* an overdub is finishing: retry (its own track: begin_record turns it on again) */
+		if (mlr_od_state != MLR_OD_IDLE && !(mlr_od_track == track && mlr_od_state == MLR_OD_FINISH)) return;
 		/* sync: a fresh take waits for its bar (or for a take still
 		 * recording on to its bar) with the track as it is */
 		if (!overdub_applies(track) && sync_bar_wait(track)) return;
@@ -5812,12 +5830,26 @@ private:
 
 				grid.frameLedUnchecked(7, row, mlr_tracks[t].reverse ? 12 : 4);
 
-				/* cols 8–14: speed selection (col 11 = 1x) — show for all tracks */
-				int speed_col = mlr_tracks[t].speed_shift + 11;
-				if (speed_col >= 8 && speed_col <= 14)
-					grid.frameLedUnchecked(speed_col, row, 14);
-				if (speed_col != 11)
-					grid.frameLedUnchecked(11, row, 3);  /* dim 1x indicator when not selected */
+				/* cols 8–14: speed selection (col 11 = 1x) — show for all tracks;
+				 * an overdub (armed and waiting for the loop point, running or
+				 * finishing its pass) shows its place in the loop there
+				 * instead, filling like a first take's progress (speed is
+				 * locked at 1x meanwhile) */
+				const mlr_track_t *otr = &mlr_tracks[t];
+				if (dub_row(t) && otr->playing && otr->length_samples) {
+					uint32_t pos = (uint32_t)(((uint64_t)otr->playhead * 7u) / otr->length_samples);
+					if (pos > 7) pos = 7;
+					for (uint32_t c = 0; c < pos; c++)
+						grid.frameLedUnchecked((int)c + 8, row, mlr_od_track == t && mlr_od_state >= MLR_OD_ACTIVE ? 12 : 5);
+					if (pos < 7)
+						grid.frameLedUnchecked((int)pos + 8, row, (rec_blink & 2) ? 8 : 0);
+				} else {
+					int speed_col = mlr_tracks[t].speed_shift + 11;
+					if (speed_col >= 8 && speed_col <= 14)
+						grid.frameLedUnchecked(speed_col, row, 14);
+					if (speed_col != 11)
+						grid.frameLedUnchecked(11, row, 3);  /* dim 1x indicator when not selected */
+				}
 
 				if (lpf_hold_mask_ & (1u << t)) {
 					/* low-pass at its current (possibly gliding) position: bright

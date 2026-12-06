@@ -647,6 +647,7 @@ extern int16_t          mlr_od_input;   /* core 0: this sample's input (12-bit, 
                                          * set before mlr_play_mix_dual() while Active; L of a stereo track */
 extern int16_t          mlr_od_input_r; /* the same for R (stereo tracks only) */
 bool     mlr_overdub_allowed(int track);  /* 1x forward, no loop/rotation/gate, >= 2 s, idle engine */
+bool     mlr_overdub_resume(int track);   /* finishing pass of this track: overdub on again, at once */
 bool     mlr_overdub_start(int track);    /* false = refused, nothing changed */
 
 extern volatile int    mlr_recall_active;  /* currently selected recall (-1=none) */
