@@ -2,7 +2,7 @@
 
 ## Build and validation commands
 
-- These instructions are scoped to `releases/116_MLRws_Mono`; commands below assume this directory is the current working directory.
+- These instructions are scoped to `releases/119_MLRws_Mono`; commands below assume this directory is the current working directory.
 - The Raspberry Pi Pico SDK must be available via `PICO_SDK_PATH`; the local `GNUmakefile` defaults to `/opt/pico-sdk`.
 - `make firmware` builds `MLRws-Mono-2MB-<version>.uf2` into `UF2/`.
 - `make all` builds the firmware.

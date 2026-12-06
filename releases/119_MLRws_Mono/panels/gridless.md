@@ -79,8 +79,8 @@ are doing. CV ranges are the standard Workshop Computer ±6 V.
 
 - **Audio Out 1 / Audio Out 2** carry the stereo mix. Gridless mode has no
   pan or filter controls, but each track plays at the pan and low-pass filter
-  last set for it in [grid mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md#pan) or in the
-  [sample manager](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/sample-manager.md). A track you never panned sits hard on its
+  last set for it in [grid mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md#pan) or in the
+  [sample manager](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/sample-manager.md). A track you never panned sits hard on its
   recorded input's side, with the filter open, as in earlier versions.
 - **CV Out 1** is a clocked Turing-style pitch output. Pulse In 1 or Pulse In
   2 rising edges clock it. Main sets the probability/variation amount, X
@@ -161,19 +161,19 @@ mid-recording does not switch inputs.
 
 Gridless mode has no control for the input monitor. It uses the setting saved
 from grid mode (hold DELETE and press the REC key, see
-[Input monitor](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md#input-monitor)). With the monitor on it
+[Input monitor](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md#input-monitor)). With the monitor on it
 monitors while you record, as described above. With the monitor off, nothing from
 the inputs reaches the outputs while you record. Knob X still sets the record gain.
 
 Recording in gridless mode always replaces the track. The
-[Overdub](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md#overdub)
+[Overdub](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md#overdub)
 record mode is set and used on 16-wide grids only; gridless ignores the saved
 setting.
 
 The MLRws sample-manager web app still works in gridless mode: just plug the
 Computer into a computer running the web app and MLRws will silently switch
 into sample-manager mode for the duration of the connection, then return to
-gridless when you disconnect. See [SampleMgr.md](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/sample-manager.md) for details.
+gridless when you disconnect. See [SampleMgr.md](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/sample-manager.md) for details.
 
 ## LEDs
 

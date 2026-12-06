@@ -67,7 +67,7 @@ Limits found in the code:
 6. **Microphone permission.** macOS asks once for the terminal to use the MOTU inputs.
 7. **Baseline backup.** Download all 6 tracks and the scene with the sample manager, and keep the copy outside the repo. Every destructive test starts from this known set and can restore it.
 
-## 4. Host tools (`releases/116_MLRws_Mono/tools/rig/`, Python)
+## 4. Host tools (`releases/119_MLRws_Mono/tools/rig/`, Python)
 
 ### 4.1 `vgrid.py`: virtual grid
 

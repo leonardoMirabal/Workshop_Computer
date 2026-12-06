@@ -2,7 +2,7 @@
 
 **MLRws Stereo 2.0.1, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
 
-MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../116_MLRws_Mono) (1.3.2, mono, 6-bit ADPCM).
+MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../119_MLRws_Mono) (1.3.2, mono, 6-bit ADPCM).
 
 ## About MLRws
 
@@ -28,7 +28,7 @@ MLRws Stereo needs a 16 MB program card. Flash `UF2/MLRws-Stereo-16MB-2.0.1.uf2`
 
 Recording slower than 1× (on the grid's REC page or in the sample manager) trades fidelity for time: at 0.25× a track holds four times as long (196.3 s mono).
 
-The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB card by mistake, it refuses to write tracks: recordings, copies and sample-manager uploads are refused, so it can never write over the firmware. For the 2 MB card, use [MLRws Mono](../116_MLRws_Mono).
+The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB card by mistake, it refuses to write tracks: recordings, copies and sample-manager uploads are refused, so it can never write over the firmware. For the 2 MB card, use [MLRws Mono](../119_MLRws_Mono).
 
 ## Changelog
 
@@ -87,7 +87,7 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 
 ### 1.3.0
 
-These notes are kept from the 1.3.x line (now [MLRws Mono](../116_MLRws_Mono), where the 1.3.1 to 1.3.3 fixes are listed), which 2.0 builds on. In 2.0 the 1.3.0 grid input (both inputs summed, the arm keys pick the output) is replaced by the stereo and dual mono input modes.
+These notes are kept from the 1.3.x line (now [MLRws Mono](../119_MLRws_Mono), where the 1.3.1 to 1.3.3 fixes are listed), which 2.0 builds on. In 2.0 the 1.3.0 grid input (both inputs summed, the arm keys pick the output) is replaced by the stereo and dual mono input modes.
 
 **Breaking change: 1.3.0 couldn't read tracks recorded with earlier firmware.** After the update every track loaded empty; settings carried over. The [bundled sample manager](#sample-manager-web-app) supports 1.3.x cards.
 

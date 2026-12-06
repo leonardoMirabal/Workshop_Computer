@@ -23,7 +23,7 @@ const C = require('../codecs.js');
 
 const WEB = path.resolve(__dirname, '..');
 const FW2 = path.resolve(WEB, '..');                       // releases/117_MLRws_Stereo
-const FW13 = path.resolve(FW2, '..', '116_MLRws_Mono');     // releases/116_MLRws_Mono, 1.3.x (read only)
+const FW13 = path.resolve(FW2, '..', '119_MLRws_Mono');     // releases/119_MLRws_Mono, 1.3.x (read only)
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mlrws-web-test-'));
 
 let failures = 0, passes = 0;

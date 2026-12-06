@@ -165,7 +165,7 @@
     return out;
   }
 
-  // ---- 6-bit ADPCM, 'MLR6' (bit-exact with releases/116_MLRws_Mono/adpcm.h) ----
+  // ---- 6-bit ADPCM, 'MLR6' (bit-exact with releases/119_MLRws_Mono/adpcm.h) ----
   const ADPCM6_SIGN = 0x20;
   const ADPCM6_MAG_MASK = 0x1F;
   const ADPCM6_INDEX_TABLE = [
@@ -463,7 +463,7 @@
   // ---- What the app tells the user about the connected card ----
 
   /* Product per track format: 'MLRP' tracks are MLRws Stereo (2.0, releases/
-   * 117_MLRws_Stereo), 'MLR6' MLRws Mono (1.3.x, 116_MLRws_Mono), 'MLR4'
+   * 117_MLRws_Stereo), 'MLR6' MLRws Mono (1.3.x, 119_MLRws_Mono), 'MLR4'
    * MLRws 1.2.x and earlier (15_MLRws). */
   const PRODUCTS = { [CODEC_PCM12]: 'MLRws Stereo', [CODEC_ADPCM6]: 'MLRws Mono', [CODEC_ADPCM4]: 'MLRws' };
 

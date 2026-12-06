@@ -1,4 +1,4 @@
-A web app companion to [MLRws Stereo](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo#readme) 2.0, which also handles cards running [MLRws Mono](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/116_MLRws_Mono#readme) 1.3.x and MLRws 1.2.x and earlier. Full web app docs [here](../panels/sample-manager.md).
+A web app companion to [MLRws Stereo](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo#readme) 2.0, which also handles cards running [MLRws Mono](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/119_MLRws_Mono#readme) 1.3.x and MLRws 1.2.x and earlier. Full web app docs [here](../panels/sample-manager.md).
 
 ## Origin
 
@@ -56,7 +56,7 @@ after the fact.
 
 - `test/card-detect.js`: the app connects, in a stub DOM, to each firmware's
   own sample manager (`device_mode.c` and `mlr.c` of `15_MLRws`,
-  `116_MLRws_Mono` and `117_MLRws_Stereo`, built for the host by
+  `119_MLRws_Mono` and `117_MLRws_Stereo`, built for the host by
   `test/emu/`) booted from flash images that firmware's engine recorded: 2 MB
   1.2.1, 2 MB and 16 MB Mono 1.3.1, 16 MB and 2 MB Stereo 2.0.0 (with the
   7-slot spare map), erased cards, damaged headers, and the 16 MB build on a

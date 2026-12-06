@@ -5,7 +5,7 @@
  * (device_mode.c; on 2.0 also flash_guard.c, the chip-size check) around a
  * flash chip held in RAM. Built once per firmware by emu.js:
  *   EMU_FW=121  releases/15_MLRws          (MLRws 1.2.1, 'MLR4', 2 MB layout)
- *   EMU_FW=131  releases/116_MLRws_Mono    (MLRws Mono 1.3.1, 'MLR6', 2 MB layout)
+ *   EMU_FW=131  releases/119_MLRws_Mono    (MLRws Mono 1.3.1, 'MLR6', 2 MB layout)
  *   EMU_FW=200  releases/117_MLRws_Stereo  (MLRws Stereo 2.0.0, 'MLRP', 7 slots;
  *                                           MLR_FLASH_BYTES 2 MB or 16 MB)
  *

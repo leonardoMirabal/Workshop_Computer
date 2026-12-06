@@ -13,13 +13,13 @@ card without having to play it into the audio input.
 - Hosted web app (firmware 1.2.1 and earlier): <https://dessertplanet.github.io/MLRws-web/>
 - Source of the hosted app: [`dessertplanet/MLRws-web`](https://github.com/dessertplanet/MLRws-web)
 
-![MLRws sample manager](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/116_MLRws_Mono/docs/images/web.png)
+![MLRws sample manager](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/web.png)
 
 ## Getting connected
 
 1. Power-cycle the Workshop Computer into a **USB-device** mode. The easiest
    path is to power up with nothing else plugged into the Computer's USB-C
-   port. MLRws comes up in [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/gridless.md) and will transition
+   port. MLRws comes up in [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/gridless.md) and will transition
    to sample-manager mode automatically once the web app connects. (If you
    power up *while already plugged into your host computer*, MLRws can also
    boot straight into sample-manager mode.)
@@ -96,7 +96,7 @@ limit (or hard-clamp if no good transient is available).
 ## Card settings
 
 With firmware 1.2.1 or later, a settings box above the tracks sets how the
-card's CV inputs behave in grid mode (see [CV inputs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/116_MLRws_Mono/panels/grid.md#cv-inputs)):
+card's CV inputs behave in grid mode (see [CV inputs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md#cv-inputs)):
 
 - **CV In 1**: pan offset. Tick **last touched** to follow the last track row
   you pressed on the grid, or tick any set of tracks 1–6 to offset them all.

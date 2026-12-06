@@ -18,7 +18,7 @@ const SIM_STUBS = path.join(REL, '117_MLRws_Stereo', 'tools', 'sim', 'stubs');
 const FIRMWARES = {
   '1.2.1': { dir: '15_MLRws', fw: 121, version: '1.2.1', rate: 24000,
     defs: ['MLR_TRACK_FLASH_SIZE=319488'] },
-  '1.3.1': { dir: '116_MLRws_Mono', fw: 131, version: '1.3.1', rate: 24000,
+  '1.3.1': { dir: '119_MLRws_Mono', fw: 131, version: '1.3.1', rate: 24000,
     defs: ['MLR_TRACK_FLASH_SIZE=319488'] },
   '2.0.0-2mb': { dir: '117_MLRws_Stereo', fw: 200, version: '2.0.0', rate: 32000, flashMb: 2,
     defs: ['MLR_FLASH_BYTES=2097152u', 'MLR_ERASE_SUSPEND=0'], guard: true, mixBlock: true },

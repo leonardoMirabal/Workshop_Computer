@@ -1,6 +1,6 @@
 # MLRws plan: six true stereo tracks, 12-bit PCM at 32 kHz
 
-Folder `releases/117_MLRws_Stereo`, started from 1.3.0 (`6847af6c`); the 1.3.x line lives on in `releases/116_MLRws_Mono`. One source, two firmwares: `MLR_FLASH_MB=2|16` picks the card at build time (`MLRws-Stereo-<N>MB-<version>.uf2`); both use the same 7-slot layout. The released card is 16 MB only.
+Folder `releases/117_MLRws_Stereo`, started from 1.3.0 (`6847af6c`); the 1.3.x line lives on in `releases/119_MLRws_Mono`. One source, two firmwares: `MLR_FLASH_MB=2|16` picks the card at build time (`MLRws-Stereo-<N>MB-<version>.uf2`); both use the same 7-slot layout. The released card is 16 MB only.
 
 ## Goal and fixed requirements
 

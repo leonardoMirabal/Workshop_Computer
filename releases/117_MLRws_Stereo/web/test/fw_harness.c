@@ -2,7 +2,7 @@
  * fw_harness.c — host-side reference for the web app tests.
  *
  * Built twice by run-tests.js with the firmware's own headers:
- *   -I releases/116_MLRws_Mono   (1.3.x: mlr.h + adpcm.h, 6-bit ADPCM 'MLR6')
+ *   -I releases/119_MLRws_Mono   (1.3.x: mlr.h + adpcm.h, 6-bit ADPCM 'MLR6')
  *   -I releases/117_MLRws_Stereo  -DMLR_V2  (2.0: mlr.h + pcm12.h, 'MLRP'),
  *        once per card size (-DMLR_FLASH_BYTES: 2 MB default, 16 MB)
  *

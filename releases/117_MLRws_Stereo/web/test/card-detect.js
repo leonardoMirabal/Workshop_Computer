@@ -12,7 +12,7 @@
  *   node releases/117_MLRws_Stereo/web/test/card-detect.js
  *
  * Firmwares: MLRws 1.2.1 (releases/15_MLRws), MLRws Mono 1.3.1
- * (116_MLRws_Mono), MLRws Stereo 2.0.0 (117_MLRws_Stereo; the 16 MB build
+ * (119_MLRws_Mono), MLRws Stereo 2.0.0 (117_MLRws_Stereo; the 16 MB build
  * that ships, and the 2 MB development build).
  */
 'use strict';
@@ -49,7 +49,7 @@ function uf2Payload(file) {
 console.log('Shipped UF2s');
 for (const [file, version, pcm] of [
   ['15_MLRws/UF2/MLRws.1.2.1.uf2', '1.2.1', false],
-  ['116_MLRws_Mono/UF2/MLRws-Mono-2MB-1.3.4.uf2', '1.3.4', false],
+  ['119_MLRws_Mono/UF2/MLRws-Mono-2MB-1.3.4.uf2', '1.3.4', false],
   ['117_MLRws_Stereo/UF2/MLRws-Stereo-16MB-2.0.1.uf2', '2.0.1', true],
 ]) {
   const p = uf2Payload(path.join(REL, file));
