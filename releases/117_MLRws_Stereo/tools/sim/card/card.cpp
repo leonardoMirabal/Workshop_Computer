@@ -1245,6 +1245,41 @@ static void od_grid()
 	check(mlr_od_state == MLR_OD_IDLE && mlr_rec_track < 0, "stopped: saved at the loop end (%d)", (int)mlr_od_state);
 }
 
+/* Stereo mode: the input monitor never dips or swaps sides while a track
+ * is armed and its take starts (In 1 on Out 1, In 2 on Out 2 throughout). */
+static double win_db(const std::vector<int16_t> &v, long from, long n)
+{
+	double e = 0;
+	for (long i = from; i < from + n; i++) { double x = v[i] / 2048.0; e += x * x; }
+	return 10.0 * log10(e / n + 1e-12);
+}
+static void mon_steady()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	mlr_monitor_mode = getenv("ARMED") ? MLR_MON_ARMED : MLR_MON_ALWAYS;
+	idle(0.3);
+	tone[0] = { 440, 0.3, 0 }; tone[1] = { 660, 0.3, 0 };
+	idle(0.5);
+	if (getenv("ARMED")) { tap(0, 1); idle(0.5); }
+	double l0 = band_db(outL, 440, 0.2), r0 = band_db(outR, 660, 0.2);
+	double lx = band_db(outL, 660, 0.2), rx = band_db(outR, 440, 0.2);
+	check(loud(l0) && loud(r0) && quiet(lx) && quiet(rx), "monitor: In 1 on Out 1, In 2 on Out 2 (%.1f / %.1f dB, cross %.1f / %.1f)", l0, r0, lx, rx);
+	long mark = (long)outL.size();
+	if (!getenv("ARMED")) tap(0, 1);   /* arm: Direct flow, empty track listens, the take starts on the input */
+	idle(1.5);
+	check(mlr_rec_track == 0, "the take runs (rec %d)", (int)mlr_rec_track);
+	long w = MLR_SAMPLE_RATE_HZ / 200;  /* 5 ms windows */
+	double ref = win_db(outL, mark - 4 * w, 4 * w), lo = 99, ror = win_db(outR, mark - 4 * w, 4 * w), lor = 99;
+	for (long i = mark; i + w <= (long)outL.size(); i += w) {
+		lo = fmin(lo, win_db(outL, i, w));
+		lor = fmin(lor, win_db(outR, i, w));
+	}
+	check(lo > ref - 1.5 && lor > ror - 1.5, "no dip while arming and starting: Out 1 min %.1f (ref %.1f), Out 2 min %.1f (ref %.1f) dB", lo, ref, lor, ror);
+	tap(0, 1); tone[0] = tone[1] = Tone(); idle(3.0);
+}
+
 /* Clock: the last master-row key tapped starts / stops it (Pulse Out 1
  * 16ths, Pulse Out 2 a reset pulse as it starts); held, Knob Main sets the
  * tempo with pickup and the grid shows it; the master stays. Saved. */
@@ -1613,6 +1648,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "takes_mono")) takes_mono();
 	else if (!strcmp(s, "mono_balance")) mono_balance();
 	else if (!strcmp(s, "od_grid")) od_grid();
+	else if (!strcmp(s, "mon_steady")) mon_steady();
 	else if (!strcmp(s, "clock_out")) clock_out();
 	else if (!strcmp(s, "sync_takes")) sync_takes();
 	else if (!strcmp(s, "ext_clock")) ext_clock();

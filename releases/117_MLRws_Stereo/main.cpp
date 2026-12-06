@@ -1614,7 +1614,29 @@ public:
 		bool mon_want = dry_level > 0 && mon_mode != MLR_MON_OFF &&
 		                (rec_armed_track >= 0 || sw == Switch::Up || mon_mode == MLR_MON_ALWAYS);
 		bool mon_want_thru = (mon_mode == MLR_MON_ALWAYS) && !mon_track_busy;
-		if (mon_want && mon_want_thru == mon_thru_) {
+		if (stereo_input()) {
+			/* Stereo mode: one fixed routing, never swapped, so arming,
+			 * a take or an overdub never interrupts the monitor: In 1 to
+			 * Out 1 and In 2 to Out 2, a single plugged input to both, at
+			 * Knob X's level. Armed mode fades it in while armed /
+			 * recording / switch Up; Always keeps it on. */
+			bool want = dry_level > 0 && mon_mode != MLR_MON_OFF &&
+			            (mon_mode == MLR_MON_ALWAYS || mon_track_busy || sw == Switch::Up);
+			if (want) {
+				uint16_t next = (uint16_t)(mon_fade_frac_ + MLR_MON_FADE_STEP);
+				mon_fade_frac_ = (next > 256u) ? 256u : next;
+			} else {
+				mon_fade_frac_ = (mon_fade_frac_ <= MLR_MON_FADE_STEP) ? 0u : (uint16_t)(mon_fade_frac_ - MLR_MON_FADE_STEP);
+			}
+			if (mon_fade_frac_ > 0) {
+				int32_t g = ((int32_t)dry_level * (int32_t)mon_fade_frac_) >> 8;
+				bool a1 = Connected(Input::Audio1), a2 = Connected(Input::Audio2);
+				int32_t l = audio_in1, r = audio_in2;
+				if (a1 != a2) l = r = a1 ? audio_in1 : audio_in2;
+				outL += (l * g) >> 8;
+				outR += (r * g) >> 8;
+			}
+		} else if (mon_want && mon_want_thru == mon_thru_) {
 			/* Latch channel/volume while the monitor is active so the
 			 * fade-out tail keeps using the right routing/gain after the
 			 * armed track or switch state changes. */
@@ -1641,7 +1663,9 @@ public:
 			mon_thru_ = mon_want_thru;  /* faded out: take the new routing */
 		}
 
-		if (mon_fade_frac_ > 0 && mon_thru_) {
+		if (stereo_input()) {
+			/* (mixed above) */
+		} else if (mon_fade_frac_ > 0 && mon_thru_) {
 			int32_t g = ((int32_t)dry_level * (int32_t)mon_fade_frac_) >> 8;
 			int32_t thru = ((int32_t)record_source_in(MLR_CH_AB, audio_in1, audio_in2) * g) >> 8;
 			outL += thru;
