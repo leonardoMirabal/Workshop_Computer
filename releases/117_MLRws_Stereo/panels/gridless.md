@@ -70,7 +70,7 @@ Main), and re-tasks every knob to operate on that track:
   armed and the active track's LED begins a slow flash. See
   [Recording](#recording-in-gridless-mode) below.
 - **Held while the Computer powers up:** swaps the
-  [input mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#input-mode-stereo-or-dual-mono)
+  [input mode](grid.md#input-mode-stereo-or-dual-mono)
   (stereo or dual mono) and saves it. At every power-up the LEDs show the
   mode for about a second: all six lit = stereo, left and right columns
   flashing in turn = dual mono. The held switch does nothing until you let it
@@ -85,8 +85,8 @@ are doing. CV ranges are the standard Workshop Computer ±6 V.
 
 - **Audio Out 1 / Audio Out 2** carry the stereo mix. Gridless mode has no
   pan or filter controls, but each track plays at the pan and low-pass filter
-  last set for it in [grid mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#pan) or in the
-  [sample manager](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md). A track you never panned sits hard on its
+  last set for it in [grid mode](grid.md#pan) or in the
+  [sample manager](sample-manager.md). A track you never panned sits hard on its
   recorded input's side (a stereo track at the centre), with the filter open.
 - **CV Out 1** is a clocked Turing-style pitch output. Pulse In 1 or Pulse In
   2 rising edges clock it. Main sets the probability/variation amount, X
@@ -140,11 +140,11 @@ starts**:
   the track is stored as channel 1 (plays back on Audio Out 1).
 - Audio In 1 unplugged, Audio In 2 plugged → captures from Audio In 2 and
   the track is stored as channel 2 (plays back on Audio Out 2).
-- Both plugged, [stereo input mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#input-mode-stereo-or-dual-mono)
+- Both plugged, [stereo input mode](grid.md#input-mode-stereo-or-dual-mono)
   (the default) → a stereo track: Audio In 1 is its left channel, Audio In 2
   its right, played on Audio Out 1 and Audio Out 2 through its balance. It
   holds half as much time as a mono track. With
-  [mono takes](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#takes-mono-or-stereo-stereo-mode)
+  [mono takes](grid.md#takes-mono-or-stereo-stereo-mode)
   turned on (set on a grid, bottom row col 10): A+B, as in dual mono mode below.
 - Both plugged, dual mono mode → captures Audio In 1 + Audio In 2 summed
   (A+B). The track plays at full level on both Audio Out 1 and Audio Out 2,
@@ -173,19 +173,19 @@ mid-recording does not switch inputs.
 
 Gridless mode has no control for the input monitor. It uses the setting saved
 from grid mode (hold DELETE and press the REC key, see
-[Input monitor](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#input-monitor)). With the monitor on it
+[Input monitor](grid.md#input-monitor)). With the monitor on it
 monitors while you record, as described above. With the monitor off, nothing from
 the inputs reaches the outputs while you record. Knob X still sets the record gain.
 
 Recording in gridless mode always replaces the track. The
-[Overdub](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#overdub)
+[Overdub](grid.md#overdub)
 record mode is set and used on 16-wide grids only; gridless ignores the saved
 setting.
 
 The MLRws sample-manager web app still works in gridless mode: just plug the
 Computer into a computer running the web app and MLRws will silently switch
 into sample-manager mode for the duration of the connection, then return to
-gridless when you disconnect. See [SampleMgr.md](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md) for details.
+gridless when you disconnect. See the [sample manager](sample-manager.md) for details.
 
 ## LEDs
 

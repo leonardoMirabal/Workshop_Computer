@@ -7,19 +7,19 @@ card as WAVs, audition or clear individual tracks, and trim/select regions
 before upload. It is the simplest way to put curated source material on the
 card without having to play it into the audio input.
 
-> **Use the web editor of the MLRws Stereo card.** MLRws Mono 1.3.x stores tracks as 6-bit ADPCM. The hosted web app below reads and writes only the 4-bit tracks of 1.2.1: uploads to a 1.3.x card load as empty tracks, and downloads from it don't decode. The web app bundled with [MLRws Stereo](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web) (the Web Editor button on the MLRws Stereo card page) detects the firmware version and reads and writes 1.3.x tracks; its [docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/sample-manager.md) cover 1.3.x too. The rest of this page describes the hosted app, which works the same way.
+> **Use the web editor of the MLRws Stereo card.** MLRws Mono 1.3.x stores tracks as 6-bit ADPCM. The hosted web app below reads and writes only the 4-bit tracks of 1.2.1: uploads to a 1.3.x card load as empty tracks, and downloads from it don't decode. The web app bundled with [MLRws Stereo](../../117_MLRws_Stereo/web) (the Web Editor button on the MLRws Stereo card page) detects the firmware version and reads and writes 1.3.x tracks; its [docs](../../117_MLRws_Stereo/panels/sample-manager.md) cover 1.3.x too. The rest of this page describes the hosted app, which works the same way.
 
-- Web app for MLRws Mono 1.3.x: [`releases/117_MLRws_Stereo/web/`](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web)
+- Web app for MLRws Mono 1.3.x: [`releases/117_MLRws_Stereo/web/`](../../117_MLRws_Stereo/web)
 - Hosted web app (firmware 1.2.1 and earlier): <https://dessertplanet.github.io/MLRws-web/>
 - Source of the hosted app: [`dessertplanet/MLRws-web`](https://github.com/dessertplanet/MLRws-web)
 
-![MLRws sample manager](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/web.png)
+![MLRws sample manager](../docs/images/web.png)
 
 ## Getting connected
 
 1. Power-cycle the Workshop Computer into a **USB-device** mode. The easiest
    path is to power up with nothing else plugged into the Computer's USB-C
-   port. MLRws comes up in [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/gridless.md) and will transition
+   port. MLRws comes up in [Gridless mode](gridless.md) and will transition
    to sample-manager mode automatically once the web app connects. (If you
    power up *while already plugged into your host computer*, MLRws can also
    boot straight into sample-manager mode.)
@@ -96,7 +96,7 @@ limit (or hard-clamp if no good transient is available).
 ## Card settings
 
 With firmware 1.2.1 or later, a settings box above the tracks sets how the
-card's CV inputs behave in grid mode (see [CV inputs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md#cv-inputs)):
+card's CV inputs behave in grid mode (see [CV inputs](grid.md#cv-inputs)):
 
 - **CV In 1**: pan offset. Tick **last touched** to follow the last track row
   you pressed on the grid, or tick any set of tracks 1–6 to offset them all.

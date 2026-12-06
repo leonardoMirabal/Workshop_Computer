@@ -1,4 +1,4 @@
-A web app companion to [MLRws Stereo](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo#readme) 2.0, which also handles cards running [MLRws Mono](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/119_MLRws_Mono#readme) 1.3.x and MLRws 1.2.x and earlier. Full web app docs [here](../panels/sample-manager.md).
+A web app companion to [MLRws Stereo](../README.md) 2.0, which also handles cards running [MLRws Mono](../../119_MLRws_Mono/README.md) 1.3.x and MLRws 1.2.x and earlier. Full web app docs [here](../panels/sample-manager.md).
 
 ## Origin
 

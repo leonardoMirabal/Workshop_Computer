@@ -220,4 +220,4 @@ protocols behind the same API. Key implementation details (learned from
 - Protocol implementation modelled on [dessertplanet/viii](https://github.com/dessertplanet/viii)
   and [monome/ansible](https://github.com/monome/ansible)
 - [monome](https://monome.org/) for the grid hardware and open mext protocol
-- [ComputerCard](https://github.com/TomWhitwell/Workshop_Computer) by Tom Whitwell
+- [ComputerCard](../../../Demonstrations+HelloWorlds/PicoSDK/ComputerCard) by Chris Johnson

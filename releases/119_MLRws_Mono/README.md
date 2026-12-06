@@ -1,8 +1,8 @@
 # MLRws Mono
 
-**MLRws Mono 1.3.3, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
+**MLRws Mono 1.3.4, for the stock 2 MB program card.** Based on [MLRws](../15_MLRws) by Dune Desormeaux; Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws) (MLRws 1.2.1).
 
-MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and changes how the card records and stores audio: tracks are stored as 6-bit ADPCM (instead of 4-bit) at 24 kHz, with less hiss and up to 17.5 s per track; both audio inputs are DC-blocked; grid recordings take Audio In 1 and Audio In 2 summed; there is a direct record flow, overdub on 16-wide grids, an input monitor switch and new filter slots; and 1.3.1 and 1.3.2 fix a long list of recording, overdub and flash bugs (see below). Tracks recorded with 1.2.1 don't load (settings carry over). For true stereo tracks on a 16 MB program card, see [MLRws Stereo](../117_MLRws_Stereo).
+MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and changes how the card records and stores audio: tracks are stored as 6-bit ADPCM (instead of 4-bit) at 24 kHz, with less hiss and up to 17.5 s per track; both audio inputs are DC-blocked; grid recordings take Audio In 1 and Audio In 2 summed; there is a direct record flow, overdub on 16-wide grids, an input monitor switch and new filter slots; and 1.3.1 to 1.3.4 fix a long list of recording, overdub and flash bugs (see below). Tracks recorded with 1.2.1 don't load (settings carry over). For true stereo tracks on a 16 MB program card, see [MLRws Stereo](../117_MLRws_Stereo).
 
 **Sample manager:** the hosted MLRws web app only writes the 4-bit tracks of 1.2.1. Use the web editor of the [MLRws Stereo](../117_MLRws_Stereo) card page instead (the Web Editor button there, or [`117_MLRws_Stereo/web`](../117_MLRws_Stereo/web) run locally): it reads and writes MLRws Mono 1.3.x cards (6-bit ADPCM) too.
 
@@ -10,26 +10,28 @@ MLRws Mono keeps the six mono tracks, grid and gridless modes of MLRws 1.2.1 and
 
 ![title pic](docs/images/title.jpg)
 
+*Adapted from Dune Desormeaux's original MLRws README ("I" and "my" are Dune):*
+
 MLRws is a remix of the classic MLR [grid](https://monome.org/docs/grid/)-based performance-oriented sample-cutting instrument originally developed by [tehn](https://nnnnnnnn.co) at monome as a Max MSP patch and subsequently ported to [norns](https://github.com/tehn/mlr). MLR has had many generations and was one of the original instruments implemented for the grid interface, as evidenced by this great video of tehn [performing on a grid prototype in 2007](https://hyper8.monome.org/tehn-with-monome-prototype/). In a way that is relatively unique to electronic instruments, MLR also has several virtuoso instrumentalists who have spent years learning its ins and outs such as [Daedelus who you can see absolutely shredding in this KEXP video](https://www.youtube.com/watch?v=Z_zIvFYQWig)
 
-MLRws is my own six-track, grid-optional spin on MLR that works within the constraints of the Workshop Computer and also gave me an oppotunity to demonstrate a few things that I hadn't tried yet on the Computer and provide example code for these things, namely:
+MLRws is my own six-track, grid-optional spin on MLR that works within the constraints of the Workshop Computer and also gave me an opportunity to demonstrate a few things that I hadn't tried yet on the Computer and provide example code for these things, namely:
 
 - Sample storage, recording, and playback using the on-card flash. This allows busting out of those goldfish-style time limits.
 
-- [ADPCM](https://en.wikipedia.org/wiki/Adaptive_differential_pulse-code_modulation-based) audio encoding, further reducing the number of bits needed to store a sample of audio (technically MLRws stores 6 bits per sample since 1.3.0, 4 before). This is the same tech that Brian Dorsey's excellent [Backyard Rain](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/42_backyard_rain) card uses for playback. I also noticed working on this project that ADPCM has additional compression, saturation, and noise-removal characteristics that I kind of love the sound of.
+- [ADPCM](https://en.wikipedia.org/wiki/Adaptive_differential_pulse-code_modulation) audio encoding, further reducing the number of bits needed to store a sample of audio (technically MLRws stores 6 bits per sample since 1.3.0, 4 before). This is the same tech that Brian Dorsey's excellent [Backyard Rain](../42_backyard_rain) card uses for playback. I also noticed working on this project that ADPCM has additional compression, saturation, and noise-removal characteristics that I kind of love the sound of.
 
-- USB Serial host-mode communication with a monome or DIY grid device via the monome mext [serial protocol](https://monome.org/docs/serialosc/serial.txt). You plug a grid right into the front of the computer. I'm hoping that the code for this problems can be leveraged to create more cards that have grid interfaces. [There is a detailed monome device protocol api doc here for those interested](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid-api.md)
+- USB Serial host-mode communication with a monome or DIY grid device via the monome mext [serial protocol](https://monome.org/docs/serialosc/serial.txt). You plug a grid right into the front of the computer. I'm hoping that the code for this can be leveraged to create more cards that have grid interfaces. [There is a detailed monome device protocol api doc here for those interested](panels/grid-api.md)
 
 ## Changelog
 
-### MLRws Mono 1.3.3 compared with MLRws 1.2.1
+### MLRws Mono 1.3.4 compared with MLRws 1.2.1
 
 - **Track format:** 6-bit ADPCM at 24 kHz (1.2.1: 4-bit ADPCM at 24 kHz), with less hiss. Up to 17.5 s per track at 1x, 70.1 s at 0.25x. Tracks recorded with 1.2.1 load empty; settings carry over.
 - **Inputs:** both audio inputs are DC-blocked. Every grid recording takes Audio In 1 and Audio In 2 summed. On 16-wide grids the arm key you use picks the output (col 0 = Audio Out 1, col 1 = Audio Out 2, both = A+B on both outputs), and since 1.3.2 it always sets where the track plays. In gridless mode, with both inputs plugged, a take records them summed (A+B) instead of Audio In 1 only.
 - **Direct record flow** (the new default): tap an arm key to record; an empty track listens and starts by itself when the input passes about -45 dBFS. The old arm-then-switch flow is still there (Switch flow, top row col 2).
 - **Overdub** (16-wide grids, top row col 3): layer the input onto a playing track. Passes run back to back while you keep recording, each on top of the last, with a dub level (0, 50, 75, 90 or 100 %, default 90 %) for the old audio.
 - **Input monitor switch:** on (the default) or off, from row 0 col 15 on 16-wide grids or DELETE + REC on any grid.
-- **Filter:** slots at 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open; every track starts at 8 kHz.
+- **Filter:** a 3-pole ladder with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open; every track starts open.
 - **Flash:** recorded pages are checked as they are written; many recording, overdub, copy and clear fixes (1.3.1).
 - **Sample manager:** use the web editor bundled with [MLRws Stereo](../117_MLRws_Stereo); the hosted MLRws web app only writes 1.2.1 tracks.
 
@@ -128,7 +130,7 @@ Bug fixes. Tracks and settings from 1.3.0 carry over.
 - Input monitor on/off: row 0 col 15 on 16-wide grids, or DELETE + REC.
 - Filter slots are now 600 Hz, 1.5 kHz, 4 kHz, 8 kHz and open.
 
-All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md).
+All of it is in the [grid docs](panels/grid.md).
 
 ### 1.2.1 (official MLRws, by Dune Desormeaux)
 
@@ -141,7 +143,7 @@ All of it is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer
 - Gridless mode plays every track with the pan and filter you last set on the grid.
 - The sample manager gets pan and filter controls, previews them, and has a new settings box for the CV inputs.
 
-Everything is in the [grid docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md) and [sample manager docs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/sample-manager.md).
+Everything is in the [grid docs](panels/grid.md) and [sample manager docs](panels/sample-manager.md).
 
 ## Known limits
 
@@ -161,7 +163,7 @@ For MLRws Mono 1.3.x, use the web editor that comes with the [MLRws Stereo](../1
 
 Via the grid it is possible to record at faster than 1x but **you will encounter potentially interesting weirdness**- only recommended if you like strange digital noise. The resampling trips over itself and encodes who-knows-what.
 
-[Detailed sample manager docs are here](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/sample-manager.md)
+[Detailed sample manager docs are here](panels/sample-manager.md)
 
 ## Modes
 
@@ -173,7 +175,7 @@ Note that MLRws does NOT use [iii](https://monome.org/docs/iii), and any grid de
 
 ![grid_host_mov](docs/images/Grid_host.mov)
 
-[Detailed grid docs are here](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md)
+[Detailed grid docs are here](panels/grid.md)
 
 The primary mode of MLRws is USB host with a grid device connected. This mode will be on you power-on the Workshop Computer (and/or system) with a grid plugged directly into the Computer via the USB-C port. Depending on your grid version you may need a specialized cable for this- older FTDI grids with USB Mini ports were tested using [this cable](https://www.amazon.com/dp/B00UUBS0SS?ref=ppx_pop_mob_ap_share) from amazon.
 
@@ -185,7 +187,7 @@ Note that the Workshop Computer determines whether it is in USB Host or USB Devi
 
 In order to support the broadest-possible range of grid devices, MLRws has a Grid-interaction mode that uses exactly the same protocol as the host-mode but allows a different usb host. The primary use case for this would be using a norns device as a host running the midigrid mod that allows you to use alternative grid controllers. To do this you will also need my purpose-built [gridproxy](https://github.com/dessertplanet/gridproxy) mod, that passes grid device traffic over to the Workshop Computer. install the mod from maiden with `;install https://github.com/dessertplanet/gridproxy` and then restart norns.
 
-Once you have your devices communicating, everything else is identical to the USB host grid mode. [The detailed grid doc applies here too.](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/grid.md)
+Once you have your devices communicating, everything else is identical to the USB host grid mode. [The detailed grid doc applies here too.](panels/grid.md)
 
 ### Gridless mode (no USB device required)
 
@@ -193,7 +195,7 @@ Once you have your devices communicating, everything else is identical to the US
 
 I wanted to make MLRws fun even for folks who don't have a grid- and also thought it would be interesting to design an interface for 6 tracks of audio using only the things on the Computer panel. For this I consulted the discord community and some very wild ideas came in! Where this mode landed is something like if a minimal MTM Radio Music (thanks Tom!) and a Make Noise RxMx had a baby. It's weird and modulatable and fun! Oh and of course it has a built in Turing Machine since that is of the Workshop idiom (thanks again Tom!)
 
-[Detailed gridless docs are here](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/gridless.md)
+[Detailed gridless docs are here](panels/gridless.md)
 
 ## Credits / Thank yous
 

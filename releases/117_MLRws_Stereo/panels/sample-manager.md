@@ -9,11 +9,11 @@ card without having to play it into the audio input.
 
 > **Use the app bundled with this firmware.** Firmware 2.0 stores tracks as
 > 12-bit PCM, which the hosted app below doesn't know yet (it writes the
-> 4-bit ADPCM tracks of 1.2.1). The copy in [`web/`](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web) reads and writes
+> 4-bit ADPCM tracks of 1.2.1). The copy in [`web/`](../web) reads and writes
 > every format: 12-bit PCM for 2.0, 6-bit ADPCM for 1.3.x, 4-bit ADPCM for
 > 1.2.x and earlier. See [Running the bundled app](#running-the-bundled-app).
 
-- Bundled web app: [`releases/117_MLRws_Stereo/web/`](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/117_MLRws_Stereo/web)
+- Bundled web app: [`releases/117_MLRws_Stereo/web/`](../web)
 - Hosted web app (firmware 1.2.1 and earlier; it doesn't support 1.3.x or 2.0): <https://dessertplanet.github.io/MLRws-web/>
 - Original source: [`dessertplanet/MLRws-web`](https://github.com/dessertplanet/MLRws-web) (the bundled copy is commit `1cdc0d3` plus the new formats)
 
@@ -37,13 +37,13 @@ page: `http://localhost` counts, a page opened straight from disk
 
 Any other static server on `localhost` or an `https://` host works too.
 
-![MLRws sample manager](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/117_MLRws_Stereo/docs/images/web.png)
+![MLRws sample manager](../docs/images/web.png)
 
 ## Getting connected
 
 1. Power-cycle the Workshop Computer into a **USB-device** mode. The easiest
    path is to power up with nothing else plugged into the Computer's USB-C
-   port. MLRws comes up in [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/gridless.md) and will transition
+   port. MLRws comes up in [Gridless mode](gridless.md) and will transition
    to sample-manager mode automatically once the web app connects. (If you
    power up *while already plugged into your host computer*, MLRws can also
    boot straight into sample-manager mode.)
@@ -83,7 +83,7 @@ For each of the six tracks the app shows:
 
 The **Card** line under the status names the connected card, e.g.
 `MLRws Stereo 2.0.1 · 16 MB card · 12-bit PCM 32 kHz, mono or stereo · up to
-49.1 s per track (24.5 s stereo)` or `MLRws Mono 1.3.3 · card size not
+49.1 s per track (24.5 s stereo)` or `MLRws Mono 1.3.4 · card size not
 reported (this firmware uses 2 MB of any card) · 6-bit ADPCM 24 kHz, mono`.
 The app only uploads tracks in that card's own format and length: a track
 that doesn't fit is refused before anything is sent. A track whose header is
@@ -143,7 +143,7 @@ limit (or hard-clamp if no good transient is available).
 ## Card settings
 
 With firmware 1.2.1 or later, a settings box above the tracks sets how the
-card's CV inputs behave in grid mode (see [CV inputs](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/117_MLRws_Stereo/panels/grid.md#cv-inputs)):
+card's CV inputs behave in grid mode (see [CV inputs](grid.md#cv-inputs)):
 
 - **CV In 1**: pan offset. Tick **last touched** to follow the last track row
   you pressed on the grid, or tick any set of tracks 1–6 to offset them all.

@@ -26,7 +26,7 @@ For populated tracks, CV1 pitch updates, CV2 envelope gates, Pulse Out 1 trigger
 
 ## CV inputs
 
-Both CV inputs act on the **last-touched track** (the last track row you pressed on the CUT or REC page) unless you choose otherwise. In the [sample-manager web app](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/sample-manager.md) you can tick any set of tracks for each input instead, to modulate several tracks at once.
+Both CV inputs act on the **last-touched track** (the last track row you pressed on the CUT or REC page) unless you choose otherwise. In the [sample-manager web app](sample-manager.md) you can tick any set of tracks for each input instead, to modulate several tracks at once.
 
 - **CV In 1**: *pan offset*. Shifts the target tracks' pan away from where you set it on the grid: 5 V covers the full width (12 pan steps), so 0 to +5 V sweeps a hard-left track all the way right and −5 to 0 V sweeps a hard-right track all the way left. It's clamped at the edges.
 - **CV In 2**: *filter cutoff* (the default) or *rotation*, chosen in the web app:
@@ -48,13 +48,13 @@ Pulse Out 1 and Pulse Out 2 follow output-enabled cut/gate activity as described
 
 Central to the grid layout on both pages is that the middle six rows of the grid are organized into horizontal tracks, one row per track for tracks 1–6 (top to bottom). The top row is reserved for navigation/patterns/recalls and the bottom row is the master-volume gradient bar.
 
-![Track layout](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/tracks.jpg)
+![Track layout](../docs/images/tracks.jpg)
 
 ## The top and bottom keys
 
 The keys at each of the four grid edges have common functionality no matter which page you are on in MLRws.
 
-![Row 0 chrome](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/chrome.jpg)
+![Row 0 chrome](../docs/images/chrome.jpg)
 
 
 ### Page selection
@@ -118,7 +118,7 @@ MLRws can mix the input into the outputs so you can hear what you record. **Knob
 - **On** (the default): Audio In 1 and Audio In 2 summed, at all times. While nothing is armed or recording it plays on both outputs. While a track is armed or recording it follows that track's level and output, and the change fades over in about a millisecond, so it doesn't click.
 - **Off**: nothing from the inputs reaches the outputs. Knob X still sets the record gain, and recording, Direct auto-start and playback work as usual.
 
-On 16-wide grids the last key of the top row (col 15) turns the monitor on and off; it's lit while the monitor is on. On any grid, hold DELETE and press the REC page key (top left) to do the same. The page doesn't change. The REC key confirms the new setting: three quick flashes = on, one long flash = off. The setting is saved with your other settings. Settings saved by earlier firmware in Armed or Always mode load as on. [Gridless mode](https://github.com/TomWhitwell/Workshop_Computer/blob/main/releases/119_MLRws_Mono/panels/gridless.md) monitors only while it records; off silences it there too.
+On 16-wide grids the last key of the top row (col 15) turns the monitor on and off; it's lit while the monitor is on. On any grid, hold DELETE and press the REC page key (top left) to do the same. The page doesn't change. The REC key confirms the new setting: three quick flashes = on, one long flash = off. The setting is saved with your other settings. Settings saved by earlier firmware in Armed or Always mode load as on. [Gridless mode](gridless.md) monitors only while it records; off silences it there too.
 
 The card has no analog through-path. The monitor is the input after the card has digitized it at 24 kHz, so it doesn't sound quite like the source. To hear the untouched source, split it before the card with a mult or a stackable cable, send one copy to Audio In and the other to your mixer, and turn the monitor off.
 
@@ -146,13 +146,13 @@ The CUT page is the performance heart of MLR. Each track row is a scrub bar that
 Output-enabled CUT keys update CV1, gate the CV2 ASR envelope, trigger Pulse Out 1, and hold Pulse Out 2 high while held. Empty track rows are always output-enabled and act as chromatic CV keyboards. Pitch runs left-to-right by semitone with guitar-like row tuning. Empty top-half rows show a dim major scale guide with brighter root notes while active or lingering; populated rows never show the guide. On 16-row grids, lower-half rows 9-14 provide the same CV/pulse keyboard and always-visible guide; the bottom corner keys, pressed simultaneously, toggles that guide.
 
 
-![CUT page](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/cut.jpg)
+![CUT page](../docs/images/cut.jpg)
 
 ## REC page: input, pan, mixer, reverse, filter, and speed
 
 The REC page (page 2) is the per-track parameter editor. We will break this page into parts for simplicity below.
 
-![REC page overview](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_overview.jpg)
+![REC page overview](../docs/images/rec_overview.jpg)
 
 ### Record arm and output
 
@@ -171,7 +171,7 @@ Older firmware plays an A+B track as an Audio In 1 track. The sample manager lis
 
 More details in [Recording](#recording)
 
-![rec_arm](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_arm.jpg)
+![rec_arm](../docs/images/rec_arm.jpg)
 
 ### Pan
 
@@ -193,14 +193,14 @@ bar instead of a mixer, indicating how much recording time remains at the curren
 
 In [Overdub](#overdub) mode (16-wide), on a track with audio that is armed or overdubbing, the five keys set the **dub level** instead, and the selected one is lit. The track's mixer level doesn't change. When nothing on the row is armed or overdubbing, they are the mixer again. Holding the row's reverse key still shows and sets the [filter](#filter) there.
 
-![REC mixer](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_mixer.jpg)
+![REC mixer](../docs/images/rec_mixer.jpg)
 
 
 ### Reverse
 
 Tap to flip playback direction. LED is bright when reverse is on. On 16-wide grids, holding the reverse key instead shows and sets the track's [filter](#filter); a quick tap (under about 0.3 s, with no filter key pressed) is still a reverse toggle.
 
-![REC reverse](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_reverse.jpg)
+![REC reverse](../docs/images/rec_reverse.jpg)
 
 ### Filter
 
@@ -228,7 +228,7 @@ Seven discrete pitch slots, symmetric around 1× speed. From the left, with the 
 
 Note that these intervals change depending on what speed you originally recorded the track.
 
-![REC speed](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_speed.jpg)
+![REC speed](../docs/images/rec_speed.jpg)
 
 ### Playback toggle and gated playback
 
@@ -237,7 +237,7 @@ The right most grid column on the REC page controls the playback state of each t
 Gate mode is per-track, so you can have some rows in gate mode and others
 in normal playback mode. Gate-mode state is saved alongside the recall, so each track returns to its last gated/normal setting after a power cycle.
 
-![rec_play](https://raw.githubusercontent.com/TomWhitwell/Workshop_Computer/main/releases/119_MLRws_Mono/docs/images/rec_play.jpg)
+![rec_play](../docs/images/rec_play.jpg)
 
 ### Track groups
 
