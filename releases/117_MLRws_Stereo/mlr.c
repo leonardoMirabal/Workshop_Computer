@@ -1393,13 +1393,15 @@ int __not_in_flash_func(mlr_pan_effective_q8)(int track)
 
 /* Recompute target gains from the (gliding) base pan + CV offset. Gains come
  * off the equal-power table at every glide position, so a sweep holds level.
- * A+B tracks are dual mono: unity on both outputs, pan ignored. A stereo
- * track's pan is a balance: centre plays both sides at unity, and moving
- * towards one side turns the other one down along the same cosine (L6 =
- * R silent, R6 = L silent). */
+ * A stereo track's pan is a balance: centre plays both sides at unity, and
+ * moving towards one side turns the other one down along the same cosine
+ * (L6 = R silent, R6 = L silent). In stereo input mode a mono A+B take
+ * (both inputs summed) pans the same way, so it sits in the stereo image;
+ * in dual mono A+B tracks play unity on both outputs, pan ignored. */
 static void __not_in_flash_func(pan_update_gains)(mlr_track_t *tr)
 {
-	if (tr->channels > 1u) {
+	if (tr->channels > 1u ||
+	    (tr->recorded_channel == MLR_CH_AB && mlr_input_mode == MLR_INPUT_STEREO)) {
 		int e = pan_effective_q8(tr);
 		tr->pan_gl = e > 0 ? pan_gain_interp(2 * e) : 32768u;
 		tr->pan_gr = e < 0 ? pan_gain_interp(-2 * e) : 32768u;

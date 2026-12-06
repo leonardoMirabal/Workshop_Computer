@@ -1170,6 +1170,61 @@ static void takes_mono()
 	check(mlr_take_mono == MLR_TAKE_MONO, "scene keeps mono takes");
 }
 
+/* Stereo mode, mono takes of both inputs summed (A+B): the balance key
+ * moves them like a stereo track (centre both sides full, L6 = Out 2
+ * silent, R6 = Out 1 silent). */
+static void mono_balance()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	idle(0.2);
+	tap(10, 7); idle(0.1);  /* mono takes */
+	bool ok = rig_take(0, 440, 0.4, 3.0, 0.3, 1.5);
+	check(ok && mlr_tracks[0].recorded_channel == MLR_CH_AB, "an A+B mono take (src %u)", mlr_tracks[0].recorded_channel);
+	cmd(LPF, 0, 4);
+	cmd(PLAY, 0, 3); idle(0.8);  /* 1x */
+	double l = band_db(outL, 440, 0.5), r = band_db(outR, 440, 0.5);
+	check(loud(l) && loud(r) && fabs(l - r) < 1.0, "centre: both outputs, same level (%.1f / %.1f dB)", l, r);
+	/* hold the balance key (col 1) and tap col 2 = L6 */
+	key(1, 1, true); idle(0.05); tap(2, 1); idle(0.05); key(1, 1, false);
+	idle(1.5);
+	l = band_db(outL, 440, 0.5); r = band_db(outR, 440, 0.5);
+	check(mlr_tracks[0].pan == -6 && loud(l) && quiet(r), "L6: Out 1 only (pan %d, %.1f / %.1f dB)", mlr_tracks[0].pan, l, r);
+	key(1, 1, true); idle(0.05); tap(6, 1); idle(0.05); key(1, 1, false);
+	idle(2.0);  /* the glide: 100 ms a step, 12 steps */
+	l = band_db(outL, 440, 0.5); r = band_db(outR, 440, 0.5);
+	check(mlr_tracks[0].pan == 6 && quiet(l) && loud(r), "R6: Out 2 only (pan %d, %.1f / %.1f dB)", mlr_tracks[0].pan, l, r);
+	cmd(STOP, 0); idle(0.2);
+}
+
+/* Overdub from the grid on a playing track (Overdub mode, Direct flow),
+ * with sync off and on: the arm key starts it at the loop point. */
+static void od_grid()
+{
+	boot();
+	ui_known(false);
+	jacks(true, true);
+	idle(0.2);
+	if (getenv("MONO")) { tap(10, 7); idle(0.1); }
+	if (getenv("SYNC")) { tap(14, 7); idle(0.1); }
+	bool ok = rig_take(0, 440, 0.4, 4.0, 0.3, 2.5);
+	printf("take ok %d len %u ch %u src %u\n", ok, mlr_tracks[0].length_samples, mlr_tracks[0].channels, mlr_tracks[0].recorded_channel);
+	cmd(LPF, 0, 4);
+	cmd(PLAY, 0, 3); idle(0.5);
+	tap(12, 7); idle(0.2);  /* Overdub mode */
+	printf("overdub mode %u playing %d speed %d loop %d\n", mlr_rec_overdub, mlr_tracks[0].playing, mlr_tracks[0].speed_frac, mlr_tracks[0].loop_active);
+	tone[0] = tone[1] = { 1500, 0.2, 0 };
+	tap(0, 1);
+	for (int i = 0; i < 12; i++) {
+		idle(0.5);
+		printf("t+%.1f od_state %d od_track %d rec %d armed %d playing %d\n", 0.5 * (i + 1), (int)mlr_od_state, (int)mlr_od_track,
+		       (int)mlr_rec_track, card->rec_armed_track, mlr_tracks[0].playing);
+	}
+	check(mlr_od_state == MLR_OD_ACTIVE || mlr_od_state == MLR_OD_FINISH || mlr_sim_overdub_commits > 0, "overdub runs");
+	tap(0, 1); tone[0] = tone[1] = Tone(); idle(4.0);
+}
+
 /* Clock: the last master-row key tapped starts / stops it (Pulse Out 1
  * 16ths, Pulse Out 2 a reset pulse as it starts); held, Knob Main sets the
  * tempo with pickup and the grid shows it; the master stays. Saved. */
@@ -1536,6 +1591,8 @@ int main(int argc, char **argv)
 	else if (!strcmp(s, "quality_rig")) quality_rig();
 	else if (!strcmp(s, "knob_pickup")) knob_pickup();
 	else if (!strcmp(s, "takes_mono")) takes_mono();
+	else if (!strcmp(s, "mono_balance")) mono_balance();
+	else if (!strcmp(s, "od_grid")) od_grid();
 	else if (!strcmp(s, "clock_out")) clock_out();
 	else if (!strcmp(s, "sync_takes")) sync_takes();
 	else if (!strcmp(s, "ext_clock")) ext_clock();
