@@ -1615,11 +1615,13 @@ public:
 		                (rec_armed_track >= 0 || sw == Switch::Up || mon_mode == MLR_MON_ALWAYS);
 		bool mon_want_thru = (mon_mode == MLR_MON_ALWAYS) && !mon_track_busy;
 		if (stereo_input()) {
-			/* Stereo mode: one fixed routing, never swapped, so arming,
-			 * a take or an overdub never interrupts the monitor: In 1 to
-			 * Out 1 and In 2 to Out 2, a single plugged input to both, at
-			 * Knob X's level. Armed mode fades it in while armed /
-			 * recording / switch Up; Always keeps it on. */
+			/* Stereo mode: the routing follows TAKES and the jacks only,
+			 * never arming, a take or an overdub, so the monitor is never
+			 * interrupted: TAKES MONO with both plugged sums In 1 + In 2
+			 * to the centre (as its A+B takes); TAKES STEREO sends In 1
+			 * to Out 1 and In 2 to Out 2; a single plugged input goes to
+			 * both. At Knob X's level. Armed mode fades it in while armed
+			 * / recording / switch Up; Always keeps it on. */
 			bool want = dry_level > 0 && mon_mode != MLR_MON_OFF &&
 			            (mon_mode == MLR_MON_ALWAYS || mon_track_busy || sw == Switch::Up);
 			if (want) {
@@ -1633,6 +1635,8 @@ public:
 				bool a1 = Connected(Input::Audio1), a2 = Connected(Input::Audio2);
 				int32_t l = audio_in1, r = audio_in2;
 				if (a1 != a2) l = r = a1 ? audio_in1 : audio_in2;
+				else if (mlr_take_mono == MLR_TAKE_MONO)
+					l = r = record_source_in(MLR_CH_AB, audio_in1, audio_in2);
 				outL += (l * g) >> 8;
 				outR += (r * g) >> 8;
 			}

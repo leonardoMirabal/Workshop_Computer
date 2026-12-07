@@ -1246,7 +1246,8 @@ static void od_grid()
 }
 
 /* Stereo mode: the input monitor never dips or swaps sides while a track
- * is armed and its take starts (In 1 on Out 1, In 2 on Out 2 throughout). */
+ * is armed and its take starts (In 1 on Out 1, In 2 on Out 2 throughout;
+ * with MONO set, TAKES MONO: In 1 + In 2 in the centre throughout). */
 static double win_db(const std::vector<int16_t> &v, long from, long n)
 {
 	double e = 0;
@@ -1259,13 +1260,19 @@ static void mon_steady()
 	ui_known(false);
 	jacks(true, true);
 	mlr_monitor_mode = getenv("ARMED") ? MLR_MON_ARMED : MLR_MON_ALWAYS;
+	bool mono = getenv("MONO") != nullptr;
+	mlr_take_mono = mono ? MLR_TAKE_MONO : MLR_TAKE_STEREO;
 	idle(0.3);
 	tone[0] = { 440, 0.3, 0 }; tone[1] = { 660, 0.3, 0 };
 	idle(0.5);
 	if (getenv("ARMED")) { tap(0, 1); idle(0.5); }
 	double l0 = band_db(outL, 440, 0.2), r0 = band_db(outR, 660, 0.2);
 	double lx = band_db(outL, 660, 0.2), rx = band_db(outR, 440, 0.2);
-	check(loud(l0) && loud(r0) && quiet(lx) && quiet(rx), "monitor: In 1 on Out 1, In 2 on Out 2 (%.1f / %.1f dB, cross %.1f / %.1f)", l0, r0, lx, rx);
+	if (mono)
+		check(loud(l0) && loud(r0) && loud(lx) && loud(rx) && fabs(l0 - rx) < 1.0 && fabs(r0 - lx) < 1.0,
+		      "TAKES MONO monitor: In 1 + In 2 in the centre (Out 1 %.1f / %.1f, Out 2 %.1f / %.1f dB)", l0, lx, rx, r0);
+	else
+		check(loud(l0) && loud(r0) && quiet(lx) && quiet(rx), "monitor: In 1 on Out 1, In 2 on Out 2 (%.1f / %.1f dB, cross %.1f / %.1f)", l0, r0, lx, rx);
 	long mark = (long)outL.size();
 	if (!getenv("ARMED")) tap(0, 1);   /* arm: Direct flow, empty track listens, the take starts on the input */
 	idle(1.5);
