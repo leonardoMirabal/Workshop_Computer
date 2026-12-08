@@ -204,6 +204,77 @@ static void reset_direct_replace()
 	if (led(3, 0) >= 8)  { tap(3, 0); idle(0.5); }
 }
 
+/* The monitor never dips or moves while a track is armed and its take
+ * starts: In 1 on both outputs (the only plugged input) throughout. */
+static double win_db(const std::vector<int16_t> &v, long from, long n)
+{
+	double e = 0;
+	for (long i = from; i < from + n; i++) { double x = v[i] / 2048.0; e += x * x; }
+	return 10.0 * log10(e / n + 1e-12);
+}
+static void mon_steady()
+{
+	const double F = 440.0;
+	reset_direct_replace();
+	hold_delete_tap(1, 1);
+	tap(15, 0); idle(0.5);  /* monitor on */
+	tone_f = F; tone_amp = 0.3; idle(0.5);
+	double l0 = band_db(outL, F, 0.2), r0 = band_db(outR, F, 0.2);
+	check("monitor: In 1 on both outputs", loud(l0) && fabs(l0 - r0) < 0.5, r0 - l0);
+	long mark = (long)outL.size();
+	tap(1, 1);  /* arm on col 1 (Out 2): the empty track listens, the take starts on the input */
+	idle(1.5);
+	check("the take runs", mlr_rec_track == 0, (double)mlr_rec_track);
+	long w = MLR_SAMPLE_RATE_HZ / 200;  /* 5 ms windows */
+	double refl = win_db(outL, mark - 4 * w, 4 * w), refr = win_db(outR, mark - 4 * w, 4 * w), lo = 99, ro = 99;
+	for (long i = mark; i + w <= (long)outL.size(); i += w) {
+		lo = fmin(lo, win_db(outL, i, w));
+		ro = fmin(ro, win_db(outR, i, w));
+	}
+	check("no dip on Out 1 while arming and starting", lo > refl - 1.5, lo - refl);
+	check("no dip on Out 2 while arming and starting", ro > refr - 1.5, ro - refr);
+	tap(1, 1); tone_amp = 0; idle(3.5);
+	tap(15, 0); idle(0.5);
+}
+
+/* Overdub from the grid (Overdub mode, Direct flow): the speed keys show
+ * the overdub's place in the loop; a tap while a stopped overdub finishes
+ * its pass turns it back on at once. */
+static void od_resume()
+{
+	const double F1 = 1000.0, FOD = 1500.0;
+	reset_direct_replace();
+	hold_delete_tap(0, 1);
+	tap(0, 1); idle(0.4); tone_f = F1; tone_amp = 0.3; idle(3.2);
+	tap(0, 1); tone_amp = 0; idle(3.5);
+	check("take on track 1", mlr_tracks[0].length_samples > 0 && mlr_tracks[0].playing, band_db(outL, F1));
+	tap(3, 0); idle(0.5);  /* Overdub mode */
+	tap(0, 1); tone_f = FOD; tone_amp = 0.1;
+	idle(4.5);
+	state("running");
+	check("overdub runs", mlr_od_state == MLR_OD_ACTIVE, (double)mlr_od_state);
+	double len_s = (double)mlr_tracks[0].length_samples / MLR_SAMPLE_RATE_HZ;
+	int lit0 = 0, lit1 = 0;
+	for (int c = 8; c < 15; c++) lit0 += led(c, 1) == 12;
+	idle(len_s / 3.0);
+	for (int c = 8; c < 15; c++) lit1 += led(c, 1) == 12;
+	check("speed keys: the loop position bar moves", mlr_od_state == MLR_OD_ACTIVE && (lit1 > lit0 || lit1 < lit0 - 3),
+	      (double)(lit1 - lit0));
+	/* stop early in a pass, so the tap below comes before it ends */
+	while (mlr_tracks[0].playhead > mlr_tracks[0].length_samples / 5) idle(0.005);
+	tap(0, 1); idle(0.1);
+	check("stopped: finishing the pass", mlr_od_state == MLR_OD_FINISH, (double)mlr_od_state);
+	idle(0.3);
+	tap(0, 1); idle(0.05);
+	check("tap while finishing: overdub on again at once", mlr_od_state == MLR_OD_ACTIVE && mlr_rec_track == 0,
+	      (double)mlr_od_state);
+	idle(6.0);
+	check("and it keeps going, pass after pass", mlr_od_state == MLR_OD_ACTIVE, (double)mlr_od_state);
+	tap(0, 1); tone_amp = 0; idle(4.5);
+	check("stopped: saved at the loop end", mlr_od_state == MLR_OD_IDLE && mlr_rec_track < 0, (double)mlr_od_state);
+	tap(3, 0); idle(0.5);
+}
+
 static void odreplacekey()
 {
 	const double F1 = 1000.0, F2 = 700.0, FOD = 1500.0;
@@ -555,6 +626,8 @@ int main(int argc, char **argv)
 	card->sim.knobs[ComputerCard::X] = 4095;
 	if (getenv("DUB")) mlr_dub_q8 = (uint16_t)atoi(getenv("DUB"));  /* as if saved */
 	if (!strcmp(argv[1], "odlanekey")) odlanekey();
+	else if (!strcmp(argv[1], "od_resume")) od_resume();
+	else if (!strcmp(argv[1], "mon_steady")) mon_steady();
 	else if (!strcmp(argv[1], "odreplacekey")) odreplacekey();
 	else if (!strcmp(argv[1], "lanestage")) lanestage();
 	else if (!strcmp(argv[1], "trackstage")) trackstage();

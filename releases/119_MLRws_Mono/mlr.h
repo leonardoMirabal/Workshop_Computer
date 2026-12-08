@@ -502,6 +502,7 @@ extern volatile uint8_t mlr_od_state;   /* MLR_OD_* */
 extern int16_t          mlr_od_input;   /* core 0: this sample's input (12-bit, Knob X applied),
                                          * set before mlr_play_mix_dual() while Active */
 bool     mlr_overdub_allowed(int track);  /* 1x forward, no loop/rotation/gate, >= 2 s, idle engine */
+bool     mlr_overdub_resume(int track);   /* finishing pass of this track: overdub on again, at once */
 bool     mlr_overdub_start(int track);    /* false = refused, nothing changed */
 
 extern volatile int    mlr_recall_active;  /* currently selected recall (-1=none) */

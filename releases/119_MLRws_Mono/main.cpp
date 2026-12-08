@@ -1335,58 +1335,35 @@ public:
 #endif
 		int32_t outL = (int32_t)mix;
 		int32_t outR = (int32_t)mix_r;
-		/* Monitor: Armed mode = while armed/recording/switch Up, routed like
-		 * the track. Always mode adds a through (In 1 + In 2 summed, the A+B
-		 * source, on both outputs) while nothing is armed or recording. A
-		 * routing change fades out, swaps, then fades back in, so it never
-		 * clicks. */
+		/* Monitor: one fixed routing, never swapped, so arming, a take or
+		 * an overdub never interrupts it: In 1 + In 2 summed in the centre
+		 * (the A+B source, on both outputs), a single plugged input on
+		 * both, at Knob X's level. Armed mode (old scenes load as On) fades
+		 * it in while armed / recording / switch Up; Always keeps it on. */
 		uint8_t mon_mode = mlr_monitor_mode;
 		bool mon_track_busy = (rec_armed_track >= 0 || mlr_rec_track >= 0);
 		bool mon_want = dry_level > 0 && mon_mode != MLR_MON_OFF &&
-		                (rec_armed_track >= 0 || sw == Switch::Up || mon_mode == MLR_MON_ALWAYS);
-		bool mon_want_thru = (mon_mode == MLR_MON_ALWAYS) && !mon_track_busy;
-		if (mon_want && mon_want_thru == mon_thru_) {
-			/* Latch channel/volume while the monitor is active so the
-			 * fade-out tail keeps using the right routing/gain after the
-			 * armed track or switch state changes. */
+		                (mon_mode == MLR_MON_ALWAYS || mon_track_busy || sw == Switch::Up);
+		{
+			/* the last armed/rec track's input: the default record source
+			 * once it is disarmed (see dry_in above) */
 			int mon_track = (mlr_rec_track >= 0) ? mlr_rec_track : rec_armed_track;
-			if (mon_track >= 0) {
-				mon_vol_last_ = mlr_tracks[mon_track].volume_frac;
-				mon_ch_last_  = mlr_tracks[mon_track].recorded_channel;
-				mon_gl_last_  = mlr_tracks[mon_track].pan_gl;
-				mon_gr_last_  = mlr_tracks[mon_track].pan_gr;
-			}
+			if (mon_track >= 0) mon_ch_last_ = mlr_tracks[mon_track].recorded_channel;
+		}
+		if (mon_want) {
 			uint16_t next = (uint16_t)(mon_fade_frac_ + MLR_MON_FADE_STEP);
 			mon_fade_frac_ = (next > 256u) ? 256u : next;
-		} else if (mon_fade_frac_ > 0) {
-			mon_fade_frac_ = (mon_fade_frac_ <= MLR_MON_FADE_STEP)
-				? 0u
-				: (uint16_t)(mon_fade_frac_ - MLR_MON_FADE_STEP);
-		} else if (mon_want) {
-			mon_thru_ = mon_want_thru;  /* faded out: take the new routing */
+		} else {
+			mon_fade_frac_ = (mon_fade_frac_ <= MLR_MON_FADE_STEP) ? 0u : (uint16_t)(mon_fade_frac_ - MLR_MON_FADE_STEP);
 		}
-
-		if (mon_fade_frac_ > 0 && mon_thru_) {
+		if (mon_fade_frac_ > 0) {
 			int32_t g = ((int32_t)dry_level * (int32_t)mon_fade_frac_) >> 8;
-			int32_t thru = ((int32_t)record_source_in(MLR_CH_AB, audio_in1, audio_in2) * g) >> 8;
+			bool a1 = Connected(Input::Audio1), a2 = Connected(Input::Audio2);
+			int32_t in = (a1 != a2) ? (a1 ? audio_in1 : audio_in2)
+			                        : record_source_in(MLR_CH_AB, audio_in1, audio_in2);
+			int32_t thru = (in * g) >> 8;
 			outL += thru;
 			outR += thru;
-		} else if (mon_fade_frac_ > 0) {
-			int32_t in_scaled = ((int32_t)dry_in * (int32_t)dry_level) >> 8;
-			in_scaled = (in_scaled * (int32_t)mon_vol_last_) >> 8;
-			in_scaled = (in_scaled * (int32_t)mon_fade_frac_) >> 8;
-			if (mlr_pan_enabled) {
-				/* same pan as the track's playback, so monitoring matches */
-				outL += (in_scaled * (int32_t)mon_gl_last_) >> 15;
-				outR += (in_scaled * (int32_t)mon_gr_last_) >> 15;
-			} else if (mon_ch_last_ == MLR_CH_AB) {
-				outL += in_scaled;
-				outR += in_scaled;
-			} else if (mon_ch_last_ == MLR_CH_B) {
-				outR += in_scaled;
-			} else {
-				outL += in_scaled;
-			}
 		}
 		outL = (outL * (int32_t)master_level) >> 8;
 		outR = (outR * (int32_t)master_level) >> 8;
@@ -1656,10 +1633,7 @@ private:
 	bool       arm_snap_persist_ = false;
 	uint32_t   refuse_flash_samples_remaining_ = 0;
 	uint16_t   mon_fade_frac_ = 0;   /* monitor fade-in envelope, 0..256 */
-	uint16_t   mon_vol_last_  = 256; /* last-known armed/rec track volume_frac */
 	uint8_t    mon_ch_last_   = GRID_ARM_ALWAYS_AB ? MLR_CH_AB : 0;   /* last-known armed/rec track recorded_channel */
-	uint16_t   mon_gl_last_   = 32768u, mon_gr_last_ = 0;  /* ...and its pan gains */
-	bool       mon_thru_      = false; /* monitor routing: In 1 + In 2 on both outputs (Always, nothing armed) */
 	volatile int8_t pan_mode_track_ = -1; /* REC page pan mode (both arm keys held), -1 = off */
 	volatile uint8_t lpf_hold_mask_ = 0;   /* REC page: reverse keys held -> those rows show/set the low-pass */
 	uint8_t    lpf_edited_mask_ = 0;       /* a cutoff key was pressed during that row's hold */
@@ -2937,6 +2911,19 @@ private:
 		/* Direct flow, switch in the middle: the arm keys record. */
 		bool direct = !rec_pos && mlr_rec_flow == MLR_REC_FLOW_DIRECT;
 
+		/* The row's overdub was stopped and is still finishing its pass: a
+		 * tap that would start it turns it back on at once (no wait for the
+		 * commit and a whole loop). */
+		if ((direct || rec_pos) && mlr_od_track == track && mlr_od_state == MLR_OD_FINISH &&
+		    begin_record(track) == REC_STARTED) {
+			rec_armed_track = track;
+			rec_speed_accum = 0;
+			if (direct) rec_auto_gated_ = true;
+			else rec_gated = true;
+			direct_start_pending_ = false;
+			return;
+		}
+
 		/* A Direct take (tap or input level) stops on any arm key, and the
 		 * tapped row is armed below in the same press (an empty one listens,
 		 * one with audio records once the take is flushed). Its own row
@@ -3078,6 +3065,10 @@ private:
 	 * its arm key flickers. */
 	RecStart __attribute__((noinline)) __not_in_flash("begin_record") begin_record(int track)
 	{
+		if (overdub_applies(track) && mlr_overdub_resume(track)) {  /* stopped, still finishing: on again */
+			arm_snap_track_ = -1;
+			return REC_STARTED;
+		}
 		if (mlr_od_state != MLR_OD_IDLE) return REC_BUSY;
 		if (overdub_applies(track)) {
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
@@ -3124,7 +3115,8 @@ private:
 	 * start; the switch never stops it (rec_auto_gated_), an arm key does. */
 	void __not_in_flash("start_direct_record") start_direct_record(int track)
 	{
-		if (mlr_od_state != MLR_OD_IDLE) return;  /* an overdub is finishing: retry */
+		/* an overdub is finishing: retry (its own track: begin_record turns it on again) */
+		if (mlr_od_state != MLR_OD_IDLE && !(mlr_od_track == track && mlr_od_state == MLR_OD_FINISH)) return;
 		if (resume_after_arm_track_ == track)
 			resume_after_arm_track_ = -1;
 		/* an overdub plays on through the take */
@@ -4711,12 +4703,26 @@ private:
 
 				grid.frameLedUnchecked(7, row, mlr_tracks[t].reverse ? 12 : 4);
 
-				/* cols 8–14: speed selection (col 11 = 1x) — show for all tracks */
-				int speed_col = mlr_tracks[t].speed_shift + 11;
-				if (speed_col >= 8 && speed_col <= 14)
-					grid.frameLedUnchecked(speed_col, row, 14);
-				if (speed_col != 11)
-					grid.frameLedUnchecked(11, row, 3);  /* dim 1x indicator when not selected */
+				/* cols 8–14: speed selection (col 11 = 1x) — show for all tracks;
+				 * an overdub (armed and waiting for the loop point, running or
+				 * finishing its pass) shows its place in the loop there
+				 * instead, filling like a first take's progress (speed is
+				 * locked at 1x meanwhile) */
+				const mlr_track_t *otr = &mlr_tracks[t];
+				if (dub_row(t) && otr->playing && otr->length_samples) {
+					uint32_t pos = (uint32_t)(((uint64_t)otr->playhead * 7u) / otr->length_samples);
+					if (pos > 7) pos = 7;
+					for (uint32_t c = 0; c < pos; c++)
+						grid.frameLedUnchecked((int)c + 8, row, mlr_od_track == t && mlr_od_state >= MLR_OD_ACTIVE ? 12 : 5);
+					if (pos < 7)
+						grid.frameLedUnchecked((int)pos + 8, row, (rec_blink & 2) ? 8 : 0);
+				} else {
+					int speed_col = mlr_tracks[t].speed_shift + 11;
+					if (speed_col >= 8 && speed_col <= 14)
+						grid.frameLedUnchecked(speed_col, row, 14);
+					if (speed_col != 11)
+						grid.frameLedUnchecked(11, row, 3);  /* dim 1x indicator when not selected */
+				}
 
 				if (lpf_hold_mask_ & (1u << t)) {
 					/* low-pass at its current (possibly gliding) position: bright

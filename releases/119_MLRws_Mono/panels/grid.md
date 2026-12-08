@@ -115,7 +115,7 @@ Hold the delete key by itself for 5 seconds to reset the current REC page parame
 
 MLRws can mix the input into the outputs so you can hear what you record. **Knob X** sets its level. The monitor is on or off:
 
-- **On** (the default): Audio In 1 and Audio In 2 summed, at all times. While nothing is armed or recording it plays on both outputs. While a track is armed or recording it follows that track's level and output, and the change fades over in about a millisecond, so it doesn't click.
+- **On** (the default): Audio In 1 and Audio In 2 summed in the centre (a single plugged input on both outputs), at all times, at Knob X's level. Nothing about it changes when you arm a track, record or overdub, so it is never interrupted.
 - **Off**: nothing from the inputs reaches the outputs. Knob X still sets the record gain, and recording, Direct auto-start and playback work as usual.
 
 On 16-wide grids the last key of the top row (col 15) turns the monitor on and off; it's lit while the monitor is on. On any grid, hold DELETE and press the REC page key (top left) to do the same. The page doesn't change. The REC key confirms the new setting: three quick flashes = on, one long flash = off. The setting is saved with your other settings. Settings saved by earlier firmware in Armed or Always mode load as on. [Gridless mode](gridless.md) monitors only while it records; off silences it there too.
@@ -258,7 +258,7 @@ playback-only; recording is capped at 1×.
 
 While a track is armed or recording, **Knob X** controls how loud the input
 is recorded. The same level is applied to the monitor mix so what you hear
-matches what you'll capture. The track level from the grid mixer is applied to monitoring and playback, but recording captures the input using only the input gain.
+matches what you'll capture. The track level from the grid mixer is applied to playback only; recording captures the input using only the input gain.
 
 When the maximum recording length is reached the track auto-stops.
 
