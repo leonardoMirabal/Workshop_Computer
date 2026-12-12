@@ -2072,6 +2072,21 @@ static uint32_t __not_in_flash_func(rec_flush_partial)(void)
 
 static void od_commit(bool junction);
 
+/* A stop from the user: an overdub (running, or finishing its pass)
+ * commits at once, core 1 completing the pass with the previous pass's
+ * audio (the junction), which is what the muted finishing pass would write,
+ * so the stop and the disarm don't wait for the loop end. Anything else as
+ * mlr_stop_record. */
+void __not_in_flash_func(mlr_stop_record_now)(void)
+{
+	if (mlr_od_state >= MLR_OD_ACTIVE) {
+		od_commit(true);
+		mlr_rec_track = -1;
+		return;
+	}
+	mlr_stop_record();
+}
+
 void __not_in_flash_func(mlr_stop_record)(void)
 {
 	if (mlr_od_state != MLR_OD_IDLE) {
@@ -2177,17 +2192,6 @@ bool __not_in_flash_func(mlr_overdub_allowed)(int track)
 	    mlr_flushing || mlr_copying)
 		return false;
 	return od_track_ok(track);
-}
-
-/* The track's overdub was stopped and is finishing its pass (input muted):
- * a new start turns it back on at once, on the same pass, instead of
- * waiting a whole loop for the commit and the next wrap. */
-bool __not_in_flash_func(mlr_overdub_resume)(int track)
-{
-	if (track < 0 || track != mlr_od_track || mlr_od_state != MLR_OD_FINISH) return false;
-	mlr_od_state = MLR_OD_ACTIVE;
-	mlr_rec_track = track;
-	return true;
 }
 
 bool __not_in_flash_func(mlr_overdub_start)(int track)

@@ -721,7 +721,7 @@ static void odreplacekey()
 	check(loud(band_db(outR, F1)) && quiet(band_db(outL, F1)), "0 take on col 1 -> Out 2 (%.1f dB)", band_db(outR, F1));
 
 	/* 1. the other key (col 0): an overdub, the track moves to Out 1 */
-	uint32_t passes0 = mlr_sim_overdub_passes, commits0 = mlr_sim_overdub_commits;
+	uint32_t passes0 = mlr_sim_overdub_passes, commits0 = mlr_sim_overdub_commits + mlr_sim_overdub_junctions;
 	tap(0, 1); tone_in(FOD, 0.1); idle(5.0);
 	track_state("step 1", 0);
 	idle(1.0);
@@ -731,13 +731,14 @@ static void odreplacekey()
 	      band_db(outL, F1));
 	tap(0, 1); tone_in(0, 0); idle(4.5);
 	track_state("step 1 stop", 0);
-	check(mlr_sim_overdub_commits == commits0 + 1 && mlr_od_state == MLR_OD_IDLE, "1 ... committed once (+%u)",
-	      mlr_sim_overdub_commits - commits0);
+	/* a stop commits at once (a junction: the rest of the pass is the old audio) */
+	check(mlr_sim_overdub_commits + mlr_sim_overdub_junctions == commits0 + 1 && mlr_od_state == MLR_OD_IDLE,
+	      "1 ... committed once (+%u)", mlr_sim_overdub_commits + mlr_sim_overdub_junctions - commits0);
 	idle(1.0);
 	check(loud(band_db(outL, F1)) && quiet(band_db(outR, F1)), "1 ... afterwards old audio on Out 1 (%.1f dB)",
 	      band_db(outL, F1));
-	check(loud(band_db(outL, FOD)) && quiet(band_db(outR, FOD)) && mlr_sim_overdub_passes > passes0,
-	      "1 ... and the overdub on Out 1 (%.1f dB)", band_db(outL, FOD));
+	check(loud(band_db(outL, FOD)) && quiet(band_db(outR, FOD)),
+	      "1 ... and the overdub on Out 1 (%.1f dB, passes +%u)", band_db(outL, FOD), mlr_sim_overdub_passes - passes0);
 
 	/* 2. the lane's own key (col 0) still replaces */
 	commits0 = mlr_sim_overdub_commits;
@@ -1224,25 +1225,28 @@ static void od_grid()
 	check(mlr_od_state == MLR_OD_ACTIVE || mlr_od_state == MLR_OD_FINISH || mlr_sim_overdub_commits > 0, "overdub runs");
 	/* the speed keys show the place in the loop: a bar that fills */
 	{
-		double len_s = (double)mlr_tracks[0].length_samples / MLR_SAMPLE_RATE_HZ;
+		double len_q = (double)mlr_tracks[0].length_samples / MLR_SAMPLE_RATE_HZ;
 		int lit0 = 0, lit1 = 0;
 		for (int c = 8; c < 15; c++) lit0 += sim_grid_led[1][c] == 12;
-		idle(len_s / 3.0);
+		idle(len_q / 3.0);
 		for (int c = 8; c < 15; c++) lit1 += sim_grid_led[1][c] == 12;
 		check(mlr_od_state == MLR_OD_ACTIVE && (lit1 > lit0 || lit1 < lit0 - 3), "speed keys: the loop position bar moves (%d -> %d)", lit0, lit1);
 	}
-	/* stop (it finishes the pass, input muted), then a tap before the pass
-	 * ends: overdubbing again at once, no wait for the next loop */
-	tap(0, 1); idle(0.1);
-	check(mlr_od_state == MLR_OD_FINISH, "stopped: finishing the pass (%d)", (int)mlr_od_state);
-	idle(0.3);
-	tap(0, 1); idle(0.05);
-	check(mlr_od_state == MLR_OD_ACTIVE && mlr_rec_track == 0, "tap while finishing: overdub on again at once (%d)", (int)mlr_od_state);
+	/* stop mid-pass: saved and disarmed at once (the rest of the loop is
+	 * the previous pass), no wait for the loop end; the overdub is kept */
+	while (mlr_tracks[0].playhead > mlr_tracks[0].length_samples / 5) idle(0.005);
+	tap(0, 1); tone[0] = tone[1] = Tone(); idle(0.1);
+	check(mlr_od_state == MLR_OD_IDLE && mlr_rec_track < 0 && card->rec_armed_track < 0,
+	      "stop mid-pass: saved and disarmed at once (od %d rec %d armed %d)", (int)mlr_od_state, (int)mlr_rec_track, card->rec_armed_track);
+	double len_s = (double)mlr_tracks[0].length_samples / MLR_SAMPLE_RATE_HZ;
+	idle(len_s + 0.5);
+	double o = band_db(outL, 1500, len_s), k = band_db(outL, 440, len_s);
+	check(loud(o) && loud(k) && mlr_tracks[0].playing, "next loop: the overdub and the take play (%.1f / %.1f dB)", o, k);
 	uint32_t c0 = mlr_sim_overdub_commits;
-	idle(6.0);
-	check(mlr_od_state == MLR_OD_ACTIVE, "and it keeps going, pass after pass (%d)", (int)mlr_od_state);
-	tap(0, 1); tone[0] = tone[1] = Tone(); idle(4.0);
-	check(mlr_od_state == MLR_OD_IDLE && mlr_rec_track < 0, "stopped: saved at the loop end (%d)", (int)mlr_od_state);
+	tap(0, 1); idle(len_s * 2 + 0.5);
+	check(mlr_od_state == MLR_OD_ACTIVE, "a new overdub starts after it (%d, commits %u)", (int)mlr_od_state, c0);
+	tap(0, 1); idle(0.5);
+	check(mlr_od_state == MLR_OD_IDLE && card->rec_armed_track < 0, "and stops at once again (%d)", (int)mlr_od_state);
 }
 
 /* Stereo mode: the input monitor never dips or swaps sides while a track

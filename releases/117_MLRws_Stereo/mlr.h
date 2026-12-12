@@ -647,7 +647,6 @@ extern int16_t          mlr_od_input;   /* core 0: this sample's input (12-bit, 
                                          * set before mlr_play_mix_dual() while Active; L of a stereo track */
 extern int16_t          mlr_od_input_r; /* the same for R (stereo tracks only) */
 bool     mlr_overdub_allowed(int track);  /* 1x forward, no loop/rotation/gate, >= 2 s, idle engine */
-bool     mlr_overdub_resume(int track);   /* finishing pass of this track: overdub on again, at once */
 bool     mlr_overdub_start(int track);    /* false = refused, nothing changed */
 
 extern volatile int    mlr_recall_active;  /* currently selected recall (-1=none) */
@@ -802,6 +801,7 @@ void     mlr_record_sample(int16_t sample);  /* 12-bit; a stereo take gets it on
 void     mlr_record_sample16(int16_t sample16);  /* 16-bit scale; the same */
 void     mlr_record_frame16(int16_t l16, int16_t r16);  /* 16-bit scale; a mono take keeps l16 */
 void     mlr_stop_record(void);
+void     mlr_stop_record_now(void);  /* a user stop: an overdub commits at once (junction), no finishing pass */
 int16_t  mlr_play_mix_dual(int16_t *out_right);
 void     mlr_cut(int track, int column);
 void     mlr_cut_sample(int track, uint32_t sample_pos);

@@ -2620,7 +2620,7 @@ private:
 			}
 
 			if (stop_record) {
-				mlr_stop_record();
+				mlr_stop_record_now();
 				rec_speed_accum = 0;
 				gl_recording_active_ = false;
 				gl_record_mode_ = false;
@@ -3549,7 +3549,7 @@ private:
 			rec_stop_bar_pending_ = true;
 			return false;
 		}
-		mlr_stop_record();
+		mlr_stop_record_now();
 		return true;
 	}
 
@@ -3626,19 +3626,6 @@ private:
 		bool rec_pos = (sw_now == Switch::Up || sw_now == Switch::Down);
 		/* Direct flow, switch in the middle: the arm keys record. */
 		bool direct = !rec_pos && mlr_rec_flow == MLR_REC_FLOW_DIRECT;
-
-		/* The row's overdub was stopped and is still finishing its pass: a
-		 * tap that would start it turns it back on at once (no wait for the
-		 * commit and a whole loop). */
-		if ((direct || rec_pos) && mlr_od_track == track && mlr_od_state == MLR_OD_FINISH &&
-		    begin_record(track) == REC_STARTED) {
-			rec_armed_track = track;
-			rec_speed_accum = 0;
-			if (direct) rec_auto_gated_ = true;
-			else rec_gated = true;
-			direct_start_pending_ = false;
-			return;
-		}
 
 		/* A Direct take (tap or input level) stops on any arm key, and the
 		 * tapped row is armed below in the same press (an empty one listens,
@@ -3835,10 +3822,6 @@ private:
 	 * its arm key flickers. */
 	RecStart __attribute__((noinline)) __not_in_flash("begin_record") begin_record(int track)
 	{
-		if (overdub_applies(track) && mlr_overdub_resume(track)) {  /* stopped, still finishing: on again */
-			arm_snap_track_ = -1;
-			return REC_STARTED;
-		}
 		if (mlr_od_state != MLR_OD_IDLE) return REC_BUSY;
 		if (overdub_applies(track)) {
 			if (mlr_flushing || mlr_copying) return REC_BUSY;
@@ -3915,8 +3898,7 @@ private:
 	 * start; the switch never stops it (rec_auto_gated_), an arm key does. */
 	void __not_in_flash("start_direct_record") start_direct_record(int track)
 	{
-		/* an overdub is finishing: retry (its own track: begin_record turns it on again) */
-		if (mlr_od_state != MLR_OD_IDLE && !(mlr_od_track == track && mlr_od_state == MLR_OD_FINISH)) return;
+		if (mlr_od_state != MLR_OD_IDLE) return;  /* an overdub is finishing: retry */
 		/* sync: a fresh take waits for its bar (or for a take still
 		 * recording on to its bar) with the track as it is */
 		if (!overdub_applies(track) && sync_bar_wait(track)) return;

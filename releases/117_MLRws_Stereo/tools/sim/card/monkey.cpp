@@ -70,6 +70,7 @@
  * monkey's model first (defined below). */
 static void mon_record_frame16(int16_t l, int16_t r);
 static void mon_stop_record(void);
+static void mon_stop_record_now(void);
 static void mon_start_record(int t);
 static void mon_start_record_ch(int t, uint32_t ch);
 static void mon_clear_track(int t);
@@ -103,6 +104,7 @@ template <typename F, typename... A> static auto seekw(const char *nm, int line,
 #define mlr_set_speed(...) seekw("mlr_set_speed", __LINE__, ::mlr_set_speed, __VA_ARGS__)
 #define mlr_record_frame16 mon_record_frame16
 #define mlr_stop_record mon_stop_record
+#define mlr_stop_record_now mon_stop_record_now
 #define mlr_start_record mon_start_record
 #define mlr_start_record_ch mon_start_record_ch
 #define mlr_clear_track mon_clear_track
@@ -132,6 +134,7 @@ template <typename F, typename... A> static auto seekw(const char *nm, int line,
 #undef mlr_recall_task
 #undef mlr_set_speed
 #undef mlr_stop_record
+#undef mlr_stop_record_now
 #undef mlr_start_record
 #undef mlr_start_record_ch
 #undef mlr_clear_track
@@ -375,13 +378,13 @@ static void note_take_start(int t)
 static void mon_start_record(int t) { mlr_start_record(t); note_take_start(t); }
 static void mon_start_record_ch(int t, uint32_t ch) { mlr_start_record_ch(t, ch); note_take_start(t); }
 
-static void mon_stop_record(void)
+static void mon_stop_any(void (*stop)(void))
 {
 	int t = mlr_rec_track;
 	if (dbg) fprintf(stderr, "[%.3f] stop t%d recm %d n %u od %d/%d\n", sim_now_ns / 1e9, t, recm_track, recm_n, mlr_od_track, mlr_od_state);
 	if (t >= 0 && recm_track == t && mlr_od_state == MLR_OD_IDLE && mlr_od_track != t) {
 		uint32_t pushed = mlr_get_rec_progress();
-		mlr_stop_record();
+		stop();
 		/* the stop sets the length now; has_content follows the header */
 		uint32_t stored = mlr_tracks[t].length_samples;
 		if (recm_n != pushed) fail("rec-model", "track %d: %u frames pushed, progress says %u", t, recm_n, pushed);
@@ -400,9 +403,12 @@ static void mon_stop_record(void)
 		return;
 	}
 	if (t >= 0 && mlr_od_track == t) { sh->cand_any[t] = 1; model[t].known = false; }
-	mlr_stop_record();
+	stop();
 	recm_track = -1;
 }
+
+static void mon_stop_record(void) { mon_stop_any(mlr_stop_record); }
+static void mon_stop_record_now(void) { mon_stop_any(mlr_stop_record_now); }
 
 static void mon_clear_track(int t)
 {
