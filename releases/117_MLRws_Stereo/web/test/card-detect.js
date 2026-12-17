@@ -163,7 +163,7 @@ fixture({ name: '2 MB card, MLRws Stereo 2.0.0 (2 MB build)', bin: '2.0.0-2mb', 
 record(BIN['1.3.1'], fx('2mb-erased'), []);
 fixture({ name: '2 MB card, MLRws Stereo 2.0.0 16 MB build (wrong card)', bin: '2.0.0-16mb', image: fx('2mb-erased'),
   codec: 'PCM12', flashMb: 16, chipMb: 2,
-  label: ['MLRws Stereo 2.0.0', '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card, or MLRws Mono'],
+  label: ['MLRws Stereo 2.0.0', '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card'],
   tracks: [], wrongChip: true });
 
 // ---- the app in a stub DOM ----

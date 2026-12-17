@@ -502,7 +502,7 @@
   /* A build bigger than the card's chip (16 MB firmware on a 2 MB card). */
   function chipTooSmallText(fmt) {
     return `${fmt.chipMb} MB program card with the ${fmt.flashMb} MB ${PRODUCTS[fmt.codec] || 'MLRws'} firmware: ` +
-      `use a ${fmt.flashMb} MB card, or MLRws Mono`;
+      `use a ${fmt.flashMb} MB card`;
   }
 
   /* Bytes of packed audio for a track of `frames` frames. */

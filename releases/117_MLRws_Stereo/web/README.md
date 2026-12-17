@@ -1,4 +1,4 @@
-A web app companion to [MLRws Stereo](../README.md) 2.0, which also handles cards running [MLRws Mono](../../119_MLRws_Mono/README.md) 1.3.x and MLRws 1.2.x and earlier. Full web app docs [here](../panels/sample-manager.md).
+A web app companion to [MLRws Stereo](../README.md) 2.0, which also handles cards running MLRws 1.2.x and earlier. Hosted at <https://leonardomirabal.github.io/MLRws-web/> (source: [`leonardoMirabal/MLRws-web`](https://github.com/leonardoMirabal/MLRws-web)). Full web app docs [here](../panels/sample-manager.md).
 
 ## Origin
 
@@ -35,8 +35,7 @@ info header names a track format the app doesn't know gets no uploads.
 
 A 16 MB MLRws Stereo build on a 2 MB card says `FLASH 16 CHIP 2` and refuses
 every upload with `ERR`: the app shows the Card line in red on connect
-(`2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card,
-or MLRws Mono`) and `checkUpload` refuses every upload before sending. A
+(`2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card`) and `checkUpload` refuses every upload before sending. A
 build without `CHIP` reports only `FLASH 16`; its `ERR` is then explained
 after the fact.
 

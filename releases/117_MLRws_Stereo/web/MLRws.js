@@ -972,7 +972,7 @@ function writeRejectedMessage() {
   if (cardFormat.flashMb && cardFormat.flashMb > 2) {
     return `Write rejected by the card. ${MLRC.describeCard(cardFormat, firmwareVersion).name} is the ` +
       `${cardFormat.flashMb} MB build: on a card with less flash (a 2 MB program card) it refuses every upload. ` +
-      `Use a ${cardFormat.flashMb} MB card, or MLRws Mono on a 2 MB card.`;
+      `Use a ${cardFormat.flashMb} MB card.`;
   }
   return 'Write rejected by device';
 }

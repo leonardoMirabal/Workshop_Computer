@@ -2,13 +2,13 @@ draft: true
 Name: MLRws Stereo
 short-description: "MLRws 2.0.1 for the 16 MB program card: six true stereo tracks in 12-bit PCM at 32 kHz, based on MLRws 1.2.1."
 Language: C++ (Pico SDK + ComputerCard)
-Creator: "Dune Desormeaux (original MLRws); Mono/Stereo versions by Leonardo Mirabal"
+Creator: "Dune Desormeaux (original MLRws); Stereo version by Leonardo Mirabal"
 Version: "2.0.1"
 Status: Beta
 License: GPL-3.0
 date-created: 2026-11-06
 date-updated: 2026-11-06
-Editor: web
+Editor: https://leonardomirabal.github.io/MLRws-web/
 demo-link: https://youtu.be/fhHJykM1GWk
 
 tags:
@@ -31,8 +31,8 @@ summary: |
   sample storage, recording/playback and USB grid interaction. Every track can be true stereo (Audio In 1
   left, Audio In 2 right), stored as 12-bit PCM at 32 kHz: 49.1 s mono or 24.5 s stereo per track at 1x.
   Holding the switch Down at power-up swaps between the stereo and dual-mono input modes. Recordings and
-  overdubs are crash-safe. The bundled sample manager (Web Editor) handles stereo WAVs. Tracks from
-  earlier firmware don't load. For the 2 MB card, see MLRws Mono.
+  overdubs are crash-safe. The sample manager (Web Editor) handles stereo WAVs. Tracks from
+  earlier firmware don't load.
 
 # Custom panels (see panels/manifest.yaml), one tab per doc. Every row is tagged
 # with the tab it belongs to, so the sample manager and grid API tabs show a

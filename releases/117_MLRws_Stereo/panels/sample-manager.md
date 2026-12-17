@@ -7,19 +7,20 @@ card as WAVs, audition or clear individual tracks, and trim/select regions
 before upload. It is the simplest way to put curated source material on the
 card without having to play it into the audio input.
 
-> **Use the app bundled with this firmware.** Firmware 2.0 stores tracks as
-> 12-bit PCM, which the hosted app below doesn't know yet (it writes the
-> 4-bit ADPCM tracks of 1.2.1). The copy in [`web/`](../web) reads and writes
-> every format: 12-bit PCM for 2.0, 6-bit ADPCM for 1.3.x, 4-bit ADPCM for
-> 1.2.x and earlier. See [Running the bundled app](#running-the-bundled-app).
+> **Use the MLRws Stereo sample manager (beta): <https://leonardomirabal.github.io/MLRws-web/>** (the Web Editor
+> button on this card's page). Firmware 2.0 stores tracks as 12-bit PCM,
+> which the original hosted app doesn't know (it writes the 4-bit ADPCM
+> tracks of 1.2.1). This one reads and writes 12-bit PCM for 2.0 and 4-bit
+> ADPCM for 1.2.x and earlier.
 
-- Bundled web app: [`releases/117_MLRws_Stereo/web/`](../web)
-- Hosted web app (firmware 1.2.1 and earlier; it doesn't support 1.3.x or 2.0): <https://dessertplanet.github.io/MLRws-web/>
-- Original source: [`dessertplanet/MLRws-web`](https://github.com/dessertplanet/MLRws-web) (the bundled copy is commit `1cdc0d3` plus the new formats)
+- Web app (beta): <https://leonardomirabal.github.io/MLRws-web/>, source [`leonardoMirabal/MLRws-web`](https://github.com/leonardoMirabal/MLRws-web); the same app is in [`web/`](../web)
+- Original app (firmware 1.2.1 and earlier; it doesn't support 2.0): <https://dessertplanet.github.io/MLRws-web/>
+- Original source: [`dessertplanet/MLRws-web`](https://github.com/dessertplanet/MLRws-web) (this app is commit `1cdc0d3` plus the new formats)
 
-## Running the bundled app
+## Running the app locally
 
-The app is three static files (`index.html`, `MLRws.js`, `codecs.js`); it
+You don't need this to use the app: open <https://leonardomirabal.github.io/MLRws-web/>. To run it from
+this repository instead: the app is three static files (`index.html`, `MLRws.js`, `codecs.js`); it
 needs no build and no install, only a local web server. Web Serial works only
 in a Chromium-based browser (Chrome, Edge, Brave, ...) and only on a secure
 page: `http://localhost` counts, a page opened straight from disk
@@ -91,7 +92,7 @@ damaged shows as unreadable; the other tracks still load, and uploading or
 clearing replaces it. The 16 MB MLRws Stereo firmware on a 2 MB card refuses
 every upload; it tells the app the chip size, so on connect the Card line
 turns red (`2 MB program card with the 16 MB MLRws Stereo firmware: use a
-16 MB card, or MLRws Mono`) and the app sends no uploads. (Earlier 2.0 test
+16 MB card`) and the app sends no uploads. (Earlier 2.0 test
 builds don't report the chip: there the card refuses the upload and the app
 then says why.)
 

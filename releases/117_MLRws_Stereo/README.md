@@ -1,8 +1,8 @@
 # MLRws Stereo
 
-**MLRws Stereo 2.0.1, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Mono and Stereo versions by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
+**MLRws Stereo 2.0.1, for the 16 MB program card only.** Based on [MLRws](../15_MLRws) by Dune Desormeaux (MLRws 1.2.1); Stereo version by Leonardo Mirabal. This is not the official MLRws card: that one is [15_MLRws](../15_MLRws).
 
-MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The sample manager web app comes with the card (the Web Editor button on the card page) and handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, see [MLRws Mono](../119_MLRws_Mono) (1.3.4, mono, 6-bit ADPCM).
+MLRws Stereo turns the six mono tracks of MLRws into six true stereo tracks (Audio In 1 left, Audio In 2 right, played on Audio Out 1 and 2), stored as plain 12-bit PCM at 32 kHz instead of ADPCM at 24 kHz. A track holds 49.1 s mono or 24.5 s stereo at 1x on a 16 MB card. Recordings and overdub passes go to a spare flash slot first, so a power cut keeps the last complete take. The [sample manager web app](https://leonardomirabal.github.io/MLRws-web/) (beta, the Web Editor button on the card page) handles stereo WAVs. Tracks and settings from earlier MLRws firmware don't load. For the stock 2 MB card, use [MLRws](../15_MLRws).
 
 ## About MLRws
 
@@ -30,7 +30,7 @@ MLRws Stereo needs a 16 MB program card. Flash `UF2/MLRws-Stereo-16MB-2.0.1.uf2`
 
 Recording slower than 1× (on the grid's REC page or in the sample manager) trades fidelity for time: at 0.25× a track holds four times as long (196.3 s mono).
 
-The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB card by mistake, it refuses to write tracks: recordings, copies and sample-manager uploads are refused, so it can never write over the firmware. For the 2 MB card, use [MLRws Mono](../119_MLRws_Mono).
+The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB card by mistake, it refuses to write tracks: recordings, copies and sample-manager uploads are refused, so it can never write over the firmware. For the 2 MB card, use [MLRws](../15_MLRws).
 
 ## Changelog
 
@@ -44,7 +44,7 @@ The firmware checks the size of the flash chip at power-up. Flashed onto a 2 MB 
 - **Overdub** (16-wide grids): layer the input onto a playing track, mono or stereo, with a dub level for the old audio. A pass records on every loop while you keep recording.
 - **Input monitor switch:** on (the default) or off; it runs at 32 kHz.
 - **Filter:** a 3-pole ladder with slots at 100 Hz, 400 Hz, 1.5 kHz, 5 kHz and open; every track starts open. Both audio inputs are DC-blocked.
-- **Sample manager bundled** (`web/`, the Web Editor button): reads and writes 2.0 and MLRws Mono 1.3.x cards, uploads and downloads stereo WAVs, and shows the card's firmware, format and flash size on connect.
+- **Sample manager** (<https://leonardomirabal.github.io/MLRws-web/>, the Web Editor button, beta): reads and writes 2.0 cards, uploads and downloads stereo WAVs, and shows the card's firmware, format and flash size on connect.
 
 ### 2.0.1
 
@@ -129,7 +129,7 @@ Everything is in the [grid docs](panels/grid.md) and [sample manager docs](panel
 
 You are going to need source materials on your MLRws travels. It is totally possible to record your own sounds via the audio input(s) on the module but you may also want to upload samples from your (non-workshop) computer. For this there is a basic web app.
 
-**For 2.0, use the copy that comes with the firmware, in [`web/`](web): it is the Web Editor button on this card's page.** The [hosted web app](https://dessertplanet.github.io/MLRws-web/) still writes the 4-bit tracks of 1.2.1 and doesn't support 1.3.x or 2.0 yet. The bundled app is three static files, so you can also serve them from `localhost` (`python3 -m http.server 8000` in the `web` folder) and open it in Chrome or Edge. [Running the bundled app](panels/sample-manager.md#running-the-bundled-app) has the details.
+**For 2.0, use the MLRws Stereo sample manager (beta): <https://leonardomirabal.github.io/MLRws-web/>, the Web Editor button on this card's page.** The [original hosted web app](https://dessertplanet.github.io/MLRws-web/) still writes the 4-bit tracks of 1.2.1 and doesn't support 2.0. The same app is in [`web/`](web), three static files you can also serve from `localhost` (`python3 -m http.server 8000` in the `web` folder) and open in Chrome or Edge: see [Running the app locally](panels/sample-manager.md#running-the-app-locally).
 
 When it connects, the app reads the card's firmware version, track format (12-bit PCM on 2.0, 6-bit ADPCM on 1.3.x, 4-bit ADPCM on 1.2.x and earlier) and, on 2.0, the flash layout, and encodes your audio to match. A stereo file uploads as a stereo track and a stereo track downloads as a stereo WAV. There is a variable resampling/recording speed (equivalent to recording in grid mode at slower-than-1x) allowing you to trade fidelity for more maximum sample time per track: at 0.25x four times the 1x time.
 

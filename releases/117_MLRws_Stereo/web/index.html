@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MLRws Sample Manager</title>
+<title>MLRws Sample Manager (beta)</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: monospace; font-size: 14px; padding: 20px; max-width: 900px; margin: 0 auto; }
@@ -45,12 +45,13 @@ h1 { margin-bottom: 10px; }
 #rot-controls { display: flex; align-items: center; gap: 10px; min-width: 0; }
 #rot-controls[hidden] { display: none; }
 #firmware-version { position: fixed; right: 12px; bottom: 10px; color: #666; font-size: 12px; background: rgba(255,255,255,0.88); padding: 3px 6px; pointer-events: none; }
+.beta { font-size: 12px; font-weight: normal; color: #a60; border: 1px solid #a60; border-radius: 3px; padding: 1px 5px; vertical-align: middle; }
 .progress { height: 4px; background: #eee; margin-top: 4px; }
 .progress-bar { height: 100%; background: #333; width: 0%; transition: width 0.1s; }
 </style>
 </head>
 <body>
-<h1>MLRws Sample Manager</h1>
+<h1>MLRws Sample Manager <span class="beta">beta</span></h1>
 <button id="connect-btn">Connect</button>
 <div id="status">Not connected</div>
 <div id="card-info">Card: not connected</div>

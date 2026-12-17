@@ -315,7 +315,7 @@ section('Card format detection (info header)');
           d.summary.includes(card), `FLASH ${flash} CHIP ${chip} -> chipMb ${f.chipMb}, ${d.summary}`);
   }
   const wrongChip = fmt(chipLine(16, 2));
-  const wrongText = '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card, or MLRws Mono';
+  const wrongText = '2 MB program card with the 16 MB MLRws Stereo firmware: use a 16 MB card';
   check(C.describeCard(wrongChip, '2.0.0').summary === `MLRws Stereo 2.0.0 · ${wrongText}`,
     `16 MB build on a 2 MB chip: "${C.describeCard(wrongChip, '2.0.0').summary}"`);
   check(C.checkUpload(wrongChip, C.buildTrackBlob(C.encodeTrack('PCM12', [new Int16Array(10)])), 0) === wrongText,
