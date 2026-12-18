@@ -3,11 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MLRws Sample Manager (beta)</title>
+<title>MLRws Stereo Sample Manager (beta)</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: monospace; font-size: 14px; padding: 20px; max-width: 900px; margin: 0 auto; }
-h1 { margin-bottom: 10px; }
+header { border-left: 6px solid #0a7c86; background: #eef7f8; padding: 10px 12px; margin-bottom: 12px; }
+h1 { margin-bottom: 4px; }
+h1 .stereo { color: #0a7c86; }
+#about { font-size: 12px; color: #333; }
+#about a { color: #0a7c86; }
+#connect-btn { background: #0a7c86; color: #fff; border: 1px solid #075a61; padding: 4px 12px; cursor: pointer; }
 #status { margin: 10px 0; padding: 8px; border: 1px solid #ccc; }
 #status.error { border-color: #b00020; color: #b00020; }
 #card-info { margin: -4px 0 10px; padding: 6px 8px; border: 1px solid #ccc; border-top: none; font-size: 12px; }
@@ -51,7 +56,10 @@ h1 { margin-bottom: 10px; }
 </style>
 </head>
 <body>
-<h1>MLRws Sample Manager <span class="beta">beta</span></h1>
+<header>
+<h1>MLRws <span class="stereo">Stereo</span> Sample Manager <span class="beta">beta</span></h1>
+<p id="about">For <a href="https://github.com/leonardoMirabal/Workshop_Computer/tree/mlrws-mono-stereo/releases/117_MLRws_Stereo" target="_blank" rel="noopener">MLRws Stereo</a> 2.0 on the 16 MB program card (firmware, docs and UF2), and MLRws 1.2.x and earlier. Based on <a href="https://github.com/dessertplanet/MLRws-web" target="_blank" rel="noopener">MLRws-web</a> by Dune Desormeaux.</p>
+</header>
 <button id="connect-btn">Connect</button>
 <div id="status">Not connected</div>
 <div id="card-info">Card: not connected</div>
@@ -94,7 +102,7 @@ h1 { margin-bottom: 10px; }
 <div id="tracks"></div>
 <div id="firmware-version">Firmware: --</div>
 
-<script src="codecs.js?v=2.0.1-1"></script>
-<script src="MLRws.js?v=2.0.1-1"></script>
+<script src="codecs.js?v=2.0.1-2"></script>
+<script src="MLRws.js?v=2.0.1-2"></script>
 </body>
 </html>

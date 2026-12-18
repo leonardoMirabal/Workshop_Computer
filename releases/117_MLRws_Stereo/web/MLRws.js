@@ -2258,10 +2258,8 @@ async function readAllTracks() {
     : 'All tracks loaded');
 }
 
-/** Update speed dropdowns and heading after connection. */
+/** Update speed dropdowns after connection (the heading stays as in index.html). */
 function updateUIForDeviceMode() {
-  document.querySelector('h1').textContent = 'MLRws Sample Manager';
-  document.title = 'MLRws Sample Manager';
   for (let t = 0; t < MLR_NUM_TRACKS; t++) {
     const sel = document.getElementById(`speed-${t}`);
     if (!sel) continue;
